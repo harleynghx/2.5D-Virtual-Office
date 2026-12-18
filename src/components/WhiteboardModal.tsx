@@ -5,6 +5,7 @@ import type {
   WhiteboardSticky,
   WhiteboardStroke,
 } from '../types/realtime';
+import { RgbColorWheel } from './RgbColorWheel';
 
 interface WhiteboardModalProps {
   userId: string;
@@ -244,6 +245,13 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
                 title={c === '#ffffff' ? 'Eraser' : c}
               />
             ))}
+            <RgbColorWheel
+              size="md"
+              label="Marker"
+              value={color}
+              isCustomActive={!COLORS.includes(color)}
+              onChange={(c) => setColor(c)}
+            />
             <div className="h-5 w-px bg-slate-700 mx-1" />
             {[2, 4, 8, 16].map((sz) => (
               <button
@@ -321,7 +329,7 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
           className="px-4 py-2.5 bg-[#121620] border-t border-slate-800 flex flex-wrap items-center gap-2"
         >
           <span className="text-[10px] font-pixel text-slate-400">ADD STICKY:</span>
-          <div className="flex gap-1">
+          <div className="flex items-center gap-1">
             {STICKY_COLORS.map((c) => (
               <button
                 key={c}
@@ -333,6 +341,13 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
                 style={{ backgroundColor: c }}
               />
             ))}
+            <RgbColorWheel
+              size="sm"
+              label="Sticky"
+              value={stickyColor}
+              isCustomActive={!STICKY_COLORS.includes(stickyColor)}
+              onChange={(c) => setStickyColor(c)}
+            />
           </div>
           <input
             type="text"

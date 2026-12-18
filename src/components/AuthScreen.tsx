@@ -7,6 +7,7 @@ import {
   SKIN_PALETTE,
   type AvatarConfig,
 } from '../types/avatar';
+import { RgbColorWheel } from './RgbColorWheel';
 
 interface AuthScreenProps {
   supabaseConfigured: boolean;
@@ -209,7 +210,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="flex items-center gap-3 pt-1">
                   <div>
                     <span className="block text-[10px] text-slate-400 mb-1">Skin</span>
-                    <div className="flex gap-1">
+                    <div className="flex items-center gap-1">
                       {SKIN_PALETTE.map((c) => (
                         <button
                           key={c}
@@ -221,11 +222,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           style={{ backgroundColor: c }}
                         />
                       ))}
+                      <RgbColorWheel
+                        size="xs"
+                        label="Skin"
+                        value={avatar.skinColor}
+                        isCustomActive={!SKIN_PALETTE.includes(avatar.skinColor)}
+                        onChange={(c) => setAvatar((a) => ({ ...a, skinColor: c }))}
+                      />
                     </div>
                   </div>
                   <div>
                     <span className="block text-[10px] text-slate-400 mb-1">Hair</span>
-                    <div className="flex gap-1">
+                    <div className="flex items-center gap-1">
                       {HAIR_COLORS.slice(0, 5).map((c) => (
                         <button
                           key={c}
@@ -237,11 +245,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           style={{ backgroundColor: c }}
                         />
                       ))}
+                      <RgbColorWheel
+                        size="xs"
+                        label="Hair"
+                        value={avatar.hairColor}
+                        isCustomActive={!HAIR_COLORS.slice(0, 5).includes(avatar.hairColor)}
+                        onChange={(c) => setAvatar((a) => ({ ...a, hairColor: c }))}
+                      />
                     </div>
                   </div>
                   <div>
                     <span className="block text-[10px] text-slate-400 mb-1">Outfit</span>
-                    <div className="flex gap-1">
+                    <div className="flex items-center gap-1">
                       {OUTFIT_COLORS.slice(0, 5).map((c) => (
                         <button
                           key={c}
@@ -253,6 +268,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           style={{ backgroundColor: c }}
                         />
                       ))}
+                      <RgbColorWheel
+                        size="xs"
+                        label="Outfit"
+                        value={avatar.outfitColor}
+                        isCustomActive={!OUTFIT_COLORS.slice(0, 5).includes(avatar.outfitColor)}
+                        onChange={(c) => setAvatar((a) => ({ ...a, outfitColor: c }))}
+                      />
                     </div>
                   </div>
                 </div>

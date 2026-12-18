@@ -9,6 +9,7 @@ import {
   type MugStyle,
   type PlushieStyle,
 } from '../types/office';
+import { RgbColorWheel } from './RgbColorWheel';
 
 interface DeskEditorModalProps {
   deskId: string;
@@ -240,23 +241,31 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                   <label className="block text-[10px] font-pixel text-slate-400 mb-1">
                     STICKY NOTE
                   </label>
-                  <input
-                    type="text"
-                    maxLength={28}
-                    value={cfg.stickyText}
-                    onChange={(e) => setCfg({ ...cfg, stickyText: e.target.value })}
-                    placeholder="e.g. Ship v1!"
-                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={28}
+                      value={cfg.stickyText}
+                      onChange={(e) => setCfg({ ...cfg, stickyText: e.target.value })}
+                      placeholder="e.g. Ship v1!"
+                      className="flex-1 bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                    />
+                    <RgbColorWheel
+                      size="sm"
+                      label="Sticky Note"
+                      value={cfg.stickyColor}
+                      onChange={(c) => setCfg({ ...cfg, stickyColor: c })}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <div>
                   <span className="block text-[10px] font-pixel text-slate-400 mb-1">
                     CHAIR COLOR
                   </span>
-                  <div className="flex gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     {CHAIR_COLORS.map((c) => (
                       <button
                         key={c}
@@ -268,6 +277,13 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                         style={{ backgroundColor: c }}
                       />
                     ))}
+                    <RgbColorWheel
+                      size="md"
+                      label="Chair Color"
+                      value={cfg.chairColor}
+                      isCustomActive={!CHAIR_COLORS.includes(cfg.chairColor)}
+                      onChange={(c) => setCfg({ ...cfg, chairColor: c })}
+                    />
                   </div>
                 </div>
 
@@ -275,7 +291,7 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                   <span className="block text-[10px] font-pixel text-slate-400 mb-1">
                     DESK RUG
                   </span>
-                  <div className="flex gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {RUG_COLORS.map((r) => (
                       <button
                         key={r.id}
@@ -290,6 +306,16 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                         {r.label}
                       </button>
                     ))}
+                    <RgbColorWheel
+                      size="sm"
+                      label="Desk Rug"
+                      value={cfg.rugColor === 'none' ? '#3b82f6' : cfg.rugColor}
+                      isCustomActive={
+                        cfg.rugColor !== 'none' &&
+                        !RUG_COLORS.some((r) => r.id === cfg.rugColor)
+                      }
+                      onChange={(c) => setCfg({ ...cfg, rugColor: c })}
+                    />
                   </div>
                 </div>
               </div>

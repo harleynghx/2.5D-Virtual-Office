@@ -13,6 +13,7 @@ import {
   type OutfitStyle,
 } from '../types/avatar';
 import type { UserProfile } from '../types/backend';
+import { RgbColorWheel } from './RgbColorWheel';
 
 interface AvatarEditorModalProps {
   profile: UserProfile;
@@ -193,6 +194,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                       style={{ backgroundColor: c }}
                     />
                   ))}
+                  <RgbColorWheel
+                    size="md"
+                    label="Skin Tone"
+                    value={avatar.skinColor}
+                    isCustomActive={!SKIN_PALETTE.includes(avatar.skinColor)}
+                    onChange={(c) => setAvatar((a) => ({ ...a, skinColor: c }))}
+                  />
                 </div>
               </div>
 
@@ -234,6 +242,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                       style={{ backgroundColor: c }}
                     />
                   ))}
+                  <RgbColorWheel
+                    size="sm"
+                    label="Hair Color"
+                    value={avatar.hairColor}
+                    isCustomActive={!HAIR_COLORS.includes(avatar.hairColor)}
+                    onChange={(c) => setAvatar((a) => ({ ...a, hairColor: c }))}
+                  />
                 </div>
               </div>
             </div>
@@ -272,6 +287,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                     style={{ backgroundColor: c }}
                   />
                 ))}
+                <RgbColorWheel
+                  size="sm"
+                  label="Outfit Color"
+                  value={avatar.outfitColor}
+                  isCustomActive={!OUTFIT_COLORS.includes(avatar.outfitColor)}
+                  onChange={(c) => setAvatar((a) => ({ ...a, outfitColor: c }))}
+                />
               </div>
             </div>
 
@@ -303,7 +325,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                   <span className="block text-[10px] font-pixel text-slate-400 mb-1">
                     PANTS
                   </span>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {PANTS_COLORS.map((c) => (
                       <button
                         key={c}
@@ -315,13 +337,20 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                         style={{ backgroundColor: c }}
                       />
                     ))}
+                    <RgbColorWheel
+                      size="sm"
+                      label="Pants Color"
+                      value={avatar.pantsColor}
+                      isCustomActive={!PANTS_COLORS.includes(avatar.pantsColor)}
+                      onChange={(c) => setAvatar((a) => ({ ...a, pantsColor: c }))}
+                    />
                   </div>
                 </div>
                 <div>
                   <span className="block text-[10px] font-pixel text-slate-400 mb-1">
                     NAMEPLATE
                   </span>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {NAMEPLATE_COLORS.map((c) => (
                       <button
                         key={c}
@@ -335,6 +364,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                         style={{ backgroundColor: c }}
                       />
                     ))}
+                    <RgbColorWheel
+                      size="sm"
+                      label="Nameplate"
+                      value={avatar.nameplateColor}
+                      isCustomActive={!NAMEPLATE_COLORS.includes(avatar.nameplateColor)}
+                      onChange={(c) => setAvatar((a) => ({ ...a, nameplateColor: c }))}
+                    />
                   </div>
                 </div>
               </div>

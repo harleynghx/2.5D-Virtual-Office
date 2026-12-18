@@ -2,6 +2,7 @@ import React from 'react';
 import { FURNITURE_SPECS, rotateDirectionCW } from '../data/defaultOffice';
 import type { Direction } from '../types/avatar';
 import type { FurnitureType, TileType } from '../types/office';
+import { RgbColorWheel } from './RgbColorWheel';
 
 export type AdminToolMode =
   | { kind: 'place_tile'; tile: TileType }
@@ -225,7 +226,7 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
           <div className="text-[10px] font-pixel text-slate-400">
             PLACE ZONE SIGN
           </div>
-          <div className="flex gap-1.5">
+          <div className="flex items-center gap-1.5">
             <input
               type="text"
               maxLength={18}
@@ -233,11 +234,16 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
               onChange={(e) => setZoneName(e.target.value.toUpperCase())}
               className="flex-1 bg-[#11151f] border border-slate-700 rounded px-2 py-1 text-xs text-white"
             />
-            <input
-              type="color"
+            <RgbColorWheel
+              size="md"
+              label="Zone"
               value={zoneColor}
-              onChange={(e) => setZoneColor(e.target.value)}
-              className="w-8 h-7 bg-transparent border border-slate-700 rounded cursor-pointer"
+              onChange={(c) => {
+                setZoneColor(c);
+                if (tool.kind === 'zone') {
+                  onChangeTool({ ...tool, color: c });
+                }
+              }}
             />
           </div>
           <button
