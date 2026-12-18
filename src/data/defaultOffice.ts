@@ -1,3 +1,4 @@
+import type { Direction } from '../types/avatar';
 import type { FurnitureItem, FurnitureType, OfficeLayout, TileType } from '../types/office';
 
 export interface FurnitureFootprintSpec {
@@ -30,6 +31,28 @@ export const FURNITURE_SPECS: Record<FurnitureType, FurnitureFootprintSpec> = {
   filing_cabinet: { w: 1, h: 1, walkable: false, label: 'Filing Cabinet', interactive: false },
   floor_lamp: { w: 1, h: 1, walkable: false, label: 'Floor Lamp', interactive: true },
 };
+
+const DIR_CW: Record<Direction, Direction> = {
+  down: 'left',
+  left: 'up',
+  up: 'right',
+  right: 'down',
+};
+
+export function rotateDirectionCW(dir: Direction): Direction {
+  return DIR_CW[dir];
+}
+
+export function getRotatedFootprint(
+  type: FurnitureType,
+  dir: Direction
+): { w: number; h: number } {
+  const spec = FURNITURE_SPECS[type];
+  if (dir === 'left' || dir === 'right') {
+    return { w: spec.h, h: spec.w };
+  }
+  return { w: spec.w, h: spec.h };
+}
 
 export function createDefaultOfficeLayout(): OfficeLayout {
   const width = 28;

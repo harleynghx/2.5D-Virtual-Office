@@ -1,11 +1,13 @@
 import React from 'react';
-import { FURNITURE_SPECS } from '../data/defaultOffice';
+import { FURNITURE_SPECS, rotateDirectionCW } from '../data/defaultOffice';
+import type { Direction } from '../types/avatar';
 import type { FurnitureType, TileType } from '../types/office';
 
 export type AdminToolMode =
   | { kind: 'place_tile'; tile: TileType }
-  | { kind: 'place_furniture'; furniture: FurnitureType }
+  | { kind: 'place_furniture'; furniture: FurnitureType; dir: Direction }
   | { kind: 'move' }
+  | { kind: 'rotate' }
   | { kind: 'delete' }
   | { kind: 'zone'; label: string; color: string };
 
@@ -78,7 +80,7 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
             ADMIN OFFICE EDITOR
           </div>
           <div className="text-[10px] text-slate-400">
-            Click canvas to apply tool
+            Click canvas to apply • Press F to rotate
           </div>
         </div>
         <button
@@ -92,28 +94,39 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
 
       <div className="p-3 space-y-3 max-h-[70vh] overflow-y-auto">
         {/* Action Mode */}
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
             onClick={() => onChangeTool({ kind: 'move' })}
-            className={`py-1.5 rounded text-xs font-pixel border cursor-pointer ${
+            className={`py-1.5 rounded text-[11px] font-pixel border cursor-pointer ${
               tool.kind === 'move'
                 ? 'bg-sky-500 text-slate-950 border-sky-400 font-bold'
                 : 'bg-[#11151f] border-slate-700 text-slate-200'
             }`}
           >
-            {movingId ? 'CLICK TARGET...' : 'MOVE ITEM'}
+            {movingId ? 'TARGET...' : 'MOVE'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTool({ kind: 'rotate' })}
+            className={`py-1.5 rounded text-[11px] font-pixel border cursor-pointer ${
+              tool.kind === 'rotate'
+                ? 'bg-amber-400 text-slate-950 border-amber-300 font-bold'
+                : 'bg-[#11151f] border-slate-700 text-amber-200'
+            }`}
+          >
+            ROTATE
           </button>
           <button
             type="button"
             onClick={() => onChangeTool({ kind: 'delete' })}
-            className={`py-1.5 rounded text-xs font-pixel border cursor-pointer ${
+            className={`py-1.5 rounded text-[11px] font-pixel border cursor-pointer ${
               tool.kind === 'delete'
                 ? 'bg-red-500 text-white border-red-400 font-bold'
                 : 'bg-[#11151f] border-slate-700 text-red-300'
             }`}
           >
-            DELETE ITEM
+            DELETE
           </button>
         </div>
 
@@ -142,15 +155,58 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
 
         {/* Furniture & Desk Slots */}
         <div>
-          <div className="text-[10px] font-pixel text-slate-400 mb-1.5">
-            PLACE FURNITURE & DESK SLOTS
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-pixel text-slate-400">
+              PLACE FURNITURE & DESK SLOTS
+            </span>
+            {tool.kind === 'place_furniture' && (
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeTool({ ...tool, dir: rotateDirectionCW(tool.dir) })
+                }
+                className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[10px] font-pixel text-amber-200 cursor-pointer"
+                title="Rotate 90° clockwise (F)"
+              >
+                ROT (F): {tool.dir.toUpperCase()}
+              </button>
+            )}
           </div>
+          {tool.kind === 'place_furniture' && (
+            <div className="grid grid-cols-4 gap-1 mb-2">
+              {(['down', 'left', 'up', 'right'] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => onChangeTool({ ...tool, dir: d })}
+                  className={`py-1 rounded text-[10px] font-pixel border cursor-pointer ${
+                    tool.dir === d
+                      ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
+                      : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {d === 'down' ? '↓ S' : d === 'left' ? '← W' : d === 'up' ? '↑ N' : '→ E'}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-1">
             {FURNITURE_CHOICES.map((ft) => (
               <button
                 key={ft}
                 type="button"
-                onClick={() => onChangeTool({ kind: 'place_furniture', furniture: ft })}
+                onClick={() =>
+                  onChangeTool({
+                    kind: 'place_furniture',
+                    furniture: ft,
+                    dir:
+                      tool.kind === 'place_furniture'
+                        ? tool.dir
+                        : ft === 'chair'
+                        ? 'up'
+                        : 'down',
+                  })
+                }
                 className={`px-2 py-1 rounded text-[11px] text-left border truncate cursor-pointer ${
                   tool.kind === 'place_furniture' && tool.furniture === ft
                     ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { soundEngine } from '../audio/soundEngine';
-import { FURNITURE_SPECS } from '../data/defaultOffice';
+import { FURNITURE_SPECS, getRotatedFootprint } from '../data/defaultOffice';
 import {
   computeFitScale,
   fitCameraToOffice,
@@ -90,6 +90,7 @@ interface OfficeCanvasProps {
   adminEditMode: boolean;
   adminTool: AdminToolMode;
   onAdminCanvasClick: (tx: number, ty: number) => void;
+  onRotateAdminTool?: (tx: number, ty: number) => void;
   handleRef: React.MutableRefObject<OfficeCanvasHandle | null>;
 }
 
@@ -119,6 +120,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   adminEditMode,
   adminTool,
   onAdminCanvasClick,
+  onRotateAdminTool,
   handleRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -161,6 +163,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onStandFromChair,
     onLocalEmoteTriggered,
     onAdminCanvasClick,
+    onRotateAdminTool,
   });
   callbacksRef.current = {
     onZoomChange,
@@ -172,10 +175,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onStandFromChair,
     onLocalEmoteTriggered,
     onAdminCanvasClick,
+    onRotateAdminTool,
   };
 
   const localSimRef = useRef<SimPlayer>(createSimPlayerFromPresence(localPresence));
   const remoteSimsRef = useRef<Map<string, SimPlayer>>(new Map());
+  const lastKnownRemoteRef = useRef<Map<string, SimPlayer>>(new Map());
   const particlesRef = useRef<Particle[]>([]);
   const walkMarkerRef = useRef<{ x: number; y: number; until: number } | null>(null);
   const pendingInteractRef = useRef<FurnitureItem | null>(null);
@@ -227,7 +232,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       activeIds.add(uid);
       const existing = map.get(uid);
       if (!existing) {
-        map.set(uid, createSimPlayerFromPresence(p));
+        const created = createSimPlayerFromPresence(p);
+        map.set(uid, created);
+        lastKnownRemoteRef.current.set(uid, created);
       } else {
         existing.displayName = p.displayName;
         existing.roleTitle = p.roleTitle;
@@ -239,6 +246,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         if (p.sittingChairId !== existing.sittingChairId && !existing.isMoving) {
           existing.sittingChairId = p.sittingChairId;
         }
+        lastKnownRemoteRef.current.set(uid, existing);
       }
     }
     for (const uid of map.keys()) {
@@ -312,8 +320,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       },
       applyRemoteWalk: (payload: WalkTargetPayload) => {
-        const r = remoteSimsRef.current.get(payload.userId);
-        if (!r) return;
+        let r = remoteSimsRef.current.get(payload.userId);
+        if (!r) {
+          const cached = lastKnownRemoteRef.current.get(payload.userId);
+          if (!cached) return;
+          remoteSimsRef.current.set(payload.userId, cached);
+          r = cached;
+        }
         const start = pxToTile(payload.fromX, payload.fromY);
         r.x = payload.fromX;
         r.y = payload.fromY;
@@ -331,8 +344,14 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         );
       },
       applyRemoteVel: (payload: VelocityPayload) => {
-        const r = remoteSimsRef.current.get(payload.userId);
-        if (!r || payload.seq < r.lastSeq) return;
+        let r = remoteSimsRef.current.get(payload.userId);
+        if (!r) {
+          const cached = lastKnownRemoteRef.current.get(payload.userId);
+          if (!cached) return;
+          remoteSimsRef.current.set(payload.userId, cached);
+          r = cached;
+        }
+        if (payload.seq < r.lastSeq) return;
         r.lastSeq = payload.seq;
         r.path = [];
         r.vx = payload.vx;
@@ -346,8 +365,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       },
       applyRemoteEmote: (payload: EmotePayload) => {
-        const r = remoteSimsRef.current.get(payload.userId);
-        if (!r) return;
+        let r = remoteSimsRef.current.get(payload.userId);
+        if (!r) {
+          const cached = lastKnownRemoteRef.current.get(payload.userId);
+          if (!cached) return;
+          remoteSimsRef.current.set(payload.userId, cached);
+          r = cached;
+        }
         r.activeEmote = payload.emote;
         r.emoteExpiresAt =
           payload.emote && payload.emote !== 'dance' ? performance.now() + 2400 : null;
@@ -461,6 +485,15 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           keysDownRef.current.add(e.code);
           emitVelocityIfChanged();
         }
+        return;
+      }
+
+      if (e.code === 'KeyF' && propsRef.current.adminEditMode) {
+        e.preventDefault();
+        callbacksRef.current.onRotateAdminTool?.(
+          hoverTileRef.current.tx,
+          hoverTileRef.current.ty
+        );
         return;
       }
 
@@ -946,11 +979,30 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           }
         : null;
 
+      const toolNow = propsRef.current.adminTool;
+      const previewFootprint =
+        toolNow.kind === 'place_furniture'
+          ? getRotatedFootprint(toolNow.furniture, toolNow.dir)
+          : { w: 1, h: 1 };
+      const previewPx = Math.max(
+        0,
+        Math.min(curLayout.width - previewFootprint.w, hoverTileRef.current.tx)
+      );
+      const previewPy = Math.max(
+        0,
+        Math.min(curLayout.height - previewFootprint.h, hoverTileRef.current.ty)
+      );
+
       const editorPreview: EditorPreview | undefined = editMode
         ? {
             active: true,
-            hoverTileX: hoverTileRef.current.tx,
-            hoverTileY: hoverTileRef.current.ty,
+            hoverTileX:
+              toolNow.kind === 'place_furniture' ? previewPx : hoverTileRef.current.tx,
+            hoverTileY:
+              toolNow.kind === 'place_furniture' ? previewPy : hoverTileRef.current.ty,
+            w: previewFootprint.w,
+            h: previewFootprint.h,
+            dir: toolNow.kind === 'place_furniture' ? toolNow.dir : undefined,
             valid:
               hoverTileRef.current.tx >= 0 &&
               hoverTileRef.current.ty >= 0 &&

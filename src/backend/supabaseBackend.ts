@@ -50,6 +50,12 @@ export class SupabaseBackend implements OfficeBackend {
   private channel: RealtimeChannel | null = null;
   private profile: UserProfile | null = null;
   private handlers: OfficeEventHandlers = {};
+  private latestPresence: PresenceState | null = null;
+  private activePeers = new Map<string, PresenceState>();
+  private lastKnownPeers = new Map<string, PresenceState>();
+  private leaveTimers = new Map<string, number>();
+  private keepaliveTimer: number | null = null;
+  private lifecycleCleanup: (() => void) | null = null;
 
   constructor(url: string, anonKey: string) {
     this.client = createClient(url, anonKey, {
@@ -220,6 +226,38 @@ export class SupabaseBackend implements OfficeBackend {
     return this.profile;
   }
 
+  private emitActivePeers(): void {
+    const out: Record<string, PresenceState> = {};
+    for (const [uid, st] of this.activePeers.entries()) {
+      out[uid] = st;
+    }
+    this.handlers.onPresenceSync?.(out);
+  }
+
+  private touchPeerFromBroadcast(userId: string, patch?: Partial<PresenceState>): void {
+    if (!userId || userId === this.profile?.id) return;
+    const pendingLeave = this.leaveTimers.get(userId);
+    if (pendingLeave !== undefined) {
+      window.clearTimeout(pendingLeave);
+      this.leaveTimers.delete(userId);
+    }
+
+    const base = this.activePeers.get(userId) ?? this.lastKnownPeers.get(userId);
+    if (!base) return;
+
+    const updated: PresenceState = {
+      ...base,
+      ...(patch ?? {}),
+      lastSeen: Date.now(),
+    };
+    const wasMissing = !this.activePeers.has(userId);
+    this.lastKnownPeers.set(userId, updated);
+    this.activePeers.set(userId, updated);
+    if (wasMissing) {
+      this.emitActivePeers();
+    }
+  }
+
   async connect(
     profile: UserProfile,
     initialPresence: PresenceState,
@@ -228,6 +266,10 @@ export class SupabaseBackend implements OfficeBackend {
     await this.disconnect();
     this.profile = profile;
     this.handlers = handlers;
+    this.latestPresence = { ...initialPresence, lastSeen: Date.now() };
+    this.activePeers.clear();
+    this.activePeers.set(profile.id, this.latestPresence);
+    this.lastKnownPeers.set(profile.id, this.latestPresence);
 
     const [
       layoutRes,
@@ -330,22 +372,69 @@ export class SupabaseBackend implements OfficeBackend {
       .on('presence', { event: 'sync' }, () => {
         if (!this.channel) return;
         const raw = this.channel.presenceState<PresenceState>();
-        const peers: Record<string, PresenceState> = {};
+        const presentIds = new Set<string>();
+
         for (const [key, list] of Object.entries(raw)) {
           if (list && list.length > 0) {
-            peers[key] = list[0];
+            const latest = list[list.length - 1];
+            presentIds.add(key);
+            const timer = this.leaveTimers.get(key);
+            if (timer !== undefined) {
+              window.clearTimeout(timer);
+              this.leaveTimers.delete(key);
+            }
+            this.activePeers.set(key, latest);
+            this.lastKnownPeers.set(key, latest);
           }
         }
-        this.handlers.onPresenceSync?.(peers);
+
+        // Grace window (4.5s) prevents flickering/vanishing on tab throttle or WS reconnects
+        for (const uid of this.activePeers.keys()) {
+          if (uid === this.profile?.id || presentIds.has(uid)) continue;
+          if (!this.leaveTimers.has(uid)) {
+            const tid = window.setTimeout(() => {
+              this.leaveTimers.delete(uid);
+              if (this.activePeers.delete(uid)) {
+                this.emitActivePeers();
+              }
+            }, 4500);
+            this.leaveTimers.set(uid, tid);
+          }
+        }
+
+        this.emitActivePeers();
+      })
+      .on('broadcast', { event: 'explicit_leave' }, ({ payload }) => {
+        const p = payload as { userId?: string } | null;
+        if (!p?.userId) return;
+        const timer = this.leaveTimers.get(p.userId);
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          this.leaveTimers.delete(p.userId);
+        }
+        if (this.activePeers.delete(p.userId)) {
+          this.emitActivePeers();
+        }
       })
       .on('broadcast', { event: 'walk_target' }, ({ payload }) => {
-        this.handlers.onWalkTarget?.(payload as WalkTargetPayload);
+        const wt = payload as WalkTargetPayload;
+        this.touchPeerFromBroadcast(wt.userId);
+        this.handlers.onWalkTarget?.(wt);
       })
       .on('broadcast', { event: 'vel_update' }, ({ payload }) => {
-        this.handlers.onVelocityUpdate?.(payload as VelocityPayload);
+        const vel = payload as VelocityPayload;
+        this.touchPeerFromBroadcast(vel.userId, {
+          x: vel.x,
+          y: vel.y,
+          dir: vel.dir,
+          sittingChairId: vel.sittingChairId,
+        });
+        this.handlers.onVelocityUpdate?.(vel);
       })
       .on('broadcast', { event: 'emote' }, ({ payload }) => {
-        this.handlers.onEmote?.(payload as EmotePayload);
+        const em = payload as EmotePayload;
+        this.touchPeerFromBroadcast(em.userId, { activeEmote: em.emote });
+        this.handlers.onEmote?.(em);
       })
       .on('broadcast', { event: 'wb_batch' }, ({ payload }) => {
         this.handlers.onWhiteboardBatch?.(payload as WhiteboardBatchPayload);
@@ -524,13 +613,37 @@ export class SupabaseBackend implements OfficeBackend {
       );
 
     await new Promise<void>((resolve) => {
+      let resolved = false;
       this.channel!.subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
-          await this.channel?.track(initialPresence);
-          resolve();
+          const stateToTrack = this.latestPresence ?? initialPresence;
+          await this.channel?.track({ ...stateToTrack, lastSeen: Date.now() });
+          if (!resolved) {
+            resolved = true;
+            resolve();
+          }
         }
       });
     });
+
+    // Periodic presence keepalive (0.04 Hz) + immediate re-track on wake/reconnect
+    this.keepaliveTimer = window.setInterval(() => {
+      if (this.channel && this.latestPresence) {
+        void this.channel.track({ ...this.latestPresence, lastSeen: Date.now() });
+      }
+    }, 25000);
+
+    const retrackNow = () => {
+      if (this.channel && this.latestPresence && !document.hidden) {
+        void this.channel.track({ ...this.latestPresence, lastSeen: Date.now() });
+      }
+    };
+    window.addEventListener('online', retrackNow);
+    document.addEventListener('visibilitychange', retrackNow);
+    this.lifecycleCleanup = () => {
+      window.removeEventListener('online', retrackNow);
+      document.removeEventListener('visibilitychange', retrackNow);
+    };
 
     return {
       layout,
@@ -544,14 +657,41 @@ export class SupabaseBackend implements OfficeBackend {
   }
 
   async disconnect(): Promise<void> {
+    if (this.keepaliveTimer !== null) {
+      window.clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+    if (this.lifecycleCleanup) {
+      this.lifecycleCleanup();
+      this.lifecycleCleanup = null;
+    }
+    for (const tid of this.leaveTimers.values()) {
+      window.clearTimeout(tid);
+    }
+    this.leaveTimers.clear();
+    this.activePeers.clear();
+
     if (this.channel) {
+      if (this.profile) {
+        try {
+          await this.channel.send({
+            type: 'broadcast',
+            event: 'explicit_leave',
+            payload: { userId: this.profile.id },
+          });
+          await this.channel.untrack();
+        } catch {
+          // Ignore teardown transport errors
+        }
+      }
       await this.client.removeChannel(this.channel);
       this.channel = null;
     }
   }
 
   async updatePresence(state: PresenceState): Promise<void> {
-    await this.channel?.track(state);
+    this.latestPresence = { ...state, lastSeen: Date.now() };
+    await this.channel?.track(this.latestPresence);
   }
 
   broadcastWalkTarget(payload: WalkTargetPayload): void {

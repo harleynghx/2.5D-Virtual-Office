@@ -1,3 +1,4 @@
+import { FURNITURE_SPECS } from '../data/defaultOffice';
 import {
   EMOTE_META,
   STATUS_META,
@@ -40,6 +41,9 @@ export interface EditorPreview {
   hoverTileX: number;
   hoverTileY: number;
   placeType?: FurnitureItem['type'];
+  w?: number;
+  h?: number;
+  dir?: Direction;
   valid?: boolean;
 }
 
@@ -101,6 +105,30 @@ function dirToTurnRad(dir: Direction): number {
   }
 }
 
+function getCanonicalTopOffset(type: FurnitureItem['type']): number {
+  switch (type) {
+    case 'desk_slot':
+    case 'kitchen_counter':
+    case 'sofa':
+    case 'reception_desk':
+    case 'coffee_machine':
+      return -4;
+    case 'bookshelf':
+      return -16;
+    case 'whiteboard':
+      return -10;
+    case 'filing_cabinet':
+      return -8;
+    case 'floor_lamp':
+      return -12;
+    case 'conf_table':
+    case 'ping_pong':
+      return 0;
+    default:
+      return -2;
+  }
+}
+
 function getFurnitureDrawAnchor(item: FurnitureItem): {
   dx: number;
   dy: number;
@@ -109,45 +137,7 @@ function getFurnitureDrawAnchor(item: FurnitureItem): {
   const px = item.x * TILE_SIZE;
   const py = item.y * TILE_SIZE;
   const footY = (item.y + item.h) * TILE_SIZE;
-
-  switch (item.type) {
-    case 'desk_slot':
-      return { dx: px, dy: py - 4, sortY: footY };
-    case 'conf_table':
-      return { dx: px, dy: py, sortY: footY };
-    case 'coffee_machine':
-      return { dx: px, dy: py - 4, sortY: footY };
-    case 'vending_machine':
-      return { dx: px, dy: py - 2, sortY: footY };
-    case 'water_cooler':
-      return { dx: px, dy: py - 2, sortY: footY };
-    case 'kitchen_counter':
-      return { dx: px, dy: py - 4, sortY: footY };
-    case 'sofa':
-      return { dx: px, dy: py - 4, sortY: footY };
-    case 'bookshelf':
-      return { dx: px, dy: py - 16, sortY: footY };
-    case 'plant':
-      return { dx: px, dy: py - 2, sortY: footY };
-    case 'whiteboard':
-      return { dx: px, dy: py - 10, sortY: footY };
-    case 'jukebox':
-      return { dx: px, dy: py - 2, sortY: footY };
-    case 'ping_pong':
-      return { dx: px, dy: py, sortY: footY };
-    case 'dartboard':
-      return { dx: px, dy: py - 2, sortY: footY };
-    case 'reception_desk':
-      return { dx: px, dy: py - 4, sortY: footY };
-    case 'cafe_table':
-      return { dx: px, dy: py - 2, sortY: footY };
-    case 'filing_cabinet':
-      return { dx: px, dy: py - 8, sortY: footY };
-    case 'floor_lamp':
-      return { dx: px, dy: py - 12, sortY: footY };
-    default:
-      return { dx: px, dy: py, sortY: footY };
-  }
+  return { dx: px, dy: py + getCanonicalTopOffset(item.type), sortY: footY };
 }
 
 let floorCacheKey = '';
@@ -196,7 +186,21 @@ function getCachedFloorSurface(
   for (const item of layout.furniture) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
       const spr = atlas.furniture[item.type];
-      if (spr) c.drawImage(spr as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
+      if (spr) {
+        const dir = item.dir ?? 'down';
+        if (dir === 'down') {
+          c.drawImage(spr as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
+        } else {
+          const spec = FURNITURE_SPECS[item.type];
+          const cw = spec.w * TILE_SIZE;
+          const ch = spec.h * TILE_SIZE;
+          c.save();
+          c.translate((item.x + item.w / 2) * TILE_SIZE, (item.y + item.h / 2) * TILE_SIZE);
+          c.rotate(dirToTurnRad(dir));
+          c.drawImage(spr as CanvasImageSource, -cw / 2, -ch / 2);
+          c.restore();
+        }
+      }
     }
     if (item.type === 'desk_slot') {
       const custom = deskCustomizations[item.id];
@@ -205,9 +209,9 @@ function getCachedFloorSurface(
         c.globalAlpha = 0.48;
         c.fillRect(
           item.x * TILE_SIZE - 4,
-          item.y * TILE_SIZE + 16,
+          item.y * TILE_SIZE - 4,
           item.w * TILE_SIZE + 8,
-          TILE_SIZE + 22
+          item.h * TILE_SIZE + 26
         );
         c.globalAlpha = 1;
       }
@@ -347,7 +351,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     if (item.type !== 'desk_slot') continue;
     const assign = assignmentByDesk.get(item.id);
     const label = assign ? assign.ownerName : item.meta?.deskLabel ?? 'Open Desk';
-    const pos = toScreen((item.x + 1) * TILE_SIZE, (item.y + 1) * TILE_SIZE + 4, 0);
+    const pos = toScreen((item.x + item.w / 2) * TILE_SIZE, (item.y + item.h) * TILE_SIZE + 4, 0);
     if (pos.sx < -80 || pos.sx > width + 80 || pos.sy < -30 || pos.sy > height + 30) continue;
     const w = ctx.measureText(label).width + 10;
     ctx.fillStyle = assign ? 'rgba(13, 20, 34, 0.88)' : 'rgba(27, 38, 56, 0.72)';
@@ -528,7 +532,21 @@ function renderClassic2D(
   for (const item of layout.furniture) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
       const spr = atlas.furniture[item.type];
-      if (spr) ctx.drawImage(spr as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
+      if (spr) {
+        const dir = item.dir ?? 'down';
+        if (dir === 'down') {
+          ctx.drawImage(spr as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
+        } else {
+          const spec = FURNITURE_SPECS[item.type];
+          const cw = spec.w * TILE_SIZE;
+          const ch = spec.h * TILE_SIZE;
+          ctx.save();
+          ctx.translate((item.x + item.w / 2) * TILE_SIZE, (item.y + item.h / 2) * TILE_SIZE);
+          ctx.rotate(dirToTurnRad(dir));
+          ctx.drawImage(spr as CanvasImageSource, -cw / 2, -ch / 2);
+          ctx.restore();
+        }
+      }
     }
     if (item.type === 'desk_slot') {
       const custom = deskCustomizations[item.id];
@@ -537,9 +555,9 @@ function renderClassic2D(
         ctx.globalAlpha = 0.48;
         ctx.fillRect(
           item.x * TILE_SIZE - 4,
-          item.y * TILE_SIZE + 16,
+          item.y * TILE_SIZE - 4,
           item.w * TILE_SIZE + 8,
-          TILE_SIZE + 22
+          item.h * TILE_SIZE + 26
         );
         ctx.globalAlpha = 1;
       }
@@ -577,21 +595,30 @@ function renderClassic2D(
         ctx.strokeRect(tx * TILE_SIZE + 0.5, ty * TILE_SIZE + 0.5, TILE_SIZE, TILE_SIZE);
       }
     }
+    const pw = (editorPreview.w ?? 1) * TILE_SIZE;
+    const ph = (editorPreview.h ?? 1) * TILE_SIZE;
+    const px = editorPreview.hoverTileX * TILE_SIZE;
+    const py = editorPreview.hoverTileY * TILE_SIZE;
     ctx.fillStyle =
       editorPreview.valid === false ? 'rgba(239,68,68,0.3)' : 'rgba(96,165,250,0.28)';
-    ctx.fillRect(
-      editorPreview.hoverTileX * TILE_SIZE,
-      editorPreview.hoverTileY * TILE_SIZE,
-      TILE_SIZE,
-      TILE_SIZE
-    );
+    ctx.fillRect(px, py, pw, ph);
     ctx.strokeStyle = editorPreview.valid === false ? '#ef4444' : '#60a5fa';
-    ctx.strokeRect(
-      editorPreview.hoverTileX * TILE_SIZE + 0.5,
-      editorPreview.hoverTileY * TILE_SIZE + 0.5,
-      TILE_SIZE - 1,
-      TILE_SIZE - 1
-    );
+    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+    if (editorPreview.dir) {
+      const cx = px + pw / 2;
+      const cy = py + ph / 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(dirToTurnRad(editorPreview.dir));
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(0, 7);
+      ctx.lineTo(-5, -3);
+      ctx.lineTo(5, -3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   const entities: RenderableEntity[] = [];
@@ -626,16 +653,34 @@ function renderClassic2D(
     const { dx, dy, sortY } = getFurnitureDrawAnchor(item);
     const sprite = atlas.furniture[item.type];
     if (!sprite) continue;
+    const itemDir: Direction = item.dir ?? 'down';
 
     entities.push({
       sortY,
       subLayer: 2,
       draw: (c) => {
-        c.drawImage(sprite as CanvasImageSource, dx, dy);
+        const rotated = itemDir !== 'down';
+        let drawOriginX = dx;
+        let drawOriginY = dy;
+        if (rotated) {
+          const spec = FURNITURE_SPECS[item.type];
+          const canonW = spec.w * TILE_SIZE;
+          const canonH = spec.h * TILE_SIZE;
+          c.save();
+          c.translate(
+            Math.round((item.x + item.w / 2) * TILE_SIZE),
+            Math.round((item.y + item.h / 2) * TILE_SIZE)
+          );
+          c.rotate(dirToTurnRad(itemDir));
+          drawOriginX = Math.round(-canonW / 2);
+          drawOriginY = Math.round(-canonH / 2 + getCanonicalTopOffset(item.type));
+        }
+
+        c.drawImage(sprite as CanvasImageSource, drawOriginX, drawOriginY);
 
         if (item.type === 'floor_lamp' && floorLampStates[item.id] === false) {
           c.fillStyle = 'rgba(15, 23, 42, 0.45)';
-          c.fillRect(dx + 8, dy + 4, 16, 12);
+          c.fillRect(drawOriginX + 8, drawOriginY + 4, 16, 12);
         }
 
         if (item.type === 'desk_slot') {
@@ -645,34 +690,38 @@ function renderClassic2D(
           const monitorStyle = custom?.monitorStyle ?? 'dual';
           const monitorLit = isOccupied || Boolean(assignment);
           const monSpr = atlas.monitors[`${monitorStyle}_${monitorLit ? 'on' : 'off'}`];
-          if (monSpr) c.drawImage(monSpr as CanvasImageSource, dx + 14, dy - 6);
+          if (monSpr) c.drawImage(monSpr as CanvasImageSource, drawOriginX + 14, drawOriginY - 6);
 
           if (custom?.lampStyle && custom.lampStyle !== 'none') {
             const lampSpr = atlas.lamps[custom.lampStyle];
-            if (lampSpr) c.drawImage(lampSpr as CanvasImageSource, dx + 4, dy + 2);
+            if (lampSpr) c.drawImage(lampSpr as CanvasImageSource, drawOriginX + 4, drawOriginY + 2);
           }
           if (custom?.plantStyle && custom.plantStyle !== 'none') {
             const plantSpr = atlas.deskPlants[custom.plantStyle];
-            if (plantSpr) c.drawImage(plantSpr as CanvasImageSource, dx + 51, dy + 3);
+            if (plantSpr) c.drawImage(plantSpr as CanvasImageSource, drawOriginX + 51, drawOriginY + 3);
           }
           if (custom?.mugStyle && custom.mugStyle !== 'none') {
             const mugSpr = atlas.mugs[custom.mugStyle];
-            if (mugSpr) c.drawImage(mugSpr as CanvasImageSource, dx + 44, dy + 11);
+            if (mugSpr) c.drawImage(mugSpr as CanvasImageSource, drawOriginX + 44, drawOriginY + 11);
           }
           if (custom?.plushieStyle && custom.plushieStyle !== 'none') {
             const plushSpr = atlas.plushies[custom.plushieStyle];
-            if (plushSpr) c.drawImage(plushSpr as CanvasImageSource, dx + 5, dy + 12);
+            if (plushSpr) c.drawImage(plushSpr as CanvasImageSource, drawOriginX + 5, drawOriginY + 12);
           }
           if (custom?.stickyText) {
             c.fillStyle = custom.stickyColor || '#fef08a';
-            c.fillRect(dx + 50, dy + 14, 7, 6);
+            c.fillRect(drawOriginX + 50, drawOriginY + 14, 7, 6);
           }
         }
 
         if (item.type === 'jukebox' && jukeboxPlaying) {
           const phase = Math.floor(now / 180) % 3;
           c.fillStyle = phase === 0 ? '#38bdf8' : phase === 1 ? '#f472b6' : '#facc15';
-          c.fillRect(dx + 10, dy + 12, 12, 4);
+          c.fillRect(drawOriginX + 10, drawOriginY + 12, 12, 4);
+        }
+
+        if (rotated) {
+          c.restore();
         }
       },
     });
@@ -768,7 +817,12 @@ function renderClassic2D(
         const custom = deskCustomizations[item.id];
         const isLit = deskOccupied.get(item.id) || assignmentByDesk.has(item.id);
         if (isLit) {
-          drawGlow((item.x + 1) * TILE_SIZE, item.y * TILE_SIZE + 10, 48, `rgba(56, 189, 248, ${intensity})`);
+          drawGlow(
+            (item.x + item.w / 2) * TILE_SIZE,
+            (item.y + item.h / 2) * TILE_SIZE - 4,
+            48,
+            `rgba(56, 189, 248, ${intensity})`
+          );
         }
         if (custom?.lampStyle && custom.lampStyle !== 'none') {
           const lc =
@@ -980,10 +1034,11 @@ function renderDiorama25D(
       const custom = deskCustomizations[item.id];
       const lit = Boolean(deskOccupied.get(item.id) || assignmentByDesk.has(item.id));
       const stack = getDeskStack(custom, lit);
+      const turn = dirToTurnRad(item.dir ?? 'down');
       stackItems.push({
         depth: floorDepth(wx, wy),
         subLayer: 2,
-        draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, 0, camera, width, height),
+        draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, turn, camera, width, height),
       });
       continue;
     }
@@ -991,10 +1046,11 @@ function renderDiorama25D(
     const lampLit = item.type === 'floor_lamp' ? floorLampStates[item.id] !== false : true;
     const stack = getFurnitureStack(item, { lampLit });
     if (!stack) continue;
+    const furnTurn = dirToTurnRad(item.dir ?? 'down');
     stackItems.push({
       depth: floorDepth(wx, wy),
       subLayer: 2,
-      draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, 0, camera, width, height),
+      draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, furnTurn, camera, width, height),
     });
   }
 
@@ -1079,8 +1135,8 @@ function renderDiorama25D(
         const isLit = deskOccupied.get(item.id) || assignmentByDesk.has(item.id);
         if (isLit) {
           drawGlow3D(
-            (item.x + 1) * TILE_SIZE,
-            item.y * TILE_SIZE + 10,
+            (item.x + item.w / 2) * TILE_SIZE,
+            (item.y + item.h / 2) * TILE_SIZE - 4,
             24,
             46,
             `rgba(56, 189, 248, ${intensity})`
