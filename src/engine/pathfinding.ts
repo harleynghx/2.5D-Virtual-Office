@@ -1,5 +1,5 @@
 import { FURNITURE_SPECS } from '../data/defaultOffice';
-import type { FurnitureItem, OfficeLayout, TileType } from '../types/office';
+import { TILE_SIZE, type FurnitureItem, type OfficeLayout, type TileType } from '../types/office';
 
 const BLOCKING_TILES = new Set<TileType>([
   'wall_top',
@@ -9,21 +9,47 @@ const BLOCKING_TILES = new Set<TileType>([
   'divider_amber',
 ]);
 
+export function isBaseTileBlocking(layout: OfficeLayout, tx: number, ty: number): boolean {
+  if (tx < 0 || ty < 0 || tx >= layout.width || ty >= layout.height) return true;
+  const tile = layout.tiles[ty]?.[tx];
+  return !tile || BLOCKING_TILES.has(tile);
+}
+
+export function isWorldPointBlockedByFurniture(
+  layout: OfficeLayout,
+  wx: number,
+  wy: number,
+  options?: { allowChairTiles?: boolean; ignoreFurnitureId?: string }
+): boolean {
+  const ftx = wx / TILE_SIZE;
+  const fty = wy / TILE_SIZE;
+  for (const item of layout.furniture) {
+    if (options?.ignoreFurnitureId && item.id === options.ignoreFurnitureId) continue;
+    const spec = FURNITURE_SPECS[item.type];
+    if (!spec) continue;
+    if (ftx >= item.x && ftx < item.x + item.w && fty >= item.y && fty < item.y + item.h) {
+      if (item.type === 'chair' && options?.allowChairTiles) continue;
+      if (!spec.walkable) return true;
+    }
+  }
+  return false;
+}
+
 export function isTileSolid(
   layout: OfficeLayout,
   tx: number,
   ty: number,
   options?: { allowChairTiles?: boolean; ignoreFurnitureId?: string }
 ): boolean {
-  if (tx < 0 || ty < 0 || tx >= layout.width || ty >= layout.height) return true;
-  const tile = layout.tiles[ty]?.[tx];
-  if (!tile || BLOCKING_TILES.has(tile)) return true;
+  if (isBaseTileBlocking(layout, tx, ty)) return true;
 
+  const cx = tx + 0.5;
+  const cy = ty + 0.5;
   for (const item of layout.furniture) {
     if (options?.ignoreFurnitureId && item.id === options.ignoreFurnitureId) continue;
     const spec = FURNITURE_SPECS[item.type];
     if (!spec) continue;
-    if (tx >= item.x && tx < item.x + item.w && ty >= item.y && ty < item.y + item.h) {
+    if (cx >= item.x && cx < item.x + item.w && cy >= item.y && cy < item.y + item.h) {
       if (item.type === 'chair' && options?.allowChairTiles) {
         continue;
       }
@@ -38,9 +64,11 @@ export function getChairAtTile(
   tx: number,
   ty: number
 ): FurnitureItem | null {
+  const cx = tx + 0.5;
+  const cy = ty + 0.5;
   for (const item of layout.furniture) {
     if (item.type !== 'chair') continue;
-    if (tx >= item.x && tx < item.x + item.w && ty >= item.y && ty < item.y + item.h) {
+    if (cx >= item.x && cx < item.x + item.w && cy >= item.y && cy < item.y + item.h) {
       return item;
     }
   }

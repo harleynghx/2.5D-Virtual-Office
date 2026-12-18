@@ -44,6 +44,7 @@ export interface EditorPreview {
   w?: number;
   h?: number;
   dir?: Direction;
+  selectedId?: string | null;
   valid?: boolean;
 }
 
@@ -134,9 +135,9 @@ function getFurnitureDrawAnchor(item: FurnitureItem): {
   dy: number;
   sortY: number;
 } {
-  const px = item.x * TILE_SIZE;
-  const py = item.y * TILE_SIZE;
-  const footY = (item.y + item.h) * TILE_SIZE;
+  const px = Math.round(item.x * TILE_SIZE);
+  const py = Math.round(item.y * TILE_SIZE);
+  const footY = Math.round((item.y + item.h) * TILE_SIZE);
   return { dx: px, dy: py + getCanonicalTopOffset(item.type), sortY: footY };
 }
 
@@ -601,11 +602,42 @@ function renderClassic2D(
     }
     const pw = (editorPreview.w ?? 1) * TILE_SIZE;
     const ph = (editorPreview.h ?? 1) * TILE_SIZE;
-    const px = editorPreview.hoverTileX * TILE_SIZE;
-    const py = editorPreview.hoverTileY * TILE_SIZE;
+    const px = Math.round(editorPreview.hoverTileX * TILE_SIZE);
+    const py = Math.round(editorPreview.hoverTileY * TILE_SIZE);
     ctx.fillStyle =
-      editorPreview.valid === false ? 'rgba(239,68,68,0.3)' : 'rgba(96,165,250,0.28)';
+      editorPreview.valid === false ? 'rgba(239,68,68,0.3)' : 'rgba(96,165,250,0.22)';
     ctx.fillRect(px, py, pw, ph);
+
+    if (editorPreview.placeType) {
+      const pType = editorPreview.placeType;
+      const pDir = editorPreview.dir ?? (pType === 'chair' ? 'up' : 'down');
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      if (pType === 'chair') {
+        const { seat, back } = getChairSpritePair(atlas, '#3b82f6', pDir);
+        ctx.drawImage(seat as CanvasImageSource, px, py);
+        ctx.drawImage(back as CanvasImageSource, px, py);
+      } else {
+        const spr = atlas.furniture[pType];
+        if (spr) {
+          const spec = FURNITURE_SPECS[pType];
+          const cw = spec.w * TILE_SIZE;
+          const ch = spec.h * TILE_SIZE;
+          const topOff = getCanonicalTopOffset(pType);
+          ctx.translate(Math.round(px + pw / 2), Math.round(py + ph / 2));
+          ctx.rotate(dirToTurnRad(pDir));
+          const ox = Math.round(-cw / 2);
+          const oy = Math.round(-ch / 2 + topOff);
+          ctx.drawImage(spr as CanvasImageSource, ox, oy);
+          if (pType === 'desk_slot') {
+            const mon = atlas.monitors.dual_on;
+            if (mon) ctx.drawImage(mon as CanvasImageSource, ox + 14, oy - 6);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     ctx.strokeStyle = editorPreview.valid === false ? '#ef4444' : '#60a5fa';
     ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
     if (editorPreview.dir) {
@@ -767,6 +799,30 @@ function renderClassic2D(
   entities.sort((a, b) => a.sortY - b.sortY || a.subLayer - b.subLayer);
   for (let i = 0; i < entities.length; i++) {
     entities[i].draw(ctx);
+  }
+
+  if (editorPreview?.active && editorPreview.selectedId) {
+    const sel = layout.furniture.find((f) => f.id === editorPreview.selectedId);
+    if (sel) {
+      const sx = Math.round(sel.x * TILE_SIZE);
+      const sy = Math.round(sel.y * TILE_SIZE);
+      const sw = Math.round(sel.w * TILE_SIZE);
+      const sh = Math.round(sel.h * TILE_SIZE);
+      ctx.save();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+      ctx.fillRect(sx, sy, sw, sh);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+      // Corner grab handles
+      ctx.fillStyle = '#ffffff';
+      const hs = 4;
+      ctx.fillRect(sx - 1, sy - 1, hs, hs);
+      ctx.fillRect(sx + sw - hs + 1, sy - 1, hs, hs);
+      ctx.fillRect(sx - 1, sy + sh - hs + 1, hs, hs);
+      ctx.fillRect(sx + sw - hs + 1, sy + sh - hs + 1, hs, hs);
+      ctx.restore();
+    }
   }
 
   for (const pt of particles) {

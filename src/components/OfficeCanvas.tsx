@@ -48,7 +48,7 @@ import type {
   VelocityPayload,
   WalkTargetPayload,
 } from '../types/realtime';
-import type { AdminToolMode } from './AdminLayoutPanel';
+import type { AdminToolMode, CatalogDragPayload } from './AdminLayoutPanel';
 import { MapControls } from './MapControls';
 
 export interface OfficeCanvasHandle {
@@ -89,8 +89,16 @@ interface OfficeCanvasProps {
   onLocalEmoteTriggered: (emote: EmoteId) => void;
   adminEditMode: boolean;
   adminTool: AdminToolMode;
+  selectedFurnitureId: string | null;
+  snapPx: number;
+  catalogDragItem: CatalogDragPayload | null;
   onAdminCanvasClick: (tx: number, ty: number) => void;
   onRotateAdminTool?: (tx: number, ty: number) => void;
+  onSelectFurniture?: (id: string | null) => void;
+  onMoveFurnitureLive?: (id: string, x: number, y: number) => void;
+  onDropCatalogItem?: (item: CatalogDragPayload, x: number, y: number) => void;
+  onNudgeSelectedFurniture?: (dxPx: number, dyPx: number) => void;
+  onDeleteSelectedFurniture?: () => void;
   handleRef: React.MutableRefObject<OfficeCanvasHandle | null>;
 }
 
@@ -119,8 +127,16 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   onLocalEmoteTriggered,
   adminEditMode,
   adminTool,
+  selectedFurnitureId,
+  snapPx,
+  catalogDragItem,
   onAdminCanvasClick,
   onRotateAdminTool,
+  onSelectFurniture,
+  onMoveFurnitureLive,
+  onDropCatalogItem,
+  onNudgeSelectedFurniture,
+  onDeleteSelectedFurniture,
   handleRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -138,6 +154,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     jukeboxPlaying,
     adminEditMode,
     adminTool,
+    selectedFurnitureId,
+    snapPx,
+    catalogDragItem,
   });
   propsRef.current = {
     layout,
@@ -151,6 +170,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     jukeboxPlaying,
     adminEditMode,
     adminTool,
+    selectedFurnitureId,
+    snapPx,
+    catalogDragItem,
   };
 
   const callbacksRef = useRef({
@@ -164,6 +186,11 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onLocalEmoteTriggered,
     onAdminCanvasClick,
     onRotateAdminTool,
+    onSelectFurniture,
+    onMoveFurnitureLive,
+    onDropCatalogItem,
+    onNudgeSelectedFurniture,
+    onDeleteSelectedFurniture,
   });
   callbacksRef.current = {
     onZoomChange,
@@ -176,6 +203,11 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onLocalEmoteTriggered,
     onAdminCanvasClick,
     onRotateAdminTool,
+    onSelectFurniture,
+    onMoveFurnitureLive,
+    onDropCatalogItem,
+    onNudgeSelectedFurniture,
+    onDeleteSelectedFurniture,
   };
 
   const localSimRef = useRef<SimPlayer>(createSimPlayerFromPresence(localPresence));
@@ -186,6 +218,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const pendingInteractRef = useRef<FurnitureItem | null>(null);
   const hoveredItemRef = useRef<FurnitureItem | null>(null);
   const hoverTileRef = useRef<{ tx: number; ty: number }>({ tx: 0, ty: 0 });
+  const hoverWorldRef = useRef<{ fx: number; fy: number }>({ fx: 0, fy: 0 });
+  const draggedFurnitureRef = useRef<{
+    id: string;
+    grabOffsetX: number;
+    grabOffsetY: number;
+  } | null>(null);
   const keysDownRef = useRef<Set<string>>(new Set());
   const lastVelVectorRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
   const velSeqRef = useRef(0);
@@ -471,6 +509,50 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       markActive();
 
+      if (propsRef.current.adminEditMode) {
+        if (e.code === 'KeyR' || e.code === 'KeyF') {
+          e.preventDefault();
+          callbacksRef.current.onRotateAdminTool?.(
+            hoverWorldRef.current.fx,
+            hoverWorldRef.current.fy
+          );
+          return;
+        }
+        if (propsRef.current.selectedFurnitureId) {
+          const step = e.shiftKey ? Math.max(8, propsRef.current.snapPx) : propsRef.current.snapPx;
+          if (e.code === 'ArrowUp') {
+            e.preventDefault();
+            callbacksRef.current.onNudgeSelectedFurniture?.(0, -step);
+            return;
+          }
+          if (e.code === 'ArrowDown') {
+            e.preventDefault();
+            callbacksRef.current.onNudgeSelectedFurniture?.(0, step);
+            return;
+          }
+          if (e.code === 'ArrowLeft') {
+            e.preventDefault();
+            callbacksRef.current.onNudgeSelectedFurniture?.(-step, 0);
+            return;
+          }
+          if (e.code === 'ArrowRight') {
+            e.preventDefault();
+            callbacksRef.current.onNudgeSelectedFurniture?.(step, 0);
+            return;
+          }
+          if (e.code === 'Delete' || e.code === 'Backspace') {
+            e.preventDefault();
+            callbacksRef.current.onDeleteSelectedFurniture?.();
+            return;
+          }
+          if (e.code === 'Escape') {
+            e.preventDefault();
+            callbacksRef.current.onSelectFurniture?.(null);
+            return;
+          }
+        }
+      }
+
       if (
         e.code === 'KeyW' ||
         e.code === 'KeyA' ||
@@ -485,15 +567,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           keysDownRef.current.add(e.code);
           emitVelocityIfChanged();
         }
-        return;
-      }
-
-      if (e.code === 'KeyF' && propsRef.current.adminEditMode) {
-        e.preventDefault();
-        callbacksRef.current.onRotateAdminTool?.(
-          hoverTileRef.current.tx,
-          hoverTileRef.current.ty
-        );
         return;
       }
 
@@ -608,6 +681,22 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     let camStartX = 0;
     let camStartY = 0;
 
+    const snapCoord = (tileVal: number, snap: number) =>
+      Math.round((tileVal * TILE_SIZE) / snap) * (snap / TILE_SIZE);
+
+    const findTopFurnitureAt = (layoutNow: OfficeLayout, ftx: number, fty: number) => {
+      for (let i = layoutNow.furniture.length - 1; i >= 0; i--) {
+        const f = layoutNow.furniture[i];
+        if (f.type === 'rug_lounge' || f.type === 'rug_entry') continue;
+        if (ftx >= f.x && ftx < f.x + f.w && fty >= f.y && fty < f.y + f.h) return f;
+      }
+      for (let i = layoutNow.furniture.length - 1; i >= 0; i--) {
+        const f = layoutNow.furniture[i];
+        if (ftx >= f.x && ftx < f.x + f.w && fty >= f.y && fty < f.y + f.h) return f;
+      }
+      return null;
+    };
+
     const screenToWorldTile = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
       const sx = clientX - rect.left;
@@ -616,6 +705,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       return {
         wx,
         wy,
+        fx: wx / TILE_SIZE,
+        fy: wy / TILE_SIZE,
         tx: Math.floor(wx / TILE_SIZE),
         ty: Math.floor(wy / TILE_SIZE),
       };
@@ -624,6 +715,22 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     const onPointerDown = (e: PointerEvent) => {
       lastInputTimeRef.current = Date.now();
       autoIdleSentRef.current = false;
+
+      if (propsRef.current.adminEditMode && propsRef.current.adminTool.kind === 'move' && e.button === 0) {
+        const { fx, fy } = screenToWorldTile(e.clientX, e.clientY);
+        const hit = findTopFurnitureAt(propsRef.current.layout, fx, fy);
+        if (hit) {
+          callbacksRef.current.onSelectFurniture?.(hit.id);
+          draggedFurnitureRef.current = {
+            id: hit.id,
+            grabOffsetX: fx - hit.x,
+            grabOffsetY: fy - hit.y,
+          };
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+
       dragging = true;
       movedDist = 0;
       startX = e.clientX;
@@ -634,14 +741,24 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const { tx, ty } = screenToWorldTile(e.clientX, e.clientY);
+      const { fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
       hoverTileRef.current = { tx, ty };
+      hoverWorldRef.current = { fx, fy };
 
       const layoutNow = propsRef.current.layout;
-      hoveredItemRef.current =
-        layoutNow.furniture.find(
-          (f) => tx >= f.x && tx < f.x + f.w && ty >= f.y && ty < f.y + f.h
-        ) ?? null;
+      hoveredItemRef.current = findTopFurnitureAt(layoutNow, fx, fy);
+
+      if (draggedFurnitureRef.current) {
+        const df = draggedFurnitureRef.current;
+        const item = layoutNow.furniture.find((f) => f.id === df.id);
+        if (item) {
+          const snap = propsRef.current.snapPx;
+          const nx = Math.max(0, Math.min(layoutNow.width - item.w, snapCoord(fx - df.grabOffsetX, snap)));
+          const ny = Math.max(0, Math.min(layoutNow.height - item.h, snapCoord(fy - df.grabOffsetY, snap)));
+          callbacksRef.current.onMoveFurnitureLive?.(df.id, nx, ny);
+        }
+        return;
+      }
 
       if (!dragging) return;
       const dx = e.clientX - startX;
@@ -656,42 +773,63 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (draggedFurnitureRef.current) {
+        draggedFurnitureRef.current = null;
+        return;
+      }
       if (!dragging) return;
       dragging = false;
       if (movedDist > 6 || e.button !== 0) return;
 
-      const { tx, ty } = screenToWorldTile(e.clientX, e.clientY);
+      const { fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
       const layoutNow = propsRef.current.layout;
       if (tx < 0 || ty < 0 || tx >= layoutNow.width || ty >= layoutNow.height) return;
 
       if (propsRef.current.adminEditMode) {
+        const toolNow = propsRef.current.adminTool;
+        if (toolNow.kind === 'move') {
+          callbacksRef.current.onSelectFurniture?.(null);
+          return;
+        }
+        if (toolNow.kind === 'place_furniture') {
+          const fp = getRotatedFootprint(toolNow.furniture, toolNow.dir);
+          const snap = propsRef.current.snapPx;
+          const sx = Math.max(0, Math.min(layoutNow.width - fp.w, snapCoord(fx - fp.w / 2, snap)));
+          const sy = Math.max(0, Math.min(layoutNow.height - fp.h, snapCoord(fy - fp.h / 2, snap)));
+          callbacksRef.current.onAdminCanvasClick(sx, sy);
+          return;
+        }
+        if (toolNow.kind === 'rotate' || toolNow.kind === 'delete') {
+          callbacksRef.current.onAdminCanvasClick(fx, fy);
+          return;
+        }
         callbacksRef.current.onAdminCanvasClick(tx, ty);
         return;
       }
 
       const me = localSimRef.current;
-      const clickedItem = layoutNow.furniture.find(
-        (f) => tx >= f.x && tx < f.x + f.w && ty >= f.y && ty < f.y + f.h
-      );
+      const clickedItem = findTopFurnitureAt(layoutNow, fx, fy);
 
       if (clickedItem && clickedItem.type === 'chair') {
         const myTile = pxToTile(me.x, me.y);
-        if (myTile.tx === clickedItem.x && myTile.ty === clickedItem.y) {
+        const goalTx = Math.floor(clickedItem.x);
+        const goalTy = Math.floor(clickedItem.y);
+        if (myTile.tx === goalTx && myTile.ty === goalTy) {
           interactWithFurniture(clickedItem);
           return;
         }
-        const path = findPath(layoutNow, myTile.tx, myTile.ty, clickedItem.x, clickedItem.y);
+        const path = findPath(layoutNow, myTile.tx, myTile.ty, goalTx, goalTy);
         if (path.length > 0) {
           pendingInteractRef.current = clickedItem;
           me.path = path;
-          walkMarkerRef.current = { x: clickedItem.x, y: clickedItem.y, until: performance.now() + 1200 };
+          walkMarkerRef.current = { x: goalTx, y: goalTy, until: performance.now() + 1200 };
           if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
           callbacksRef.current.onBroadcastWalk({
             userId: propsRef.current.localUserId,
             fromX: me.x,
             fromY: me.y,
-            toTileX: clickedItem.x,
-            toTileY: clickedItem.y,
+            toTileX: goalTx,
+            toTileY: goalTy,
             sentAt: Date.now(),
           });
         }
@@ -980,29 +1118,52 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         : null;
 
       const toolNow = propsRef.current.adminTool;
-      const previewFootprint =
-        toolNow.kind === 'place_furniture'
-          ? getRotatedFootprint(toolNow.furniture, toolNow.dir)
-          : { w: 1, h: 1 };
-      const previewPx = Math.max(
-        0,
-        Math.min(curLayout.width - previewFootprint.w, hoverTileRef.current.tx)
-      );
-      const previewPy = Math.max(
-        0,
-        Math.min(curLayout.height - previewFootprint.h, hoverTileRef.current.ty)
-      );
+      const dragNow = propsRef.current.catalogDragItem;
+      const snapNow = propsRef.current.snapPx;
+      const snapTile = (val: number) => Math.round((val * TILE_SIZE) / snapNow) * (snapNow / TILE_SIZE);
+
+      let previewPlaceType: FurnitureItem['type'] | undefined;
+      let previewDir: Direction | undefined;
+      let previewFootprint = { w: 1, h: 1 };
+      let previewPx = hoverTileRef.current.tx;
+      let previewPy = hoverTileRef.current.ty;
+
+      if (dragNow?.kind === 'furniture') {
+        previewPlaceType = dragNow.furniture;
+        previewDir = dragNow.dir;
+        previewFootprint = getRotatedFootprint(dragNow.furniture, dragNow.dir);
+        previewPx = Math.max(
+          0,
+          Math.min(curLayout.width - previewFootprint.w, snapTile(hoverWorldRef.current.fx - previewFootprint.w / 2))
+        );
+        previewPy = Math.max(
+          0,
+          Math.min(curLayout.height - previewFootprint.h, snapTile(hoverWorldRef.current.fy - previewFootprint.h / 2))
+        );
+      } else if (toolNow.kind === 'place_furniture') {
+        previewPlaceType = toolNow.furniture;
+        previewDir = toolNow.dir;
+        previewFootprint = getRotatedFootprint(toolNow.furniture, toolNow.dir);
+        previewPx = Math.max(
+          0,
+          Math.min(curLayout.width - previewFootprint.w, snapTile(hoverWorldRef.current.fx - previewFootprint.w / 2))
+        );
+        previewPy = Math.max(
+          0,
+          Math.min(curLayout.height - previewFootprint.h, snapTile(hoverWorldRef.current.fy - previewFootprint.h / 2))
+        );
+      }
 
       const editorPreview: EditorPreview | undefined = editMode
         ? {
             active: true,
-            hoverTileX:
-              toolNow.kind === 'place_furniture' ? previewPx : hoverTileRef.current.tx,
-            hoverTileY:
-              toolNow.kind === 'place_furniture' ? previewPy : hoverTileRef.current.ty,
+            hoverTileX: previewPx,
+            hoverTileY: previewPy,
+            placeType: previewPlaceType,
             w: previewFootprint.w,
             h: previewFootprint.h,
-            dir: toolNow.kind === 'place_furniture' ? toolNow.dir : undefined,
+            dir: previewDir,
+            selectedId: propsRef.current.selectedFurnitureId,
             valid:
               hoverTileRef.current.tx >= 0 &&
               hoverTileRef.current.ty >= 0 &&
@@ -1064,9 +1225,85 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
   }, [cameraRef]);
 
+  const handleCanvasDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!adminEditMode) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const { wx, wy } = unprojectScreen(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      cameraRef.current,
+      rect.width,
+      rect.height,
+      0
+    );
+    hoverWorldRef.current = { fx: wx / TILE_SIZE, fy: wy / TILE_SIZE };
+    hoverTileRef.current = { tx: Math.floor(wx / TILE_SIZE), ty: Math.floor(wy / TILE_SIZE) };
+  };
+
+  const handleCanvasDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!adminEditMode) return;
+    e.preventDefault();
+    const raw = e.dataTransfer.getData('application/x-vo-item');
+    let payload: CatalogDragPayload | null = catalogDragItem;
+    if (raw) {
+      try {
+        payload = JSON.parse(raw) as CatalogDragPayload;
+      } catch {
+        // fallback to catalogDragItem
+      }
+    }
+    if (!payload) return;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const { wx, wy } = unprojectScreen(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      cameraRef.current,
+      rect.width,
+      rect.height,
+      0
+    );
+    const fx = wx / TILE_SIZE;
+    const fy = wy / TILE_SIZE;
+
+    if (payload.kind === 'furniture') {
+      const fp = getRotatedFootprint(payload.furniture, payload.dir);
+      const snap = propsRef.current.snapPx;
+      const sx = Math.max(
+        0,
+        Math.min(layout.width - fp.w, Math.round(((fx - fp.w / 2) * TILE_SIZE) / snap) * (snap / TILE_SIZE))
+      );
+      const sy = Math.max(
+        0,
+        Math.min(layout.height - fp.h, Math.round(((fy - fp.h / 2) * TILE_SIZE) / snap) * (snap / TILE_SIZE))
+      );
+      callbacksRef.current.onDropCatalogItem?.(payload, sx, sy);
+    } else {
+      const tx = Math.max(0, Math.min(layout.width - 1, Math.floor(fx)));
+      const ty = Math.max(0, Math.min(layout.height - 1, Math.floor(fy)));
+      callbacksRef.current.onDropCatalogItem?.(payload, tx, ty);
+    }
+  };
+
   return (
-    <div ref={containerRef} className="relative flex-1 h-full overflow-hidden bg-[#070b13]">
-      <canvas ref={canvasRef} className="block w-full h-full cursor-pointer" />
+    <div
+      ref={containerRef}
+      onDragOver={handleCanvasDragOver}
+      onDrop={handleCanvasDrop}
+      className="relative flex-1 h-full overflow-hidden bg-[#070b13]"
+    >
+      <canvas
+        ref={canvasRef}
+        className={`block w-full h-full ${
+          adminEditMode && adminTool.kind === 'move' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        }`}
+      />
       <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 bg-[#0d1422]/88 border border-[#243247] rounded-full px-3.5 py-1 text-[11px] text-slate-300 hidden md:flex items-center gap-3">
         <span>WASD / Click to Walk</span>
         <span className="text-slate-600">•</span>

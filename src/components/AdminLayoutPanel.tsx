@@ -17,10 +17,19 @@ export type AdminToolMode =
   | { kind: 'delete' }
   | { kind: 'zone'; label: string; color: string };
 
+export type CatalogDragPayload =
+  | { kind: 'furniture'; furniture: FurnitureType; dir: Direction }
+  | { kind: 'tile'; tile: TileType };
+
 interface AdminLayoutPanelProps {
   tool: AdminToolMode;
   onChangeTool: (tool: AdminToolMode) => void;
-  movingId: string | null;
+  selectedFurnitureId: string | null;
+  snapPx: number;
+  onChangeSnapPx: (px: number) => void;
+  onRotateSelected: () => void;
+  onDeleteSelected: () => void;
+  onStartCatalogDrag: (payload: CatalogDragPayload | null) => void;
   dirty: boolean;
   saving: boolean;
   onSave: () => void;
@@ -171,7 +180,12 @@ function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string {
 export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
   tool,
   onChangeTool,
-  movingId,
+  selectedFurnitureId,
+  snapPx,
+  onChangeSnapPx,
+  onRotateSelected,
+  onDeleteSelected,
+  onStartCatalogDrag,
   dirty,
   saving,
   onSave,
@@ -210,7 +224,7 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
             ADMIN OFFICE EDITOR
           </div>
           <div className="text-[10px] text-slate-400">
-            Click canvas to apply • Press F to rotate
+            Drag items to map • Click &amp; drag • R rotate
           </div>
         </div>
         <button
@@ -235,7 +249,7 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
                 : 'bg-[#11151f] border-slate-700 text-slate-200'
             }`}
           >
-            {movingId ? 'TARGET...' : 'MOVE'}
+            SELECT/DRAG
           </button>
           <button
             type="button"
@@ -261,6 +275,58 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
           </button>
         </div>
 
+        {/* Snap Precision */}
+        <div className="flex items-center justify-between gap-2 bg-[#11151f] border border-slate-800 rounded px-2.5 py-1.5">
+          <span className="text-[10px] font-pixel text-slate-400">SNAP STEP</span>
+          <div className="flex items-center gap-1">
+            {[1, 4, 8, 32].map((px) => (
+              <button
+                key={px}
+                type="button"
+                onClick={() => onChangeSnapPx(px)}
+                className={`px-2 py-0.5 rounded text-[10px] font-pixel border cursor-pointer ${
+                  snapPx === px
+                    ? 'bg-sky-500/25 border-sky-400 text-sky-200 font-bold'
+                    : 'bg-[#0b0f18] border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+                title={`Snap to ${px}px`}
+              >
+                {px}px
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Active Selection Controls */}
+        {selectedFurnitureId && (
+          <div className="bg-sky-500/10 border border-sky-400/50 rounded p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[10px] font-pixel text-sky-300">
+                OBJECT SELECTED
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onRotateSelected}
+                  className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-[10px] font-pixel text-amber-200 cursor-pointer"
+                >
+                  ROTATE (R)
+                </button>
+                <button
+                  type="button"
+                  onClick={onDeleteSelected}
+                  className="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-400/50 text-[10px] font-pixel text-red-200 cursor-pointer"
+                >
+                  DEL
+                </button>
+              </div>
+            </div>
+            <div className="text-[10px] text-slate-400">
+              Drag on map • Arrow keys nudge {snapPx}px
+            </div>
+          </div>
+        )}
+
         {/* Floors & Walls */}
         <div>
           <div className="text-[10px] font-pixel text-slate-400 mb-1.5">
@@ -273,13 +339,21 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
                 <button
                   key={t.id}
                   type="button"
+                  draggable
+                  onDragStart={(e) => {
+                    const payload: CatalogDragPayload = { kind: 'tile', tile: t.id };
+                    e.dataTransfer.effectAllowed = 'copy';
+                    e.dataTransfer.setData('application/x-vo-item', JSON.stringify(payload));
+                    onStartCatalogDrag(payload);
+                  }}
+                  onDragEnd={() => onStartCatalogDrag(null)}
                   onClick={() => onChangeTool({ kind: 'place_tile', tile: t.id })}
-                  className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-pointer transition ${
+                  className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing transition ${
                     selected
                       ? 'bg-amber-500/20 border-amber-400 text-amber-200'
                       : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
                   }`}
-                  title={t.label}
+                  title={`${t.label} (drag to map or click)`}
                 >
                   <img
                     src={tileThumbs[t.id]}
@@ -308,9 +382,9 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
                   onChangeTool({ ...tool, dir: rotateDirectionCW(tool.dir) })
                 }
                 className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[10px] font-pixel text-amber-200 cursor-pointer"
-                title="Rotate 90° clockwise (F)"
+                title="Rotate 90° clockwise (R)"
               >
-                ROT (F): {tool.dir.toUpperCase()}
+                ROT (R): {tool.dir.toUpperCase()}
               </button>
             )}
           </div>
@@ -357,28 +431,41 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
           <div className="grid grid-cols-3 gap-1.5">
             {FURNITURE_CHOICES.map((ft) => {
               const selected = tool.kind === 'place_furniture' && tool.furniture === ft;
+              const dragDir: Direction =
+                tool.kind === 'place_furniture'
+                  ? tool.dir
+                  : ft === 'chair'
+                  ? 'up'
+                  : 'down';
               return (
                 <button
                   key={ft}
                   type="button"
+                  draggable
+                  onDragStart={(e) => {
+                    const payload: CatalogDragPayload = {
+                      kind: 'furniture',
+                      furniture: ft,
+                      dir: dragDir,
+                    };
+                    e.dataTransfer.effectAllowed = 'copy';
+                    e.dataTransfer.setData('application/x-vo-item', JSON.stringify(payload));
+                    onStartCatalogDrag(payload);
+                  }}
+                  onDragEnd={() => onStartCatalogDrag(null)}
                   onClick={() =>
                     onChangeTool({
                       kind: 'place_furniture',
                       furniture: ft,
-                      dir:
-                        tool.kind === 'place_furniture'
-                          ? tool.dir
-                          : ft === 'chair'
-                          ? 'up'
-                          : 'down',
+                      dir: dragDir,
                     })
                   }
-                  className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-pointer transition ${
+                  className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing transition ${
                     selected
                       ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
                       : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
                   }`}
-                  title={FURNITURE_SPECS[ft].label}
+                  title={`${FURNITURE_SPECS[ft].label} (drag to map or click)`}
                 >
                   <div className="w-full h-10 bg-[#0b0f18] rounded flex items-center justify-center overflow-hidden">
                     <img

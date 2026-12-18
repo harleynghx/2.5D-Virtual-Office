@@ -12,7 +12,13 @@ import type {
   VelocityPayload,
   WalkTargetPayload,
 } from '../types/realtime';
-import { findPath, getChairAtTile, isTileSolid, type TilePoint } from './pathfinding';
+import {
+  findPath,
+  getChairAtTile,
+  isBaseTileBlocking,
+  isWorldPointBlockedByFurniture,
+  type TilePoint,
+} from './pathfinding';
 
 export interface SimPlayer {
   userId: string;
@@ -134,7 +140,10 @@ function canOccupyPoint(layout: OfficeLayout, px: number, py: number): boolean {
   for (const [cx, cy] of corners) {
     const tx = Math.floor(cx / TILE_SIZE);
     const ty = Math.floor(cy / TILE_SIZE);
-    if (isTileSolid(layout, tx, ty, { allowChairTiles: true })) {
+    if (
+      isBaseTileBlocking(layout, tx, ty) ||
+      isWorldPointBlockedByFurniture(layout, cx, cy, { allowChairTiles: true })
+    ) {
       return false;
     }
   }
