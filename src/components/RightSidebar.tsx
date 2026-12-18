@@ -1,11 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { STATUS_META, type UserStatus } from '../types/avatar';
 import type { ChatMessage, PresenceState } from '../types/realtime';
-import { IconChat, IconUsers } from './PixelIcons';
+import { IconChat, IconSearch, IconUsers } from './PixelIcons';
 
 interface RightSidebarProps {
   open: boolean;
   onToggleOpen: () => void;
+  activeTab: 'team' | 'chat';
+  onChangeTab: (tab: 'team' | 'chat') => void;
+  unreadChat: number;
   peers: PresenceState[];
   localUserId: string;
   chatMessages: ChatMessage[];
@@ -18,6 +21,9 @@ interface RightSidebarProps {
 export const RightSidebar: React.FC<RightSidebarProps> = ({
   open,
   onToggleOpen,
+  activeTab,
+  onChangeTab,
+  unreadChat,
   peers,
   localUserId,
   chatMessages,
@@ -26,15 +32,37 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onSignOut,
   mode,
 }) => {
-  const [tab, setTab] = useState<'team' | 'chat'>('team');
   const [draft, setDraft] = useState('');
+  const [statusFilter, setStatusFilter] = useState<UserStatus | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (tab === 'chat') {
+    if (activeTab === 'chat' && open) {
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [chatMessages.length, tab]);
+  }, [chatMessages.length, activeTab, open]);
+
+  // `/` keyboard shortcut focuses team search when no input is focused
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/') return;
+      const t = e.target;
+      if (
+        t instanceof HTMLElement &&
+        (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (!open) onToggleOpen();
+      onChangeTab('team');
+      window.setTimeout(() => searchInputRef.current?.focus(), 40);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onChangeTab, onToggleOpen, open]);
 
   const counts: Record<UserStatus, number> = {
     working: 0,
@@ -46,6 +74,19 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   for (const p of peers) {
     counts[p.status] = (counts[p.status] || 0) + 1;
   }
+
+  const filteredPeers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return peers.filter((p) => {
+      if (statusFilter && p.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        p.displayName.toLowerCase().includes(q) ||
+        p.roleTitle.toLowerCase().includes(q) ||
+        p.customStatus.toLowerCase().includes(q)
+      );
+    });
+  }, [peers, searchQuery, statusFilter]);
 
   const submitChat = (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,24 +101,29 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       <button
         type="button"
         onClick={onToggleOpen}
-        className="fixed top-3 right-3 z-30 bg-[#161b26]/95 border border-slate-700 hover:border-amber-400 text-slate-200 px-3 py-2 rounded shadow-lg flex items-center gap-2 text-xs font-pixel cursor-pointer"
+        className="fixed top-3 right-3 z-30 bg-[#0d1422]/95 border border-[#243247] hover:border-[#f5c84c] text-slate-200 px-3 py-2 rounded-lg shadow-lg flex items-center gap-2 text-xs font-pixel cursor-pointer"
         title="Expand Team Sidebar"
       >
-        <IconUsers className="w-4 h-4 text-amber-300" />
+        <IconUsers className="w-4 h-4 text-[#f5c84c]" />
         <span>{peers.length} ONLINE</span>
+        {unreadChat > 0 && (
+          <span className="bg-[#f5c84c] text-[#1a1405] px-1.5 py-0.5 rounded-full text-[10px] font-bold">
+            {unreadChat}
+          </span>
+        )}
       </button>
     );
   }
 
   return (
-    <aside className="w-80 h-full bg-[#151923] border-l border-slate-800 flex flex-col shrink-0 z-20">
+    <aside className="w-80 h-full bg-[#0d1422] border-l border-[#243247] flex flex-col shrink-0 z-20">
       {/* Header */}
-      <div className="px-4 py-3 border-b border-slate-800 bg-[#1a202e] flex items-center justify-between">
+      <div className="px-4 py-3 border-b border-[#243247] bg-[#131c2c] flex items-center justify-between">
         <div>
-          <div className="font-pixel text-sm font-bold text-amber-300 tracking-wide">
+          <div className="font-pixel text-xs font-bold text-[#f5c84c] tracking-wide">
             VIRTUAL OFFICE
           </div>
-          <div className="text-[11px] text-slate-400">
+          <div className="text-[11px] text-slate-400 mt-0.5">
             {peers.length} {peers.length === 1 ? 'teammate' : 'teammates'} online •{' '}
             <span className="uppercase">{mode}</span>
           </div>
@@ -86,14 +132,14 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           <button
             type="button"
             onClick={onSignOut}
-            className="text-[10px] font-pixel px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            className="text-[10px] font-pixel px-2 py-1 rounded bg-[#1b2638] hover:bg-slate-700 text-slate-300 border border-[#243247] cursor-pointer"
           >
             EXIT
           </button>
           <button
             type="button"
             onClick={onToggleOpen}
-            className="text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            className="text-xs px-2 py-1 rounded bg-[#1b2638] hover:bg-slate-700 text-slate-300 border border-[#243247] cursor-pointer"
             title="Collapse sidebar"
           >
             »
@@ -101,14 +147,26 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         </div>
       </div>
 
-      {/* Status Breakdown Strip */}
-      <div className="grid grid-cols-4 gap-1.5 p-2.5 border-b border-slate-800 bg-[#12161f]">
+      {/* Interactive Status Filter Strip */}
+      <div className="grid grid-cols-4 gap-1.5 p-2.5 border-b border-[#243247] bg-[#070b13]">
         {(['working', 'idle', 'meeting', 'break'] as UserStatus[]).map((st) => {
           const meta = STATUS_META[st];
+          const active = statusFilter === st;
           return (
-            <div
+            <button
               key={st}
-              className="bg-[#191f2d] border border-slate-800 rounded px-2 py-1.5 text-center"
+              type="button"
+              onClick={() => {
+                setStatusFilter((prev) => (prev === st ? null : st));
+                onChangeTab('team');
+              }}
+              aria-pressed={active}
+              title={`Filter: ${meta.label}`}
+              className={`rounded px-2 py-1.5 text-center border transition cursor-pointer ${
+                active
+                  ? 'bg-[#1b2638] border-[#f5c84c]'
+                  : 'bg-[#131c2c] border-[#243247] hover:border-[#5b6f8c]'
+              }`}
             >
               <div className="font-pixel text-sm font-bold text-white">{counts[st]}</div>
               <div className="flex items-center justify-center gap-1 text-[10px] text-slate-400">
@@ -118,19 +176,19 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 />
                 <span>{meta.label}</span>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-800 bg-[#12161f]">
+      <div className="flex border-b border-[#243247] bg-[#070b13]">
         <button
           type="button"
-          onClick={() => setTab('team')}
+          onClick={() => onChangeTab('team')}
           className={`flex-1 py-2 text-xs font-pixel flex items-center justify-center gap-1.5 cursor-pointer ${
-            tab === 'team'
-              ? 'bg-[#151923] text-amber-300 border-b-2 border-amber-400'
+            activeTab === 'team'
+              ? 'bg-[#0d1422] text-[#f5c84c] border-b-2 border-[#f5c84c]'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -139,63 +197,102 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => setTab('chat')}
+          onClick={() => onChangeTab('chat')}
           className={`flex-1 py-2 text-xs font-pixel flex items-center justify-center gap-1.5 cursor-pointer ${
-            tab === 'chat'
-              ? 'bg-[#151923] text-sky-300 border-b-2 border-sky-400'
+            activeTab === 'chat'
+              ? 'bg-[#0d1422] text-sky-300 border-b-2 border-sky-400'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           <IconChat className="w-3.5 h-3.5" />
           CHAT ({chatMessages.length})
+          {unreadChat > 0 && activeTab !== 'chat' && (
+            <span className="bg-[#f5c84c] text-[#1a1405] px-1.5 rounded-full text-[9px] font-bold">
+              {unreadChat}
+            </span>
+          )}
         </button>
       </div>
 
       {/* Tab Body */}
-      {tab === 'team' ? (
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          {peers.map((p) => {
-            const meta = STATUS_META[p.status];
-            const isMe = p.userId === localUserId;
-            return (
-              <button
-                key={p.userId}
-                type="button"
-                onClick={() => onFocusPlayer(p)}
-                className="w-full text-left bg-[#1b2130] hover:bg-[#22293b] border border-slate-800 rounded p-2.5 transition flex items-center justify-between gap-2 cursor-pointer"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: meta.dotColor }}
-                    />
-                    <span className="text-xs font-semibold text-slate-100 truncate">
-                      {p.displayName}
-                      {isMe ? ' (You)' : ''}
-                    </span>
-                    {p.role === 'admin' && (
-                      <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                        ADMIN
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                    {p.customStatus || p.roleTitle}
-                  </div>
-                </div>
-                <span
-                  className="text-[10px] font-pixel px-1.5 py-0.5 rounded shrink-0"
-                  style={{
-                    backgroundColor: meta.badgeBg,
-                    color: meta.textColor,
+      {activeTab === 'team' ? (
+        <div className="flex-1 flex flex-col min-h-0">
+          <div className="p-2.5 pb-1.5">
+            <div className="relative flex items-center bg-[#131c2c] border border-[#243247] rounded px-2.5 py-1.5 focus-within:border-sky-400">
+              <IconSearch className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Find teammate... (/)"
+                className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+              />
+              {(searchQuery || statusFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStatusFilter(null);
                   }}
+                  className="text-[10px] font-pixel text-slate-400 hover:text-white ml-1 cursor-pointer"
                 >
-                  {meta.label}
-                </span>
-              </button>
-            );
-          })}
+                  CLR
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+            {filteredPeers.length === 0 ? (
+              <div className="text-xs text-slate-500 text-center py-8">
+                No teammates match current filter.
+              </div>
+            ) : (
+              filteredPeers.map((p) => {
+                const meta = STATUS_META[p.status];
+                const isMe = p.userId === localUserId;
+                return (
+                  <button
+                    key={p.userId}
+                    type="button"
+                    onClick={() => onFocusPlayer(p)}
+                    className="w-full text-left bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md p-2.5 transition flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: meta.dotColor }}
+                        />
+                        <span className="text-xs font-semibold text-slate-100 truncate">
+                          {p.displayName}
+                          {isMe ? ' (You)' : ''}
+                        </span>
+                        {p.role === 'admin' && (
+                          <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-[#f5c84c]/15 text-[#f5c84c] border border-[#f5c84c]/30">
+                            ADMIN
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                        {p.customStatus || p.roleTitle}
+                      </div>
+                    </div>
+                    <span
+                      className="text-[10px] font-pixel px-1.5 py-0.5 rounded shrink-0"
+                      style={{
+                        backgroundColor: meta.badgeBg,
+                        color: meta.textColor,
+                      }}
+                    >
+                      {meta.label}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
@@ -214,12 +311,12 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 return (
                   <div
                     key={m.id}
-                    className="bg-[#1b2130] border border-slate-800/80 rounded px-2.5 py-2"
+                    className="bg-[#131c2c] border border-[#243247] rounded-md px-2.5 py-2"
                   >
                     <div className="flex items-center justify-between gap-2 mb-0.5">
                       <span
                         className="text-[11px] font-bold truncate"
-                        style={{ color: m.authorColor || '#38bdf8' }}
+                        style={{ color: m.authorColor || '#60a5fa' }}
                       >
                         {m.authorName}
                       </span>
@@ -237,7 +334,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
           <form
             onSubmit={submitChat}
-            className="p-2.5 border-t border-slate-800 bg-[#12161f] flex gap-1.5"
+            className="p-2.5 border-t border-[#243247] bg-[#070b13] flex gap-1.5"
           >
             <input
               type="text"
@@ -245,11 +342,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               onChange={(e) => setDraft(e.target.value)}
               maxLength={400}
               placeholder="Message office (pops bubble)..."
-              className="flex-1 bg-[#1b2130] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400"
+              className="flex-1 bg-[#131c2c] border border-[#243247] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400"
             />
             <button
               type="submit"
-              className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-pixel font-bold text-xs px-3 rounded cursor-pointer"
+              className="bg-[#f5c84c] hover:bg-amber-300 text-[#1a1405] font-pixel font-bold text-xs px-3 rounded cursor-pointer"
             >
               SEND
             </button>

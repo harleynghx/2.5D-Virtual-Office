@@ -353,6 +353,7 @@ export function findNearestInteractiveFurniture(
     'ping_pong',
     'dartboard',
     'sofa',
+    'floor_lamp',
   ]);
 
   let best: FurnitureItem | null = null;

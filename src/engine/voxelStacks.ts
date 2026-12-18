@@ -1,0 +1,634 @@
+import type { AvatarConfig, Direction, HeldItem } from '../types/avatar';
+import type {
+  DeskCustomization,
+  FurnitureItem,
+  FurnitureType,
+  TileType,
+} from '../types/office';
+import type { AvatarPose } from './avatarSprites';
+import { getZoomScale, projectWorld, type CameraState } from './camera';
+import { createSurface, get2DContext, shadeHex, type SpriteSurface } from './spriteCompiler';
+
+export interface SpriteStack {
+  w: number;
+  d: number;
+  height: number;
+  slices: SpriteSurface[];
+}
+
+class VoxelModel {
+  readonly w: number;
+  readonly d: number;
+  readonly h: number;
+  private grid: (string | null)[];
+
+  constructor(w: number, d: number, h: number) {
+    this.w = w;
+    this.d = d;
+    this.h = h;
+    this.grid = new Array<string | null>(w * d * h).fill(null);
+  }
+
+  private idx(x: number, y: number, z: number): number {
+    return (z * this.d + y) * this.w + x;
+  }
+
+  set(x: number, y: number, z: number, color: string | null): void {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const iz = Math.floor(z);
+    if (ix < 0 || iy < 0 || iz < 0 || ix >= this.w || iy >= this.d || iz >= this.h) return;
+    this.grid[this.idx(ix, iy, iz)] = color;
+  }
+
+  box(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    d: number,
+    h: number,
+    color: string | ((vx: number, vy: number, vz: number) => string | null)
+  ): this {
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const z0 = Math.max(0, Math.floor(z));
+    const x1 = Math.min(this.w, Math.ceil(x + w));
+    const y1 = Math.min(this.d, Math.ceil(y + d));
+    const z1 = Math.min(this.h, Math.ceil(z + h));
+    for (let iz = z0; iz < z1; iz++) {
+      for (let iy = y0; iy < y1; iy++) {
+        for (let ix = x0; ix < x1; ix++) {
+          const c = typeof color === 'function' ? color(ix, iy, iz) : color;
+          if (c !== null) {
+            this.grid[this.idx(ix, iy, iz)] = c;
+          }
+        }
+      }
+    }
+    return this;
+  }
+
+  carve(x: number, y: number, z: number, w: number, d: number, h: number): this {
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const z0 = Math.max(0, Math.floor(z));
+    const x1 = Math.min(this.w, Math.ceil(x + w));
+    const y1 = Math.min(this.d, Math.ceil(y + d));
+    const z1 = Math.min(this.h, Math.ceil(z + h));
+    for (let iz = z0; iz < z1; iz++) {
+      for (let iy = y0; iy < y1; iy++) {
+        for (let ix = x0; ix < x1; ix++) {
+          this.grid[this.idx(ix, iy, iz)] = null;
+        }
+      }
+    }
+    return this;
+  }
+
+  cyl(cx: number, cy: number, z: number, r: number, h: number, color: string): this {
+    const r2 = r * r;
+    const z0 = Math.max(0, Math.floor(z));
+    const z1 = Math.min(this.h, Math.ceil(z + h));
+    for (let iz = z0; iz < z1; iz++) {
+      for (let iy = 0; iy < this.d; iy++) {
+        for (let ix = 0; ix < this.w; ix++) {
+          const dx = ix + 0.5 - cx;
+          const dy = iy + 0.5 - cy;
+          if (dx * dx + dy * dy <= r2) {
+            this.grid[this.idx(ix, iy, iz)] = color;
+          }
+        }
+      }
+    }
+    return this;
+  }
+
+  bake(): SpriteStack {
+    const slices: SpriteSurface[] = [];
+    for (let iz = 0; iz < this.h; iz++) {
+      const s = createSurface(this.w, this.d);
+      const ctx = get2DContext(s);
+      // Slight vertical shading boost toward top of stack for natural depth
+      const zShade = 0.92 + (iz / Math.max(1, this.h)) * 0.14;
+      for (let iy = 0; iy < this.d; iy++) {
+        for (let ix = 0; ix < this.w; ix++) {
+          const c = this.grid[this.idx(ix, iy, iz)];
+          if (!c) continue;
+          const hasAbove = iz + 1 < this.h && this.grid[this.idx(ix, iy, iz + 1)] !== null;
+          ctx.fillStyle = hasAbove ? shadeHex(c, zShade * 0.92) : shadeHex(c, zShade * 1.05);
+          ctx.fillRect(ix, iy, 1, 1);
+        }
+      }
+      slices.push(s);
+    }
+    return { w: this.w, d: this.d, height: this.h, slices };
+  }
+}
+
+const stackCache = new Map<string, SpriteStack>();
+
+function getOrBake(key: string, build: () => VoxelModel): SpriteStack {
+  const hit = stackCache.get(key);
+  if (hit) return hit;
+  const baked = build().bake();
+  if (stackCache.size > 320) {
+    const oldest = stackCache.keys().next().value;
+    if (oldest) stackCache.delete(oldest);
+  }
+  stackCache.set(key, baked);
+  return baked;
+}
+
+export function getTileStack(tile: TileType): SpriteStack | null {
+  switch (tile) {
+    case 'wall_top':
+      return getOrBake('tile:wall_top', () => {
+        const m = new VoxelModel(32, 32, 40);
+        m.box(0, 0, 0, 32, 32, 38, '#283245');
+        m.box(0, 0, 38, 32, 32, 2, '#1b2230');
+        return m;
+      });
+    case 'wall_front':
+      return getOrBake('tile:wall_front', () => {
+        const m = new VoxelModel(32, 12, 44);
+        m.box(0, 0, 0, 32, 12, 4, '#2b3642'); // baseboard
+        m.box(0, 0, 4, 32, 11, 14, '#485869'); // wainscot
+        m.box(0, 0, 18, 32, 12, 2, '#cfd6e0'); // chair rail
+        m.box(0, 0, 20, 32, 11, 22, '#697b8e'); // main wall
+        m.box(0, 0, 42, 32, 12, 2, '#3a4756'); // crown cap
+        return m;
+      });
+    case 'window':
+      return getOrBake('tile:window', () => {
+        const m = new VoxelModel(32, 12, 44);
+        m.box(0, 0, 0, 32, 12, 4, '#2b3642');
+        m.box(0, 0, 4, 32, 11, 14, '#485869');
+        m.box(0, 0, 18, 32, 12, 2, '#cbd5e1');
+        m.box(0, 0, 20, 32, 11, 22, '#697b8e');
+        m.box(0, 0, 42, 32, 12, 2, '#3a4756');
+        // Window cutout + glass
+        m.box(3, 1, 18, 26, 10, 21, '#243040');
+        m.box(5, 2, 20, 10, 8, 17, '#7dd3fc');
+        m.box(17, 2, 20, 10, 8, 17, '#7dd3fc');
+        m.box(15, 2, 20, 2, 8, 17, '#334155');
+        m.box(5, 2, 28, 22, 8, 2, '#334155');
+        return m;
+      });
+    case 'divider_blue':
+      return getOrBake('tile:div_blue', () => {
+        const m = new VoxelModel(32, 8, 22);
+        m.box(0, 0, 0, 32, 8, 3, '#1e293b');
+        m.box(0, 1, 3, 32, 6, 17, '#3b5998');
+        m.box(0, 0, 20, 32, 8, 2, '#60a5fa');
+        return m;
+      });
+    case 'divider_amber':
+      return getOrBake('tile:div_amber', () => {
+        const m = new VoxelModel(32, 8, 22);
+        m.box(0, 0, 0, 32, 8, 3, '#451a03');
+        m.box(0, 1, 3, 32, 6, 17, '#b45309');
+        m.box(0, 0, 20, 32, 8, 2, '#fbbf24');
+        return m;
+      });
+    default:
+      return null;
+  }
+}
+
+export function getChairStack(color: string, dir: Direction): SpriteStack {
+  return getOrBake(`chair:${color}:${dir}`, () => {
+    const m = new VoxelModel(26, 26, 24);
+    // Wheels / base
+    m.box(11, 11, 0, 4, 4, 4, '#1e293b');
+    m.box(6, 12, 0, 14, 2, 2, '#334155');
+    m.box(12, 6, 0, 2, 14, 2, '#334155');
+    // Seat cushion
+    m.box(5, 5, 5, 16, 16, 4, color);
+    m.box(6, 6, 9, 14, 14, 1, shadeHex(color, 1.15));
+    // Backrest positioned opposite facing direction
+    if (dir === 'up') {
+      m.box(5, 18, 9, 16, 3, 14, shadeHex(color, 0.85));
+    } else if (dir === 'down') {
+      m.box(5, 5, 9, 16, 3, 14, shadeHex(color, 0.85));
+    } else if (dir === 'left') {
+      m.box(18, 5, 9, 3, 16, 14, shadeHex(color, 0.85));
+    } else {
+      m.box(5, 5, 9, 3, 16, 14, shadeHex(color, 0.85));
+    }
+    return m;
+  });
+}
+
+export function getDeskStack(
+  custom: DeskCustomization | undefined,
+  lit: boolean
+): SpriteStack {
+  const mon = custom?.monitorStyle ?? 'dual';
+  const lamp = custom?.lampStyle ?? 'warm';
+  const plant = custom?.plantStyle ?? 'succulent';
+  const mug = custom?.mugStyle ?? 'coffee';
+  const plush = custom?.plushieStyle ?? 'none';
+  const key = `desk:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}`;
+
+  return getOrBake(key, () => {
+    const m = new VoxelModel(60, 30, 32);
+    // Legs
+    m.box(3, 3, 0, 4, 24, 14, '#334155');
+    m.box(53, 3, 0, 4, 24, 14, '#334155');
+    // Tabletop
+    m.box(1, 2, 14, 58, 26, 3, '#9c6635');
+    m.box(2, 3, 17, 56, 24, 1, '#b37942');
+    // Desk mat + keyboard
+    m.box(18, 13, 18, 24, 10, 1, '#1e293b');
+    m.box(21, 15, 19, 14, 5, 1, '#94a3b8');
+
+    // Monitor setup
+    const scr = lit ? '#38bdf8' : '#1e293b';
+    if (mon === 'single') {
+      m.box(27, 6, 18, 6, 4, 4, '#334155');
+      m.box(19, 5, 21, 22, 3, 10, '#475569');
+      m.box(20, 8, 22, 20, 1, 8, scr);
+    } else if (mon === 'dual') {
+      m.box(19, 6, 18, 4, 3, 4, '#334155');
+      m.box(37, 6, 18, 4, 3, 4, '#334155');
+      m.box(13, 5, 21, 16, 3, 10, '#475569');
+      m.box(31, 5, 21, 16, 3, 10, '#475569');
+      m.box(14, 8, 22, 14, 1, 8, scr);
+      m.box(32, 8, 22, 14, 1, 8, lit ? '#34d399' : '#1e293b');
+    } else if (mon === 'ultrawide') {
+      m.box(27, 6, 18, 6, 4, 4, '#334155');
+      m.box(13, 5, 21, 34, 3, 10, '#475569');
+      m.box(14, 8, 22, 32, 1, 8, lit ? '#a78bfa' : '#1e293b');
+    } else {
+      m.box(20, 4, 18, 20, 12, 12, '#d6d3d1');
+      m.box(22, 16, 20, 16, 1, 8, lit ? '#4ade80' : '#1c1917');
+    }
+
+    // Lamp
+    if (lamp !== 'none') {
+      const shade =
+        lamp === 'green' ? '#16a34a' : lamp === 'neon' ? '#ec4899' : '#fbbf24';
+      m.box(5, 5, 18, 4, 4, 2, '#475569');
+      m.box(6, 6, 20, 2, 2, 6, '#64748b');
+      m.box(4, 5, 25, 6, 6, 4, shade);
+    }
+
+    // Desk plant
+    if (plant !== 'none') {
+      m.box(49, 5, 18, 6, 6, 4, '#b45309');
+      m.box(48, 4, 22, 8, 8, 5, plant === 'cactus' ? '#22c55e' : '#10b981');
+    }
+
+    // Mug
+    if (mug !== 'none') {
+      m.box(45, 16, 18, 4, 4, 4, '#f8fafc');
+      m.box(46, 17, 22, 2, 2, 1, mug === 'matcha' ? '#4ade80' : '#78350f');
+    }
+
+    // Plushie
+    if (plush !== 'none') {
+      const col = plush === 'duck' ? '#facc15' : plush === 'cat' ? '#f8fafc' : '#22c55e';
+      m.box(5, 16, 18, 6, 6, 6, col);
+    }
+
+    return m;
+  });
+}
+
+export function getFurnitureStack(
+  item: FurnitureItem,
+  options?: { lampLit?: boolean }
+): SpriteStack | null {
+  const type: FurnitureType = item.type;
+
+  if (type === 'floor_lamp') {
+    const lit = options?.lampLit !== false;
+    return getOrBake(`furn:floor_lamp:${lit ? 1 : 0}`, () => {
+      const m = new VoxelModel(24, 24, 42);
+      m.cyl(12, 12, 0, 5, 3, '#334155');
+      m.cyl(12, 12, 3, 1.5, 26, '#475569');
+      m.cyl(12, 12, 28, 7, 10, lit ? '#fde68a' : '#78716c');
+      m.cyl(12, 12, 38, 5, 2, lit ? '#f59e0b' : '#57534e');
+      return m;
+    });
+  }
+
+  switch (type) {
+    case 'conf_table':
+      return getOrBake('furn:conf_table', () => {
+        const m = new VoxelModel(120, 56, 20);
+        m.box(10, 8, 0, 8, 40, 14, '#3f2a1d');
+        m.box(102, 8, 0, 8, 40, 14, '#3f2a1d');
+        m.box(2, 2, 14, 116, 52, 4, '#8b5e3c');
+        m.box(4, 4, 18, 112, 48, 1, '#a4714a');
+        m.box(40, 23, 19, 40, 10, 1, '#334155');
+        m.box(88, 16, 19, 14, 10, 2, '#475569');
+        return m;
+      });
+    case 'coffee_machine':
+      return getOrBake('furn:coffee_machine', () => {
+        const m = new VoxelModel(28, 28, 34);
+        m.box(2, 2, 0, 24, 24, 14, '#78350f');
+        m.box(3, 3, 14, 22, 22, 18, '#475569');
+        m.box(6, 20, 16, 16, 4, 8, '#1e293b');
+        m.box(10, 21, 16, 6, 3, 4, '#f8fafc');
+        m.box(5, 5, 32, 18, 18, 2, '#94a3b8');
+        return m;
+      });
+    case 'vending_machine':
+      return getOrBake('furn:vending_machine', () => {
+        const m = new VoxelModel(28, 28, 44);
+        m.box(2, 2, 0, 24, 24, 42, '#b91c1c');
+        m.box(4, 22, 14, 14, 4, 24, '#bae6fd');
+        m.box(19, 22, 14, 5, 4, 24, '#1e293b');
+        m.box(4, 22, 5, 20, 4, 6, '#1e293b');
+        return m;
+      });
+    case 'water_cooler':
+      return getOrBake('furn:water_cooler', () => {
+        const m = new VoxelModel(24, 24, 38);
+        m.box(5, 5, 0, 14, 14, 22, '#e2e8f0');
+        m.cyl(12, 12, 22, 6, 14, '#38bdf8');
+        m.cyl(12, 12, 34, 4, 2, '#bae6fd');
+        return m;
+      });
+    case 'kitchen_counter':
+      return getOrBake('furn:kitchen_counter', () => {
+        const m = new VoxelModel(60, 28, 20);
+        m.box(1, 2, 0, 58, 24, 16, '#64748b');
+        m.box(0, 1, 16, 60, 26, 3, '#e2e8f0');
+        m.box(8, 6, 17, 16, 14, 2, '#94a3b8');
+        return m;
+      });
+    case 'sofa':
+      return getOrBake(`furn:sofa:${item.dir ?? 'down'}`, () => {
+        const m = new VoxelModel(92, 30, 22);
+        m.box(2, 2, 0, 88, 26, 8, '#312e81');
+        m.box(8, 6, 8, 76, 20, 4, '#4f46e5');
+        if (item.dir === 'up') {
+          m.box(2, 22, 8, 88, 6, 13, '#3730a3');
+        } else {
+          m.box(2, 2, 8, 88, 6, 13, '#3730a3');
+        }
+        m.box(2, 2, 8, 6, 26, 9, '#3730a3');
+        m.box(84, 2, 8, 6, 26, 9, '#3730a3');
+        return m;
+      });
+    case 'bookshelf':
+      return getOrBake('furn:bookshelf', () => {
+        const m = new VoxelModel(60, 24, 42);
+        m.box(2, 2, 0, 56, 20, 42, '#5c3a21');
+        m.carve(4, 12, 4, 52, 10, 34);
+        for (const sz of [6, 18, 30]) {
+          m.box(4, 6, sz, 52, 14, 2, '#7c4d2b');
+          const cols = ['#ef4444', '#3b82f6', '#fbbf24', '#10b981', '#a855f7'];
+          for (let bx = 6, i = 0; bx < 52; bx += 5, i++) {
+            m.box(bx, 10, sz + 2, 4, 8, 8, cols[(i + sz) % cols.length]);
+          }
+        }
+        return m;
+      });
+    case 'plant':
+      return getOrBake('furn:plant', () => {
+        const m = new VoxelModel(24, 24, 34);
+        m.cyl(12, 12, 0, 6, 10, '#b45309');
+        m.cyl(12, 12, 9, 7, 2, '#d97706');
+        m.cyl(12, 12, 11, 2, 6, '#78350f');
+        m.cyl(12, 12, 16, 8, 9, '#15803d');
+        m.cyl(10, 10, 23, 6, 6, '#22c55e');
+        m.cyl(14, 13, 25, 5, 5, '#4ade80');
+        return m;
+      });
+    case 'whiteboard':
+      return getOrBake('furn:whiteboard', () => {
+        const m = new VoxelModel(60, 18, 38);
+        m.box(6, 7, 0, 4, 4, 34, '#475569');
+        m.box(50, 7, 0, 4, 4, 34, '#475569');
+        m.box(4, 6, 12, 52, 6, 24, '#64748b');
+        m.box(6, 8, 14, 48, 4, 20, '#f8fafc');
+        m.box(10, 11, 24, 18, 1, 2, '#3b82f6');
+        m.box(34, 11, 18, 10, 1, 8, '#fef08a');
+        return m;
+      });
+    case 'jukebox':
+      return getOrBake('furn:jukebox', () => {
+        const m = new VoxelModel(26, 26, 38);
+        m.box(2, 2, 0, 22, 22, 30, '#7c2d12');
+        m.box(4, 4, 30, 18, 18, 6, '#facc15');
+        m.box(5, 22, 16, 16, 3, 14, '#38bdf8');
+        m.box(7, 22, 19, 12, 3, 8, '#f472b6');
+        return m;
+      });
+    case 'ping_pong':
+      return getOrBake('furn:ping_pong', () => {
+        const m = new VoxelModel(88, 56, 22);
+        m.box(10, 8, 0, 6, 40, 14, '#1e293b');
+        m.box(72, 8, 0, 6, 40, 14, '#1e293b');
+        m.box(2, 2, 14, 84, 52, 3, '#047857');
+        m.box(2, 2, 17, 84, 52, 1, '#f8fafc');
+        m.box(4, 4, 17, 80, 48, 1, '#047857');
+        m.box(43, 2, 18, 2, 52, 4, '#cbd5e1');
+        return m;
+      });
+    case 'dartboard':
+      return getOrBake('furn:dartboard', () => {
+        const m = new VoxelModel(24, 20, 38);
+        m.box(10, 8, 0, 4, 4, 22, '#64748b');
+        m.box(6, 6, 0, 12, 8, 2, '#334155');
+        m.box(3, 7, 16, 18, 6, 18, '#1e293b');
+        m.box(5, 11, 18, 14, 3, 14, '#ef4444');
+        m.box(8, 12, 21, 8, 3, 8, '#22c55e');
+        m.box(10, 13, 23, 4, 3, 4, '#facc15');
+        return m;
+      });
+    case 'reception_desk':
+      return getOrBake('furn:reception_desk', () => {
+        const m = new VoxelModel(92, 28, 24);
+        m.box(2, 2, 0, 88, 24, 18, '#334155');
+        m.box(6, 24, 10, 80, 3, 3, '#38bdf8');
+        m.box(1, 1, 18, 90, 26, 3, '#cbd5e1');
+        m.box(38, 8, 21, 16, 4, 7, '#0f172a');
+        return m;
+      });
+    case 'cafe_table':
+      return getOrBake('furn:cafe_table', () => {
+        const m = new VoxelModel(26, 26, 20);
+        m.cyl(13, 13, 0, 5, 2, '#334155');
+        m.cyl(13, 13, 2, 2, 13, '#475569');
+        m.cyl(13, 13, 15, 11, 3, '#b45309');
+        m.cyl(13, 13, 18, 10, 1, '#f59e0b');
+        return m;
+      });
+    case 'filing_cabinet':
+      return getOrBake('furn:filing_cabinet', () => {
+        const m = new VoxelModel(24, 24, 30);
+        m.box(3, 3, 0, 18, 18, 28, '#475569');
+        m.box(3, 3, 28, 18, 18, 2, '#64748b');
+        for (const dz of [4, 12, 20]) {
+          m.box(5, 20, dz, 14, 2, 6, '#94a3b8');
+          m.box(9, 21, dz + 2, 6, 2, 2, '#1e293b');
+        }
+        return m;
+      });
+    default:
+      return null;
+  }
+}
+
+export function getAvatarStack(
+  cfg: AvatarConfig,
+  pose: AvatarPose,
+  held: HeldItem
+): SpriteStack {
+  const key = `av:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  return getOrBake(key, () => {
+    const m = new VoxelModel(18, 18, 30);
+    const sit = pose === 'sit';
+    const zBase = sit ? 3 : 0;
+
+    // Legs & shoes
+    if (sit) {
+      m.box(5, 6, zBase + 3, 8, 7, 4, cfg.pantsColor);
+      m.box(5, 11, zBase, 3, 3, 3, '#0f172a');
+      m.box(10, 11, zBase, 3, 3, 3, '#0f172a');
+    } else {
+      const lOff = pose === 'walk1' ? -1 : pose === 'walk2' ? 1 : 0;
+      const rOff = -lOff;
+      m.box(5, 7 + lOff, 0, 3, 4, 2, '#0f172a');
+      m.box(10, 7 + rOff, 0, 3, 4, 2, '#0f172a');
+      m.box(5, 7 + lOff, 2, 3, 4, 7, cfg.pantsColor);
+      m.box(10, 7 + rOff, 2, 3, 4, 7, shadeHex(cfg.pantsColor, 0.88));
+    }
+
+    // Torso / Outfit
+    const tz = zBase + 9;
+    m.box(4, 6, tz, 10, 6, 9, cfg.outfitColor);
+    if (cfg.outfitStyle === 'blazer') {
+      m.box(7, 11, tz + 3, 4, 2, 6, '#f8fafc');
+    } else if (cfg.outfitStyle === 'overalls') {
+      m.box(4, 6, tz, 10, 6, 5, cfg.pantsColor);
+    }
+
+    // Arms
+    const lArmZ = pose === 'dance1' || pose === 'wave' ? tz + 7 : tz + 2;
+    const rArmZ = pose === 'dance2' ? tz + 7 : tz + 2;
+    m.box(2, 7, lArmZ, 2, 4, 6, shadeHex(cfg.outfitColor, 0.82));
+    m.box(2, 7, lArmZ - 1, 2, 3, 2, cfg.skinColor);
+    m.box(14, 7, rArmZ, 2, 4, 6, shadeHex(cfg.outfitColor, 0.82));
+    m.box(14, 7, rArmZ - 1, 2, 3, 2, cfg.skinColor);
+
+    if (held !== 'none') {
+      const hCol = held === 'coffee' ? '#92400e' : held === 'soda' ? '#ef4444' : '#38bdf8';
+      m.box(14, 11, rArmZ, 3, 3, 4, hCol);
+    }
+
+    // Head
+    const hz = tz + 9;
+    m.box(4, 5, hz, 10, 8, 9, cfg.skinColor);
+    // Eyes (south +y face)
+    m.box(6, 12, hz + 3, 2, 1, 2, '#0f172a');
+    m.box(10, 12, hz + 3, 2, 1, 2, '#0f172a');
+
+    // Beard
+    if (cfg.accessory === 'beard') {
+      m.box(4, 10, hz, 10, 3, 3, shadeHex(cfg.hairColor, 0.8));
+    }
+
+    // Hair
+    m.box(4, 4, hz + 7, 10, 9, 3, cfg.hairColor);
+    m.box(4, 4, hz + 2, 10, 2, 6, cfg.hairColor);
+    if (cfg.hairStyle === 'long' || cfg.hairStyle === 'bob') {
+      const len = cfg.hairStyle === 'long' ? 9 : 6;
+      m.box(3, 5, hz + 7 - len, 2, 7, len, cfg.hairColor);
+      m.box(13, 5, hz + 7 - len, 2, 7, len, cfg.hairColor);
+    } else if (cfg.hairStyle === 'bun') {
+      m.box(6, 4, hz + 10, 6, 5, 3, shadeHex(cfg.hairColor, 0.85));
+    } else if (cfg.hairStyle === 'spiky') {
+      m.box(5, 6, hz + 10, 2, 4, 2, cfg.hairColor);
+      m.box(11, 6, hz + 10, 2, 4, 2, cfg.hairColor);
+    }
+
+    // Accessories
+    if (cfg.accessory === 'glasses') {
+      m.box(5, 13, hz + 3, 3, 1, 2, '#0f172a');
+      m.box(10, 13, hz + 3, 3, 1, 2, '#0f172a');
+      m.box(8, 13, hz + 4, 2, 1, 1, '#0f172a');
+    } else if (cfg.accessory === 'headphones') {
+      m.box(3, 7, hz + 3, 2, 4, 4, '#0284c7');
+      m.box(13, 7, hz + 3, 2, 4, 4, '#0284c7');
+      m.box(4, 8, hz + 10, 10, 2, 1, '#38bdf8');
+    } else if (cfg.accessory === 'beanie') {
+      m.box(4, 5, hz + 8, 10, 8, 3, '#ef4444');
+      m.box(7, 7, hz + 11, 4, 4, 1, '#f8fafc');
+    } else if (cfg.accessory === 'cap') {
+      m.box(4, 5, hz + 8, 10, 8, 2, '#2563eb');
+      m.box(4, 12, hz + 8, 10, 3, 1, '#1d4ed8');
+    }
+
+    return m;
+  });
+}
+
+/**
+ * Draw a sprite stack projected onto the 2D canvas with crisp nearest-neighbor scaling.
+ */
+export function drawSpriteStack(
+  ctx: CanvasRenderingContext2D,
+  stack: SpriteStack,
+  wx: number,
+  wy: number,
+  wz: number,
+  turnRad: number,
+  cam: CameraState,
+  viewW: number,
+  viewH: number,
+  options?: { maxZ?: number; shadow?: boolean; alpha?: number }
+): void {
+  const scale = getZoomScale(cam);
+  const pos = projectWorld(wx, wy, wz, cam, viewW, viewH);
+  const maxSlice = Math.min(
+    stack.slices.length,
+    options?.maxZ ?? stack.slices.length
+  );
+
+  // Soft grounded shadow ellipse
+  if (options?.shadow !== false) {
+    ctx.save();
+    ctx.translate(pos.sx, pos.sy);
+    ctx.scale(1, cam.squash);
+    ctx.rotate(cam.yaw + turnRad);
+    ctx.fillStyle = 'rgba(10, 15, 28, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(
+      0,
+      0,
+      (stack.w * 0.52) * scale,
+      (stack.d * 0.52) * scale,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const prevAlpha = ctx.globalAlpha;
+  if (options?.alpha !== undefined) ctx.globalAlpha = options.alpha;
+
+  const angle = cam.yaw + turnRad;
+  const hw = stack.w / 2;
+  const hd = stack.d / 2;
+
+  for (let iz = 0; iz < maxSlice; iz++) {
+    const liftPx = Math.round(iz * cam.spacing * scale);
+    ctx.save();
+    ctx.translate(Math.round(pos.sx), Math.round(pos.sy - liftPx));
+    ctx.scale(scale, scale * cam.squash);
+    ctx.rotate(angle);
+    ctx.drawImage(stack.slices[iz] as CanvasImageSource, -hw, -hd);
+    ctx.restore();
+  }
+
+  if (options?.alpha !== undefined) ctx.globalAlpha = prevAlpha;
+}

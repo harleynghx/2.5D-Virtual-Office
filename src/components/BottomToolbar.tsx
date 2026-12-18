@@ -6,9 +6,9 @@ import {
   type UserStatus,
 } from '../types/avatar';
 import type { LightingMode } from '../types/office';
-import { ZOOM_STEPS } from '../engine/renderer';
 import {
   IconAvatar,
+  IconChat,
   IconDesk,
   IconEdit,
   IconMoon,
@@ -39,9 +39,8 @@ interface BottomToolbarProps {
   onToggleAdminEditor: () => void;
   demoMode: boolean;
   onToggleDemoRole?: () => void;
-  zoomIndex: number;
-  onZoomChange: (nextIdx: number) => void;
-  onRecenter: () => void;
+  unreadChat: number;
+  onOpenChat: () => void;
 }
 
 export const BottomToolbar: React.FC<BottomToolbarProps> = ({
@@ -64,9 +63,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onToggleAdminEditor,
   demoMode,
   onToggleDemoRole,
-  zoomIndex,
-  onZoomChange,
-  onRecenter,
+  unreadChat,
+  onOpenChat,
 }) => {
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const [showEmotes, setShowEmotes] = useState(false);
@@ -75,8 +73,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   const curMeta = STATUS_META[status];
 
   return (
-    <div className="h-12 bg-[#141822] border-t border-slate-800 px-3 flex items-center justify-between gap-2 z-20 shrink-0">
-      {/* Left: Status + Emotes + Avatar */}
+    <div className="h-13 bg-[#0d1422] border-t border-[#243247] px-3 flex items-center justify-between gap-2 z-20 shrink-0">
+      {/* Left Dock: Status, Emotes, Avatar Studio, Personal Desk, Edit Office */}
       <div className="flex items-center gap-2 relative">
         <div className="relative">
           <button
@@ -86,7 +84,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
               setShowStatusMenu((s) => !s);
               setShowEmotes(false);
             }}
-            className="bg-[#1d2434] hover:bg-[#252e42] border border-slate-700 rounded px-2.5 py-1.5 text-xs flex items-center gap-2 cursor-pointer"
+            className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2.5 py-1.5 text-xs flex items-center gap-2 cursor-pointer"
           >
             <span
               className="w-2 h-2 rounded-full"
@@ -98,7 +96,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           </button>
 
           {showStatusMenu && (
-            <div className="absolute bottom-11 left-0 w-60 bg-[#181e2c] border border-slate-700 rounded shadow-2xl p-2.5 space-y-2 z-40">
+            <div className="absolute bottom-12 left-0 w-60 bg-[#131c2c] border border-[#5b6f8c] rounded-lg shadow-2xl p-2.5 space-y-2 z-40">
               <div className="text-[10px] font-pixel text-slate-400">SET STATUS</div>
               <div className="grid grid-cols-2 gap-1">
                 {(Object.keys(STATUS_META) as UserStatus[]).map((st) => {
@@ -113,8 +111,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
                       }}
                       className={`px-2 py-1.5 rounded text-xs flex items-center gap-1.5 cursor-pointer ${
                         status === st
-                          ? 'bg-slate-700 text-white'
-                          : 'bg-[#121620] text-slate-300 hover:bg-slate-800'
+                          ? 'bg-[#1b2638] border border-[#f5c84c] text-white'
+                          : 'bg-[#0d1422] text-slate-300 hover:bg-[#1b2638]'
                       }`}
                     >
                       <span
@@ -132,7 +130,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
                   onChangeCustomStatus(statusInput.trim());
                   setShowStatusMenu(false);
                 }}
-                className="flex gap-1 pt-1 border-t border-slate-800"
+                className="flex gap-1 pt-1 border-t border-[#243247]"
               >
                 <input
                   type="text"
@@ -140,11 +138,11 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
                   value={statusInput}
                   onChange={(e) => setStatusInput(e.target.value)}
                   placeholder="Custom note..."
-                  className="flex-1 bg-[#10141d] border border-slate-700 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-sky-400"
+                  className="flex-1 bg-[#070b13] border border-[#243247] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-sky-400"
                 />
                 <button
                   type="submit"
-                  className="bg-sky-500 text-slate-950 font-pixel text-[10px] font-bold px-2 rounded cursor-pointer"
+                  className="bg-[#f5c84c] text-[#1a1405] font-pixel text-[10px] font-bold px-2 rounded cursor-pointer"
                 >
                   OK
                 </button>
@@ -160,13 +158,13 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
               setShowEmotes((s) => !s);
               setShowStatusMenu(false);
             }}
-            className="bg-[#1d2434] hover:bg-[#252e42] border border-slate-700 rounded px-2.5 py-1.5 text-xs font-pixel text-amber-300 cursor-pointer"
+            className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2.5 py-1.5 text-xs font-pixel text-[#f5c84c] cursor-pointer"
           >
             EMOTES [1-7]
           </button>
 
           {showEmotes && (
-            <div className="absolute bottom-11 left-0 bg-[#181e2c] border border-slate-700 rounded shadow-2xl p-2 flex gap-1.5 z-40">
+            <div className="absolute bottom-12 left-0 bg-[#131c2c] border border-[#5b6f8c] rounded-lg shadow-2xl p-2 flex gap-1.5 z-40">
               {(Object.keys(EMOTE_META) as EmoteId[]).map((id) => {
                 const em = EMOTE_META[id];
                 return (
@@ -177,7 +175,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
                       onTriggerEmote(id);
                       setShowEmotes(false);
                     }}
-                    className="flex flex-col items-center px-2 py-1.5 rounded bg-[#121620] hover:bg-slate-800 border border-slate-800 cursor-pointer"
+                    className="flex flex-col items-center px-2 py-1.5 rounded bg-[#0d1422] hover:bg-[#1b2638] border border-[#243247] cursor-pointer"
                     title={`${em.label} (${em.key})`}
                   >
                     <span className="text-base">{em.icon}</span>
@@ -194,7 +192,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         <button
           type="button"
           onClick={onOpenAvatarEditor}
-          className="bg-[#1d2434] hover:bg-[#252e42] border border-slate-700 rounded px-2.5 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2.5 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1.5 cursor-pointer"
         >
           <IconAvatar className="w-3.5 h-3.5 text-sky-300" />
           <span className="hidden sm:inline">AVATAR</span>
@@ -204,7 +202,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           <button
             type="button"
             onClick={onOpenDeskEditor}
-            className="bg-[#1d2434] hover:bg-[#252e42] border border-amber-500/40 rounded px-2.5 py-1.5 text-xs font-pixel text-amber-300 flex items-center gap-1.5 cursor-pointer"
+            className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#f5c84c]/40 rounded-md px-2.5 py-1.5 text-xs font-pixel text-[#f5c84c] flex items-center gap-1.5 cursor-pointer"
           >
             <IconDesk className="w-3.5 h-3.5" />
             <span className="hidden md:inline">MY DESK</span>
@@ -215,10 +213,10 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           <button
             type="button"
             onClick={onToggleAdminEditor}
-            className={`border rounded px-2.5 py-1.5 text-xs font-pixel flex items-center gap-1.5 cursor-pointer ${
+            className={`border rounded-md px-2.5 py-1.5 text-xs font-pixel flex items-center gap-1.5 cursor-pointer ${
               adminEditMode
-                ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
-                : 'bg-[#1d2434] hover:bg-[#252e42] border-slate-700 text-slate-200'
+                ? 'bg-[#f5c84c] text-[#1a1405] border-amber-300 font-bold'
+                : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-200'
             }`}
           >
             <IconEdit className="w-3.5 h-3.5" />
@@ -229,13 +227,13 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         )}
       </div>
 
-      {/* Right: Lighting, Audio, Jukebox, Demo Role, Zoom */}
+      {/* Right Dock: Demo Role, Lo-fi, Lighting, Sound, Primary Chat CTA */}
       <div className="flex items-center gap-1.5">
         {demoMode && onToggleDemoRole && (
           <button
             type="button"
             onClick={onToggleDemoRole}
-            className="bg-[#1d2434] hover:bg-[#252e42] border border-slate-700 rounded px-2 py-1.5 text-[10px] font-pixel text-slate-300 cursor-pointer"
+            className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-[10px] font-pixel text-slate-300 cursor-pointer"
             title="Toggle Demo Role (Admin / Member) to test permissions"
           >
             ROLE: {isAdmin ? 'ADMIN' : 'MEMBER'}
@@ -245,10 +243,10 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         <button
           type="button"
           onClick={onOpenJukebox}
-          className={`border rounded px-2 py-1.5 text-xs font-pixel flex items-center gap-1.5 cursor-pointer ${
+          className={`border rounded-md px-2.5 py-1.5 text-xs font-pixel flex items-center gap-1.5 cursor-pointer ${
             jukeboxPlaying
               ? 'bg-pink-500/20 border-pink-500/50 text-pink-300'
-              : 'bg-[#1d2434] hover:bg-[#252e42] border-slate-700 text-slate-300'
+              : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-300'
           }`}
           title="Lo-fi Jukebox"
         >
@@ -259,11 +257,11 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         <button
           type="button"
           onClick={onCycleLighting}
-          className="bg-[#1d2434] hover:bg-[#252e42] border border-slate-700 rounded px-2 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2.5 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1.5 cursor-pointer"
           title="Toggle Day / Evening / Night lighting"
         >
           {lighting === 'day' ? (
-            <IconSun className="w-3.5 h-3.5 text-amber-300" />
+            <IconSun className="w-3.5 h-3.5 text-[#f5c84c]" />
           ) : lighting === 'evening' ? (
             <IconSunset className="w-3.5 h-3.5 text-orange-400" />
           ) : (
@@ -275,7 +273,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         <button
           type="button"
           onClick={onToggleMute}
-          className="bg-[#1d2434] hover:bg-[#252e42] border border-slate-700 rounded p-1.5 text-slate-200 cursor-pointer"
+          className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md p-1.5 text-slate-200 cursor-pointer"
           title={muted ? 'Unmute Sound' : 'Mute Sound'}
         >
           {muted ? (
@@ -285,35 +283,21 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           )}
         </button>
 
-        <div className="flex items-center bg-[#1d2434] border border-slate-700 rounded overflow-hidden">
-          <button
-            type="button"
-            onClick={() => onZoomChange(Math.max(0, zoomIndex - 1))}
-            className="px-2 py-1 text-xs font-pixel text-slate-300 hover:bg-slate-700 cursor-pointer"
-            title="Zoom out"
-          >
-            -
-          </button>
-          <span className="px-1.5 text-[11px] font-pixel text-amber-300">
-            {ZOOM_STEPS[zoomIndex]}x
-          </span>
-          <button
-            type="button"
-            onClick={() => onZoomChange(Math.min(ZOOM_STEPS.length - 1, zoomIndex + 1))}
-            className="px-2 py-1 text-xs font-pixel text-slate-300 hover:bg-slate-700 cursor-pointer"
-            title="Zoom in"
-          >
-            +
-          </button>
-        </div>
+        <div className="h-5 w-px bg-[#243247] mx-0.5" />
 
         <button
           type="button"
-          onClick={onRecenter}
-          className="bg-[#1d2434] hover:bg-[#252e42] border border-slate-700 rounded px-2 py-1.5 text-[10px] font-pixel text-slate-300 cursor-pointer"
-          title="Recenter camera on avatar"
+          onClick={onOpenChat}
+          className="bg-[#f5c84c] hover:bg-amber-300 text-[#1a1405] font-pixel font-bold text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 shadow cursor-pointer"
+          title="Open Team Chat"
         >
-          CENTER
+          <IconChat className="w-3.5 h-3.5" />
+          <span>CHAT</span>
+          {unreadChat > 0 && (
+            <span className="bg-[#0d1422] text-[#f5c84c] px-1.5 py-0.5 rounded-full text-[9px] leading-none">
+              {unreadChat}
+            </span>
+          )}
         </button>
       </div>
     </div>

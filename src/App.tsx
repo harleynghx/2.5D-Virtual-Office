@@ -17,7 +17,11 @@ import {
   createDefaultOfficeLayout,
   FURNITURE_SPECS,
 } from './data/defaultOffice';
-import type { CameraState } from './engine/renderer';
+import {
+  loadInitialCameraState,
+  type CameraState,
+  type ViewMode,
+} from './engine/camera';
 import { tileCenterPx } from './engine/simulation';
 import type {
   AvatarConfig,
@@ -62,10 +66,13 @@ export const App: React.FC = () => {
 
   // Local UI state
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarTab, setSidebarTab] = useState<'team' | 'chat'>('team');
+  const [unreadChat, setUnreadChat] = useState(0);
   const [lighting, setLighting] = useState<LightingMode>('day');
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [zoomIndex, setZoomIndex] = useState(1); // 2x default crisp zoom
   const [jukeboxState, setJukeboxState] = useState({ playing: false, trackIndex: 0 });
+  const [floorLampStates, setFloorLampStates] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
 
   // Local presence state mirror
@@ -90,11 +97,12 @@ export const App: React.FC = () => {
   const [savingLayout, setSavingLayout] = useState(false);
 
   const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
-  const cameraRef = useRef<CameraState>({
-    x: 17 * 32,
-    y: 14 * 32,
-    zoomIndex: 1,
-  });
+  const cameraRef = useRef<CameraState>(loadInitialCameraState(17 * 32, 14 * 32));
+  const [viewMode, setViewMode] = useState<ViewMode>(cameraRef.current.viewMode);
+  const sidebarTabRef = useRef(sidebarTab);
+  sidebarTabRef.current = sidebarTab;
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -127,7 +135,11 @@ export const App: React.FC = () => {
 
     const defaultLayout = createDefaultOfficeLayout();
     const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
-    cameraRef.current = { x: spawnPos.x, y: spawnPos.y, zoomIndex: 1 };
+    cameraRef.current = {
+      ...loadInitialCameraState(spawnPos.x, spawnPos.y),
+      zoomIndex: 1,
+    };
+    setViewMode(cameraRef.current.viewMode);
 
     const initialPresence: PresenceState = {
       userId: profile.id,
@@ -215,6 +227,9 @@ export const App: React.FC = () => {
           } else {
             canvasHandleRef.current?.showRemoteSpeech(msg.userId, msg.text);
             soundEngine.playSfx('chatPop');
+            if (!sidebarOpenRef.current || sidebarTabRef.current !== 'chat') {
+              setUnreadChat((u) => u + 1);
+            }
           }
         },
         onDartScoresUpdated: (scores) => {
@@ -387,6 +402,15 @@ export const App: React.FC = () => {
           showToast('Relaxing in the Lounge — Status: Break');
           break;
         }
+        case 'floor_lamp': {
+          soundEngine.playSfx('uiClick');
+          setFloorLampStates((prev) => {
+            const nextOn = prev[item.id] === false;
+            showToast(nextOn ? 'Floor lamp switched ON' : 'Floor lamp switched OFF');
+            return { ...prev, [item.id]: nextOn };
+          });
+          break;
+        }
       }
     },
     [giveHeldItem, profile, showToast, updateLocalPresence]
@@ -529,13 +553,17 @@ export const App: React.FC = () => {
           peers={peers}
           deskAssignments={deskAssignments}
           deskCustomizations={deskCustomizations}
+          floorLampStates={floorLampStates}
           lighting={lighting}
           jukeboxPlaying={jukeboxState.playing}
           cameraRef={cameraRef}
+          zoomIndex={zoomIndex}
+          viewMode={viewMode}
           onZoomChange={(nextIdx) => {
             cameraRef.current.zoomIndex = nextIdx;
             setZoomIndex(nextIdx);
           }}
+          onViewModeChange={(nextMode) => setViewMode(nextMode)}
           onBroadcastWalk={(payload) => backend.broadcastWalkTarget(payload)}
           onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
           onSyncLocalState={(patch) => updateLocalPresence(patch)}
@@ -558,7 +586,19 @@ export const App: React.FC = () => {
 
         <RightSidebar
           open={sidebarOpen}
-          onToggleOpen={() => setSidebarOpen((s) => !s)}
+          onToggleOpen={() => {
+            setSidebarOpen((s) => {
+              const next = !s;
+              if (next && sidebarTab === 'chat') setUnreadChat(0);
+              return next;
+            });
+          }}
+          activeTab={sidebarTab}
+          onChangeTab={(nextTab) => {
+            setSidebarTab(nextTab);
+            if (nextTab === 'chat') setUnreadChat(0);
+          }}
+          unreadChat={unreadChat}
           peers={peerList}
           localUserId={profile.id}
           chatMessages={chatMessages}
@@ -666,12 +706,12 @@ export const App: React.FC = () => {
               }
             : undefined
         }
-        zoomIndex={zoomIndex}
-        onZoomChange={(nextIdx) => {
-          cameraRef.current.zoomIndex = nextIdx;
-          setZoomIndex(nextIdx);
+        unreadChat={unreadChat}
+        onOpenChat={() => {
+          setSidebarOpen(true);
+          setSidebarTab('chat');
+          setUnreadChat(0);
         }}
-        onRecenter={() => canvasHandleRef.current?.recenter()}
       />
 
       {/* Modals */}

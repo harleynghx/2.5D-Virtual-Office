@@ -114,3 +114,71 @@ export const IconAvatar: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
     <rect x="3" y="9" width="10" height="5" />
   </svg>
 );
+
+export const IconTurnLeft: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    <rect x="2" y="4" width="4" height="2" />
+    <rect x="2" y="2" width="2" height="4" />
+    <rect x="4" y="3" width="6" height="2" />
+    <rect x="10" y="5" width="2" height="6" />
+    <rect x="4" y="11" width="6" height="2" />
+  </svg>
+);
+
+export const IconTurnRight: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    <rect x="10" y="4" width="4" height="2" />
+    <rect x="12" y="2" width="2" height="4" />
+    <rect x="6" y="3" width="6" height="2" />
+    <rect x="4" y="5" width="2" height="6" />
+    <rect x="6" y="11" width="6" height="2" />
+  </svg>
+);
+
+export const IconCube: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    <rect x="5" y="2" width="6" height="2" />
+    <rect x="3" y="4" width="2" height="2" />
+    <rect x="11" y="4" width="2" height="2" />
+    <rect x="2" y="6" width="2" height="6" />
+    <rect x="12" y="6" width="2" height="6" />
+    <rect x="4" y="6" width="8" height="2" opacity="0.65" />
+    <rect x="7" y="8" width="2" height="6" opacity="0.65" />
+    <rect x="4" y="12" width="8" height="2" />
+  </svg>
+);
+
+export const IconFit: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    <rect x="2" y="2" width="4" height="2" />
+    <rect x="2" y="2" width="2" height="4" />
+    <rect x="10" y="2" width="4" height="2" />
+    <rect x="12" y="2" width="2" height="4" />
+    <rect x="2" y="12" width="4" height="2" />
+    <rect x="2" y="10" width="2" height="4" />
+    <rect x="10" y="12" width="4" height="2" />
+    <rect x="12" y="10" width="2" height="4" />
+    <rect x="6" y="6" width="4" height="4" />
+  </svg>
+);
+
+export const IconTarget: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    <rect x="7" y="1" width="2" height="3" />
+    <rect x="7" y="12" width="2" height="3" />
+    <rect x="1" y="7" width="3" height="2" />
+    <rect x="12" y="7" width="3" height="2" />
+    <rect x="6" y="6" width="4" height="4" />
+  </svg>
+);
+
+export const IconSearch: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    <rect x="4" y="2" width="5" height="2" />
+    <rect x="2" y="4" width="2" height="5" />
+    <rect x="9" y="4" width="2" height="5" />
+    <rect x="4" y="9" width="5" height="2" />
+    <rect x="10" y="10" width="2" height="2" />
+    <rect x="12" y="12" width="2" height="2" />
+  </svg>
+);

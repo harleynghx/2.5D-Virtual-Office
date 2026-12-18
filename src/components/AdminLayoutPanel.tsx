@@ -53,6 +53,8 @@ const FURNITURE_CHOICES: FurnitureType[] = [
   'reception_desk',
   'rug_lounge',
   'rug_entry',
+  'filing_cabinet',
+  'floor_lamp',
 ];
 
 export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({

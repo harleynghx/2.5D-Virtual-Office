@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+:root {
+  --vo-surface-0: #070b13;
+  --vo-surface-1: #0d1422;
+  --vo-surface-2: #131c2c;
+  --vo-surface-3: #1b2638;
+  --vo-border: #243247;
+  --vo-border-strong: #5b6f8c;
+  --vo-accent: #f5c84c;
+  --vo-accent-ink: #1a1405;
+}
+
 @layer base {
   html,
   body,
@@ -8,8 +19,8 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #11131a;
-    color: #e2e8f0;
+    background-color: var(--vo-surface-0);
+    color: #f3f6fb;
     font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 }
@@ -31,7 +42,7 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #141720;
+  background: var(--vo-surface-1);
 }
 
 ::-webkit-scrollbar-thumb {

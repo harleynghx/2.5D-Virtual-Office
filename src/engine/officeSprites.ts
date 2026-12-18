@@ -40,29 +40,28 @@ function makeTile(drawFn: (ctx: OffscreenCanvasRenderingContext2D | CanvasRender
 function buildTiles(): Record<TileType, SpriteSurface> {
   return {
     floor_check: makeTile((ctx) => {
-      ctx.fillStyle = '#d3d7df';
+      ctx.fillStyle = '#c8cdd6';
       ctx.fillRect(0, 0, 32, 32);
-      ctx.fillStyle = '#c5cad4';
+      ctx.fillStyle = '#bdc3cd';
       ctx.fillRect(0, 0, 16, 16);
       ctx.fillRect(16, 16, 16, 16);
-      ctx.fillStyle = '#dde1e8';
+      ctx.fillStyle = '#d2d7df';
       ctx.fillRect(0, 0, 16, 1);
       ctx.fillRect(16, 16, 16, 1);
     }),
 
     floor_wood: makeTile((ctx) => {
-      ctx.fillStyle = '#9c6e46';
+      ctx.fillStyle = '#9b7753';
       ctx.fillRect(0, 0, 32, 32);
-      // Warm planks
-      ctx.fillStyle = '#a8784e';
+      // Warm muted planks
+      ctx.fillStyle = '#a5815c';
       ctx.fillRect(0, 1, 32, 6);
       ctx.fillRect(0, 17, 32, 6);
-      ctx.fillStyle = '#8b5f3a';
+      ctx.fillStyle = '#8b6847';
       ctx.fillRect(0, 7, 32, 1);
       ctx.fillRect(0, 15, 32, 1);
       ctx.fillRect(0, 23, 32, 1);
       ctx.fillRect(0, 31, 32, 1);
-      // Plank seams
       ctx.fillRect(10, 0, 1, 8);
       ctx.fillRect(24, 8, 1, 8);
       ctx.fillRect(6, 16, 1, 8);
@@ -70,9 +69,9 @@ function buildTiles(): Record<TileType, SpriteSurface> {
     }),
 
     floor_carpet_blue: makeTile((ctx) => {
-      ctx.fillStyle = '#334e7a';
+      ctx.fillStyle = '#3b516e';
       ctx.fillRect(0, 0, 32, 32);
-      ctx.fillStyle = '#3a5788';
+      ctx.fillStyle = '#445c7b';
       for (let y = 0; y < 32; y += 4) {
         for (let x = (y % 8 === 0 ? 0 : 2); x < 32; x += 4) {
           ctx.fillRect(x, y, 2, 2);
@@ -81,9 +80,9 @@ function buildTiles(): Record<TileType, SpriteSurface> {
     }),
 
     floor_carpet_amber: makeTile((ctx) => {
-      ctx.fillStyle = '#7b5333';
+      ctx.fillStyle = '#7c5943';
       ctx.fillRect(0, 0, 32, 32);
-      ctx.fillStyle = '#8a5f3b';
+      ctx.fillStyle = '#8a644c';
       for (let y = 0; y < 32; y += 4) {
         for (let x = (y % 8 === 0 ? 0 : 2); x < 32; x += 4) {
           ctx.fillRect(x, y, 2, 2);
@@ -92,78 +91,82 @@ function buildTiles(): Record<TileType, SpriteSurface> {
     }),
 
     floor_kitchen: makeTile((ctx) => {
-      ctx.fillStyle = '#e8e4da';
+      ctx.fillStyle = '#dcd8cf';
       ctx.fillRect(0, 0, 32, 32);
-      ctx.fillStyle = '#cfd6de';
+      ctx.fillStyle = '#c8c4b9';
       ctx.fillRect(0, 0, 16, 16);
       ctx.fillRect(16, 16, 16, 16);
-      ctx.fillStyle = '#b9c2cc';
+      ctx.fillStyle = '#b4b0a5';
       ctx.fillRect(0, 15, 32, 1);
       ctx.fillRect(15, 0, 1, 32);
     }),
 
     floor_lounge: makeTile((ctx) => {
-      ctx.fillStyle = '#8c603e';
+      ctx.fillStyle = '#627281';
       ctx.fillRect(0, 0, 32, 32);
-      ctx.fillStyle = '#9b6d49';
+      ctx.fillStyle = '#6d7e8f';
       ctx.fillRect(1, 1, 30, 14);
       ctx.fillRect(1, 17, 30, 14);
-      ctx.fillStyle = '#7a5233';
+      ctx.fillStyle = '#566573';
       ctx.fillRect(0, 15, 32, 2);
       ctx.fillRect(0, 31, 32, 1);
-      ctx.fillRect(15, 0, 1, 16);
-      ctx.fillRect(28, 16, 1, 16);
     }),
 
     wall_top: makeTile((ctx) => {
-      ctx.fillStyle = '#1f2636';
+      ctx.fillStyle = '#1b2230';
       ctx.fillRect(0, 0, 32, 32);
-      ctx.fillStyle = '#2d374e';
+      ctx.fillStyle = '#283245';
       ctx.fillRect(1, 1, 30, 26);
-      ctx.fillStyle = '#3c4863';
+      ctx.fillStyle = '#36435c';
       ctx.fillRect(1, 1, 30, 3);
-      ctx.fillStyle = '#171c28';
+      ctx.fillStyle = '#141923';
       ctx.fillRect(0, 27, 32, 5);
     }),
 
     wall_front: makeTile((ctx) => {
-      ctx.fillStyle = '#d4d9e2';
+      ctx.fillStyle = '#596b7d';
       ctx.fillRect(0, 0, 32, 32);
-      // Warm cream/slate paneling
-      ctx.fillStyle = '#e5e9f0';
-      ctx.fillRect(0, 0, 32, 20);
-      ctx.fillStyle = '#b7c0cf';
-      ctx.fillRect(0, 20, 32, 2);
-      // Wainscoting
-      ctx.fillStyle = '#9ba7ba';
-      ctx.fillRect(0, 22, 32, 8);
+      // Calm slate upper wall
+      ctx.fillStyle = '#697b8e';
+      ctx.fillRect(0, 0, 32, 18);
+      // Chair rail
+      ctx.fillStyle = '#cfd6e0';
+      ctx.fillRect(0, 18, 32, 2);
+      // Wainscot panel
+      ctx.fillStyle = '#485869';
+      ctx.fillRect(0, 20, 32, 9);
+      ctx.fillStyle = '#3f4d5c';
+      ctx.fillRect(2, 22, 12, 5);
+      ctx.fillRect(18, 22, 12, 5);
       // Baseboard
-      ctx.fillStyle = '#475569';
+      ctx.fillStyle = '#2b3642';
       ctx.fillRect(0, 29, 32, 3);
     }),
 
     window: makeTile((ctx) => {
-      ctx.fillStyle = '#e5e9f0';
-      ctx.fillRect(0, 0, 32, 22);
-      ctx.fillStyle = '#9ba7ba';
-      ctx.fillRect(0, 22, 32, 8);
-      ctx.fillStyle = '#475569';
+      ctx.fillStyle = '#697b8e';
+      ctx.fillRect(0, 0, 32, 18);
+      ctx.fillStyle = '#cfd6e0';
+      ctx.fillRect(0, 18, 32, 2);
+      ctx.fillStyle = '#485869';
+      ctx.fillRect(0, 20, 32, 9);
+      ctx.fillStyle = '#2b3642';
       ctx.fillRect(0, 29, 32, 3);
       // Window frame
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(3, 2, 26, 20);
+      ctx.fillStyle = '#243040';
+      ctx.fillRect(3, 2, 26, 19);
       ctx.fillStyle = '#7dd3fc';
-      ctx.fillRect(5, 4, 10, 7);
-      ctx.fillRect(17, 4, 10, 7);
-      ctx.fillRect(5, 13, 10, 7);
-      ctx.fillRect(17, 13, 10, 7);
+      ctx.fillRect(5, 4, 10, 6);
+      ctx.fillRect(17, 4, 10, 6);
+      ctx.fillRect(5, 12, 10, 7);
+      ctx.fillRect(17, 12, 10, 7);
       // Sky gleam
       ctx.fillStyle = '#e0f2fe';
       ctx.fillRect(6, 5, 4, 2);
       ctx.fillRect(18, 5, 4, 2);
       // Sill
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillRect(2, 21, 28, 3);
+      ctx.fillRect(2, 20, 28, 3);
     }),
 
     divider_blue: makeTile((ctx) => {
@@ -792,6 +795,44 @@ function buildFurniture(): Record<string, SpriteSurface> {
     ctx.fillRect(4, 6, 24, 12);
     ctx.fillStyle = '#f59e0b';
     ctx.fillRect(5, 7, 22, 9);
+    return s;
+  })();
+
+  // Filing Cabinet (32x42)
+  map.filing_cabinet = (() => {
+    const s = createSurface(32, 42);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.25)';
+    ctx.fillRect(6, 35, 20, 5);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(6, 6, 20, 30);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(7, 4, 18, 5);
+    for (const dy of [11, 20, 28]) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(8, dy, 16, 6);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(13, dy + 2, 6, 2);
+    }
+    return s;
+  })();
+
+  // Floor Lamp (32x46)
+  map.floor_lamp = (() => {
+    const s = createSurface(32, 46);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.24)';
+    ctx.fillRect(10, 39, 12, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(11, 38, 10, 3);
+    ctx.fillRect(15, 16, 2, 23);
+    // Warm shade
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(8, 4, 16, 12);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(10, 6, 12, 8);
+    ctx.fillStyle = '#fef9c3';
+    ctx.fillRect(12, 14, 8, 2);
     return s;
   })();
 

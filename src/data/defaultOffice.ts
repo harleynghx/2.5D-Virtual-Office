@@ -27,6 +27,8 @@ export const FURNITURE_SPECS: Record<FurnitureType, FurnitureFootprintSpec> = {
   rug_lounge: { w: 4, h: 3, walkable: true, label: 'Lounge Rug', interactive: false },
   rug_entry: { w: 3, h: 2, walkable: true, label: 'Welcome Rug', interactive: false },
   cafe_table: { w: 1, h: 1, walkable: false, label: 'Cafe Table', interactive: false },
+  filing_cabinet: { w: 1, h: 1, walkable: false, label: 'Filing Cabinet', interactive: false },
+  floor_lamp: { w: 1, h: 1, walkable: false, label: 'Floor Lamp', interactive: true },
 };
 
 export function createDefaultOfficeLayout(): OfficeLayout {
@@ -126,9 +128,13 @@ export function createDefaultOfficeLayout(): OfficeLayout {
     { id: 'desk-8', type: 'desk_slot', x: 30, y: 14, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk B4' } },
     { id: 'chair-desk-8', type: 'chair', x: 30, y: 15, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-8' } },
 
-    // Center lounge/atrium plants & bookshelf
+    // Center lounge/atrium plants, floor lamps & bookshelf
     { id: 'plant-mid-1', type: 'plant', x: 13, y: 10, w: 1, h: 1 },
     { id: 'plant-mid-2', type: 'plant', x: 22, y: 10, w: 1, h: 1 },
+    { id: 'lamp-lounge-1', type: 'floor_lamp', x: 10, y: 4, w: 1, h: 1 },
+    { id: 'lamp-atrium-1', type: 'floor_lamp', x: 13, y: 17, w: 1, h: 1 },
+    { id: 'cabinet-a1', type: 'filing_cabinet', x: 2, y: 9, w: 1, h: 1 },
+    { id: 'cabinet-b1', type: 'filing_cabinet', x: 33, y: 9, w: 1, h: 1 },
     { id: 'bookshelf-2', type: 'bookshelf', x: 2, y: 20, w: 2, h: 1 },
     { id: 'sofa-2', type: 'sofa', x: 5, y: 20, w: 3, h: 1, dir: 'up' },
 

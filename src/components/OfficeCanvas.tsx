@@ -2,15 +2,23 @@ import React, { useEffect, useRef } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import { FURNITURE_SPECS } from '../data/defaultOffice';
 import {
+  fitCameraToOffice,
+  rotateCamera,
+  screenDeltaToWorld,
+  stepCamera,
+  toggleViewMode,
+  unprojectScreen,
+  ZOOM_STEPS,
+  type CameraState,
+  type ViewMode,
+} from '../engine/camera';
+import {
   findAdjacentWalkableTile,
   findPath,
   getChairAtTile,
 } from '../engine/pathfinding';
 import {
-  getZoomScale,
   renderOfficeScene,
-  ZOOM_STEPS,
-  type CameraState,
   type EditorPreview,
 } from '../engine/renderer';
 import {
@@ -39,10 +47,14 @@ import type {
   WalkTargetPayload,
 } from '../types/realtime';
 import type { AdminToolMode } from './AdminLayoutPanel';
+import { MapControls } from './MapControls';
 
 export interface OfficeCanvasHandle {
   recenter: () => void;
   focusAt: (wx: number, wy: number) => void;
+  fitOffice: () => void;
+  rotateView: (steps: number) => void;
+  toggleView: () => void;
   triggerLocalEmote: (emote: EmoteId) => void;
   showLocalSpeech: (text: string) => void;
   showRemoteSpeech: (userId: string, text: string) => void;
@@ -59,10 +71,14 @@ interface OfficeCanvasProps {
   peers: Record<string, PresenceState>;
   deskAssignments: DeskAssignment[];
   deskCustomizations: Record<string, DeskCustomization>;
+  floorLampStates: Record<string, boolean>;
   lighting: LightingMode;
   jukeboxPlaying: boolean;
   cameraRef: React.MutableRefObject<CameraState>;
+  zoomIndex: number;
+  viewMode: ViewMode;
   onZoomChange: (nextIdx: number) => void;
+  onViewModeChange: (nextMode: ViewMode) => void;
   onBroadcastWalk: (payload: WalkTargetPayload) => void;
   onBroadcastVel: (payload: VelocityPayload) => void;
   onSyncLocalState: (patch: Partial<PresenceState>) => void;
@@ -84,10 +100,14 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   peers,
   deskAssignments,
   deskCustomizations,
+  floorLampStates,
   lighting,
   jukeboxPlaying,
   cameraRef,
+  zoomIndex,
+  viewMode,
   onZoomChange,
+  onViewModeChange,
   onBroadcastWalk,
   onBroadcastVel,
   onSyncLocalState,
@@ -102,7 +122,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  // Latest props ref for rAF loop
   const propsRef = useRef({
     layout,
     localUserId,
@@ -110,6 +129,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     peers,
     deskAssignments,
     deskCustomizations,
+    floorLampStates,
     lighting,
     jukeboxPlaying,
     adminEditMode,
@@ -122,6 +142,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     peers,
     deskAssignments,
     deskCustomizations,
+    floorLampStates,
     lighting,
     jukeboxPlaying,
     adminEditMode,
@@ -130,6 +151,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
   const callbacksRef = useRef({
     onZoomChange,
+    onViewModeChange,
     onBroadcastWalk,
     onBroadcastVel,
     onSyncLocalState,
@@ -140,6 +162,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   });
   callbacksRef.current = {
     onZoomChange,
+    onViewModeChange,
     onBroadcastWalk,
     onBroadcastVel,
     onSyncLocalState,
@@ -149,7 +172,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onAdminCanvasClick,
   };
 
-  // Simulation refs
   const localSimRef = useRef<SimPlayer>(createSimPlayerFromPresence(localPresence));
   const remoteSimsRef = useRef<Map<string, SimPlayer>>(new Map());
   const particlesRef = useRef<Particle[]>([]);
@@ -184,7 +206,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     }
   };
 
-  // Sync local profile/status changes into SimPlayer without resetting position
   useEffect(() => {
     const me = localSimRef.current;
     me.displayName = localPresence.displayName;
@@ -196,7 +217,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     me.heldItem = localPresence.heldItem;
   }, [localPresence]);
 
-  // Sync peer list into remoteSim map
   useEffect(() => {
     const map = remoteSimsRef.current;
     const activeIds = new Set<string>();
@@ -226,7 +246,34 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     }
   }, [peers, localUserId]);
 
-  // Expose imperative actions to App
+  const runFitOffice = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    cameraFollowRef.current = false;
+    const nextIdx = fitCameraToOffice(
+      cameraRef.current,
+      propsRef.current.layout.width * TILE_SIZE,
+      propsRef.current.layout.height * TILE_SIZE,
+      container.clientWidth,
+      container.clientHeight
+    );
+    callbacksRef.current.onZoomChange(nextIdx);
+  };
+
+  const runRotate = (steps: number) => {
+    if (propsRef.current.adminEditMode) return;
+    rotateCamera(cameraRef.current, steps);
+    callbacksRef.current.onViewModeChange(cameraRef.current.viewMode);
+    soundEngine.playSfx('uiClick');
+  };
+
+  const runToggleView = () => {
+    if (propsRef.current.adminEditMode) return;
+    const mode = toggleViewMode(cameraRef.current);
+    callbacksRef.current.onViewModeChange(mode);
+    soundEngine.playSfx('uiClick');
+  };
+
   useEffect(() => {
     handleRef.current = {
       recenter: () => {
@@ -239,11 +286,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         cameraRef.current.x = wx;
         cameraRef.current.y = wy;
       },
+      fitOffice: runFitOffice,
+      rotateView: runRotate,
+      toggleView: runToggleView,
       triggerLocalEmote: (emote: EmoteId) => {
         const me = localSimRef.current;
         me.activeEmote = emote;
-        me.emoteExpiresAt =
-          emote === 'dance' ? null : performance.now() + 2400;
+        me.emoteExpiresAt = emote === 'dance' ? null : performance.now() + 2400;
         if (emote === 'party') {
           spawnConfetti(me.x, me.y);
         }
@@ -308,9 +357,29 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         localSimRef.current.sittingChairId = null;
       },
     };
-  }, [cameraRef, handleRef]);
+  });
 
-  // Keyboard movement + emote shortcuts + E interact
+  // Compute world-space movement vector rotated by current camera yaw
+  const getWorldInputVector = () => {
+    const k = keysDownRef.current;
+    let sx = 0;
+    let sy = 0;
+    if (k.has('KeyA') || k.has('ArrowLeft')) sx -= 1;
+    if (k.has('KeyD') || k.has('ArrowRight')) sx += 1;
+    if (k.has('KeyW') || k.has('ArrowUp')) sy -= 1;
+    if (k.has('KeyS') || k.has('ArrowDown')) sy += 1;
+    if (sx === 0 && sy === 0) return { vx: 0, vy: 0 };
+
+    const yaw = cameraRef.current.yaw;
+    const cs = Math.cos(yaw);
+    const sn = Math.sin(yaw);
+    // Rotate screen vector by -yaw so W always walks up-screen
+    return {
+      vx: sx * cs + sy * sn,
+      vy: -sx * sn + sy * cs,
+    };
+  };
+
   useEffect(() => {
     const isInputFocused = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
@@ -323,21 +392,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       autoIdleSentRef.current = false;
     };
 
-    const getInputVector = () => {
-      const k = keysDownRef.current;
-      let vx = 0;
-      let vy = 0;
-      if (k.has('KeyA') || k.has('ArrowLeft')) vx -= 1;
-      if (k.has('KeyD') || k.has('ArrowRight')) vx += 1;
-      if (k.has('KeyW') || k.has('ArrowUp')) vy -= 1;
-      if (k.has('KeyS') || k.has('ArrowDown')) vy += 1;
-      return { vx, vy };
-    };
-
     const emitVelocityIfChanged = () => {
-      const { vx, vy } = getInputVector();
+      const { vx, vy } = getWorldInputVector();
       const prev = lastVelVectorRef.current;
-      if (vx === prev.vx && vy === prev.vy) return;
+      if (Math.abs(vx - prev.vx) < 1e-4 && Math.abs(vy - prev.vy) < 1e-4) return;
       lastVelVectorRef.current = { vx, vy };
 
       const me = localSimRef.current;
@@ -376,6 +434,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isInputFocused(e.target)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       markActive();
 
       if (
@@ -397,14 +456,25 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
       if (e.code === 'KeyE') {
         const me = localSimRef.current;
-        const nearest = findNearestInteractiveFurniture(
-          propsRef.current.layout,
-          me.x,
-          me.y
-        );
-        if (nearest) {
-          interactWithFurniture(nearest);
-        }
+        const nearest = findNearestInteractiveFurniture(propsRef.current.layout, me.x, me.y);
+        if (nearest) interactWithFurniture(nearest);
+        return;
+      }
+
+      if (e.code === 'KeyQ') {
+        runRotate(-1);
+        return;
+      }
+      if (e.code === 'KeyR') {
+        runRotate(1);
+        return;
+      }
+      if (e.code === 'KeyV') {
+        runToggleView();
+        return;
+      }
+      if (e.code === 'Digit0') {
+        runFitOffice();
         return;
       }
 
@@ -436,7 +506,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [handleRef]);
+  });
 
   const interactWithFurniture = (item: FurnitureItem) => {
     const me = localSimRef.current;
@@ -463,7 +533,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     callbacksRef.current.onInteractFurniture(item);
   };
 
-  // Pointer interactions (Pan, Zoom, Click-to-Walk, Admin Edit)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -475,13 +544,11 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     let camStartX = 0;
     let camStartY = 0;
 
-    const screenToWorld = (clientX: number, clientY: number) => {
+    const screenToWorldTile = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
-      const zoom = getZoomScale(cameraRef.current);
-      const camLeft = Math.round(cameraRef.current.x - rect.width / (2 * zoom));
-      const camTop = Math.round(cameraRef.current.y - rect.height / (2 * zoom));
-      const wx = camLeft + (clientX - rect.left) / zoom;
-      const wy = camTop + (clientY - rect.top) / zoom;
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const { wx, wy } = unprojectScreen(sx, sy, cameraRef.current, rect.width, rect.height, 0);
       return {
         wx,
         wy,
@@ -503,7 +570,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const { tx, ty } = screenToWorld(e.clientX, e.clientY);
+      const { tx, ty } = screenToWorldTile(e.clientX, e.clientY);
       hoverTileRef.current = { tx, ty };
 
       const layoutNow = propsRef.current.layout;
@@ -518,9 +585,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       movedDist = Math.hypot(dx, dy);
       if (movedDist > 6) {
         cameraFollowRef.current = false;
-        const zoom = getZoomScale(cameraRef.current);
-        cameraRef.current.x = camStartX - dx / zoom;
-        cameraRef.current.y = camStartY - dy / zoom;
+        const { dwx, dwy } = screenDeltaToWorld(dx, dy, cameraRef.current);
+        cameraRef.current.x = camStartX - dwx;
+        cameraRef.current.y = camStartY - dwy;
       }
     };
 
@@ -529,7 +596,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       dragging = false;
       if (movedDist > 6 || e.button !== 0) return;
 
-      const { tx, ty } = screenToWorld(e.clientX, e.clientY);
+      const { tx, ty } = screenToWorldTile(e.clientX, e.clientY);
       const layoutNow = propsRef.current.layout;
       if (tx < 0 || ty < 0 || tx >= layoutNow.width || ty >= layoutNow.height) return;
 
@@ -543,7 +610,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         (f) => tx >= f.x && tx < f.x + f.w && ty >= f.y && ty < f.y + f.h
       );
 
-      // Chair click -> walk onto chair and sit
       if (clickedItem && clickedItem.type === 'chair') {
         const myTile = pxToTile(me.x, me.y);
         if (myTile.tx === clickedItem.x && myTile.ty === clickedItem.y) {
@@ -568,7 +634,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
-      // Interactive non-walkable furniture click -> walk adjacent then interact
       if (clickedItem && FURNITURE_SPECS[clickedItem.type]?.interactive) {
         const myTile = pxToTile(me.x, me.y);
         const cx = Math.max(clickedItem.x, Math.min(myTile.tx, clickedItem.x + clickedItem.w - 1));
@@ -598,7 +663,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
-      // Normal floor click-to-walk
       const myTile = pxToTile(me.x, me.y);
       const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty);
       if (path.length > 0) {
@@ -639,7 +703,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
   }, [cameraRef]);
 
-  // Main 60fps Canvas Loop + ResizeObserver + visibilitychange pause
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -676,20 +739,17 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         localUserId: uid,
         deskAssignments: assigns,
         deskCustomizations: customs,
+        floorLampStates: lampStates,
         lighting: curLighting,
         jukeboxPlaying: jbPlaying,
         adminEditMode: editMode,
       } = propsRef.current;
 
-      // 1. Step local player
-      const k = keysDownRef.current;
-      let ivx = 0;
-      let ivy = 0;
-      if (k.has('KeyA') || k.has('ArrowLeft')) ivx -= 1;
-      if (k.has('KeyD') || k.has('ArrowRight')) ivx += 1;
-      if (k.has('KeyW') || k.has('ArrowUp')) ivy -= 1;
-      if (k.has('KeyS') || k.has('ArrowDown')) ivy += 1;
+      // Smoothly ease camera yaw & pitch (2D <-> 2.5D, Q/R turns, Edit Mode flat)
+      stepCamera(cameraRef.current, editMode, dt * 1000);
 
+      // 1. Step local player (WASD rotated into world space relative to camera yaw)
+      const { vx: ivx, vy: ivy } = getWorldInputVector();
       const me = localSimRef.current;
       const stepRes = stepLocalPlayer(me, curLayout, ivx, ivy, dt, now);
 
@@ -703,7 +763,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         soundEngine.playSfx('footstep');
       }
 
-      // 2Hz velocity/position correction heartbeat while moving via keys
       if ((ivx !== 0 || ivy !== 0) && now - lastHeartbeatRef.current >= 500) {
         lastHeartbeatRef.current = now;
         velSeqRef.current += 1;
@@ -742,12 +801,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       }
 
-      // 2. Step remote players
       for (const r of remoteSimsRef.current.values()) {
         stepRemotePlayer(r, curLayout, dt, now);
       }
 
-      // 3. Ambient particles (coffee steam, jukebox notes)
       ambientTimer += dt;
       if (ambientTimer >= 0.45) {
         ambientTimer = 0;
@@ -779,7 +836,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       }
 
-      // Update particles
       const pts = particlesRef.current;
       for (let i = pts.length - 1; i >= 0; i--) {
         const pt = pts[i];
@@ -790,19 +846,15 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
         pt.x += pt.vx * dt;
         pt.y += pt.vy * dt;
-        if (pt.kind === 'confetti') {
-          pt.vy += 120 * dt;
-        }
+        if (pt.kind === 'confetti') pt.vy += 120 * dt;
       }
 
-      // 4. Camera follow
       if (cameraFollowRef.current) {
         const alpha = 1 - Math.exp(-8 * dt);
         cameraRef.current.x += (me.x - cameraRef.current.x) * alpha;
         cameraRef.current.y += (me.y - cameraRef.current.y) * alpha;
       }
 
-      // 5. Inactivity check (Working -> Idle after 7 min)
       if (
         !autoIdleSentRef.current &&
         me.status === 'working' &&
@@ -812,7 +864,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         callbacksRef.current.onSyncLocalState({ status: 'idle' });
       }
 
-      // 6. Nearest prompt
       const nearest = findNearestInteractiveFurniture(curLayout, me.x, me.y);
       const nearestPrompt = nearest
         ? {
@@ -822,6 +873,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
                 ? me.sittingChairId === nearest.id
                   ? 'Sitting'
                   : 'Sit'
+                : nearest.type === 'floor_lamp'
+                ? lampStates[nearest.id] === false
+                  ? 'Lamp On'
+                  : 'Lamp Off'
                 : FURNITURE_SPECS[nearest.type]?.label ?? 'Interact',
           }
         : null;
@@ -839,7 +894,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           }
         : undefined;
 
-      // 7. Render 5-pass scene
       renderOfficeScene({
         ctx,
         width: viewW,
@@ -853,6 +907,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         localUserId: uid,
         deskAssignments: assigns,
         deskCustomizations: customs,
+        floorLampStates: lampStates,
         walkMarker: walkMarkerRef.current,
         hoveredItem: hoveredItemRef.current,
         nearestPrompt,
@@ -878,11 +933,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
 
     const onVisibilityChange = () => {
-      if (document.hidden) {
-        stopLoop();
-      } else {
-        startLoop();
-      }
+      if (document.hidden) stopLoop();
+      else startLoop();
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -896,15 +948,39 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   }, [cameraRef]);
 
   return (
-    <div ref={containerRef} className="relative flex-1 h-full overflow-hidden bg-[#0f121a]">
+    <div ref={containerRef} className="relative flex-1 h-full overflow-hidden bg-[#070b13]">
       <canvas ref={canvasRef} className="block w-full h-full cursor-pointer" />
-      <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 bg-[#141822]/85 border border-slate-700/80 rounded-full px-3.5 py-1 text-[11px] text-slate-300 hidden md:flex items-center gap-3">
+      <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 bg-[#0d1422]/88 border border-[#243247] rounded-full px-3.5 py-1 text-[11px] text-slate-300 hidden md:flex items-center gap-3">
         <span>WASD / Click to Walk</span>
         <span className="text-slate-600">•</span>
-        <span>E / Click Props</span>
+        <span>Q/R Turn • V 2D/2.5D</span>
         <span className="text-slate-600">•</span>
-        <span>Drag to Pan • Scroll to Zoom</span>
+        <span>E / Click Props</span>
       </div>
+      <MapControls
+        zoomIndex={zoomIndex}
+        viewMode={viewMode}
+        adminEditMode={adminEditMode}
+        onZoomIn={() => {
+          const next = Math.min(ZOOM_STEPS.length - 1, cameraRef.current.zoomIndex + 1);
+          cameraRef.current.zoomIndex = next;
+          onZoomChange(next);
+        }}
+        onZoomOut={() => {
+          const next = Math.max(0, cameraRef.current.zoomIndex - 1);
+          cameraRef.current.zoomIndex = next;
+          onZoomChange(next);
+        }}
+        onFitOffice={runFitOffice}
+        onRecenter={() => {
+          cameraFollowRef.current = true;
+          cameraRef.current.x = localSimRef.current.x;
+          cameraRef.current.y = localSimRef.current.y;
+        }}
+        onRotateLeft={() => runRotate(-1)}
+        onRotateRight={() => runRotate(1)}
+        onToggleViewMode={runToggleView}
+      />
     </div>
   );
 };

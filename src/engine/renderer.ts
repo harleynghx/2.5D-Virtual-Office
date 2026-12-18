@@ -12,16 +12,27 @@ import {
   type OfficeLayout,
 } from '../types/office';
 import { getAvatarSpriteSet, type AvatarPose } from './avatarSprites';
+import {
+  getZoomScale,
+  isCameraFlat,
+  projectWorld,
+  ZOOM_STEPS,
+  type CameraState,
+  type ViewMode,
+} from './camera';
 import { getChairSpritePair, getOfficeSpriteAtlas } from './officeSprites';
 import type { Particle, SimPlayer } from './simulation';
+import { createSurface, get2DContext, type SpriteSurface } from './spriteCompiler';
+import {
+  drawSpriteStack,
+  getAvatarStack,
+  getChairStack,
+  getDeskStack,
+  getFurnitureStack,
+  getTileStack,
+} from './voxelStacks';
 
-export const ZOOM_STEPS = [1, 2, 3, 4] as const;
-
-export interface CameraState {
-  x: number; // world px at screen center
-  y: number; // world px at screen center
-  zoomIndex: number; // index into ZOOM_STEPS
-}
+export { getZoomScale, ZOOM_STEPS, type CameraState, type ViewMode };
 
 export interface EditorPreview {
   active: boolean;
@@ -44,6 +55,7 @@ export interface RenderSceneInput {
   localUserId: string;
   deskAssignments: DeskAssignment[];
   deskCustomizations: Record<string, DeskCustomization>;
+  floorLampStates: Record<string, boolean>;
   walkMarker: { x: number; y: number; until: number } | null;
   hoveredItem: FurnitureItem | null;
   nearestPrompt: { item: FurnitureItem; label: string } | null;
@@ -56,10 +68,6 @@ interface RenderableEntity {
   sortY: number;
   subLayer: number;
   draw: (ctx: CanvasRenderingContext2D) => void;
-}
-
-export function getZoomScale(camera: CameraState): number {
-  return ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, camera.zoomIndex))];
 }
 
 function resolveAvatarPose(p: SimPlayer, now: number): AvatarPose {
@@ -76,6 +84,19 @@ function resolveAvatarPose(p: SimPlayer, now: number): AvatarPose {
     return Math.floor(p.walkAnimTime * 7) % 2 === 0 ? 'walk1' : 'walk2';
   }
   return 'idle';
+}
+
+function dirToTurnRad(dir: Direction): number {
+  switch (dir) {
+    case 'down':
+      return 0;
+    case 'left':
+      return Math.PI / 2;
+    case 'up':
+      return Math.PI;
+    case 'right':
+      return -Math.PI / 2;
+  }
 }
 
 function getFurnitureDrawAnchor(item: FurnitureItem): {
@@ -118,9 +139,113 @@ function getFurnitureDrawAnchor(item: FurnitureItem): {
       return { dx: px, dy: py - 4, sortY: footY };
     case 'cafe_table':
       return { dx: px, dy: py - 2, sortY: footY };
+    case 'filing_cabinet':
+      return { dx: px, dy: py - 8, sortY: footY };
+    case 'floor_lamp':
+      return { dx: px, dy: py - 12, sortY: footY };
     default:
       return { dx: px, dy: py, sortY: footY };
   }
+}
+
+let floorCacheKey = '';
+let floorCacheSurface: SpriteSurface | null = null;
+
+function getCachedFloorSurface(
+  layout: OfficeLayout,
+  deskCustomizations: Record<string, DeskCustomization>
+): SpriteSurface {
+  const rugSig = layout.furniture
+    .filter((f) => f.type === 'desk_slot')
+    .map((f) => `${f.id}:${deskCustomizations[f.id]?.rugColor ?? ''}`)
+    .join('|');
+  const key = `${layout.width}x${layout.height}|${JSON.stringify(layout.tiles)}|${JSON.stringify(
+    layout.furniture.filter((f) => f.type === 'rug_lounge' || f.type === 'rug_entry')
+  )}|${rugSig}`;
+
+  if (floorCacheSurface && floorCacheKey === key) {
+    return floorCacheSurface;
+  }
+
+  const atlas = getOfficeSpriteAtlas();
+  const s = createSurface(layout.width * TILE_SIZE, layout.height * TILE_SIZE);
+  const c = get2DContext(s);
+
+  for (let ty = 0; ty < layout.height; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      const tile = row[tx];
+      const baseTile =
+        tile === 'wall_front' ||
+        tile === 'window' ||
+        tile === 'divider_blue' ||
+        tile === 'divider_amber'
+          ? atlas.tiles.floor_check
+          : tile === 'wall_top'
+          ? null
+          : atlas.tiles[tile] ?? atlas.tiles.floor_check;
+      if (baseTile) {
+        c.drawImage(baseTile as CanvasImageSource, tx * TILE_SIZE, ty * TILE_SIZE);
+      }
+    }
+  }
+
+  for (const item of layout.furniture) {
+    if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
+      const spr = atlas.furniture[item.type];
+      if (spr) c.drawImage(spr as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
+    }
+    if (item.type === 'desk_slot') {
+      const custom = deskCustomizations[item.id];
+      if (custom && custom.rugColor && custom.rugColor !== 'none') {
+        c.fillStyle = custom.rugColor;
+        c.globalAlpha = 0.48;
+        c.fillRect(
+          item.x * TILE_SIZE - 4,
+          item.y * TILE_SIZE + 16,
+          item.w * TILE_SIZE + 8,
+          TILE_SIZE + 22
+        );
+        c.globalAlpha = 1;
+      }
+    }
+  }
+
+  floorCacheKey = key;
+  floorCacheSurface = s;
+  return s;
+}
+
+function drawWallClockOverlay(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  zoom: number
+): void {
+  const r = Math.max(7, Math.round(7 * Math.min(2, zoom * 0.75)));
+  const d = new Date();
+  const minAng = (d.getMinutes() / 60) * Math.PI * 2 - Math.PI / 2;
+  const hrAng = (((d.getHours() % 12) + d.getMinutes() / 60) / 12) * Math.PI * 2 - Math.PI / 2;
+
+  ctx.save();
+  ctx.fillStyle = '#f8fafc';
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(sx, sy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(sx + Math.cos(hrAng) * (r * 0.55), sy + Math.sin(hrAng) * (r * 0.55));
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(sx + Math.cos(minAng) * (r * 0.78), sy + Math.sin(minAng) * (r * 0.78));
+  ctx.stroke();
+  ctx.restore();
 }
 
 export function renderOfficeScene(input: RenderSceneInput): void {
@@ -132,35 +257,254 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     now,
     layout,
     camera,
-    lighting,
     players,
     localUserId,
     deskAssignments,
-    deskCustomizations,
-    walkMarker,
-    hoveredItem,
     nearestPrompt,
-    jukeboxPlaying,
-    particles,
     editorPreview,
   } = input;
 
-  const atlas = getOfficeSpriteAtlas();
   const zoom = getZoomScale(camera);
+  const flat = isCameraFlat(camera);
 
-  // Integer world-pixel camera origin to prevent pixel swimming
-  const camLeft = Math.round(camera.x - width / (2 * zoom));
-  const camTop = Math.round(camera.y - height / (2 * zoom));
+  const assignmentByDesk = new Map<string, DeskAssignment>();
+  for (const a of deskAssignments) {
+    assignmentByDesk.set(a.deskId, a);
+  }
+  const deskOccupied = new Map<string, boolean>();
+  for (const p of players) {
+    if (p.sittingChairId) {
+      const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
+      if (chair?.meta?.pairedDeskId) {
+        deskOccupied.set(chair.meta.pairedDeskId, true);
+      }
+    }
+  }
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.imageSmoothingEnabled = false;
-
-  // Clear background void
-  ctx.fillStyle = '#0f121a';
+  ctx.fillStyle = '#070b13';
   ctx.fillRect(0, 0, width, height);
 
-  // World transform: integer scale + rounded camera offset
+  if (flat) {
+    renderClassic2D({
+      ...input,
+      zoom,
+      assignmentByDesk,
+      deskOccupied,
+    });
+  } else {
+    renderDiorama25D({
+      ...input,
+      zoom,
+      assignmentByDesk,
+      deskOccupied,
+    });
+  }
+
+  // ============================================================================
+  // PASS 5: NATIVE-DPR OVERLAY (SHARED BY 2D & 2.5D — PROJECTED & CLAMPED)
+  // ============================================================================
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+
+  const toScreen = (wx: number, wy: number, wz = 0) => {
+    const p = projectWorld(wx, wy, wz, camera, width, height);
+    return { sx: Math.round(p.sx), sy: Math.round(p.sy) };
+  };
+
+  // Real-time analog wall clock on center north wall
+  const clockPos = toScreen(17.5 * TILE_SIZE, 1.45 * TILE_SIZE, flat ? 0 : 28);
+  if (clockPos.sx > -30 && clockPos.sx < width + 30 && clockPos.sy > -30 && clockPos.sy < height + 30) {
+    drawWallClockOverlay(ctx, clockPos.sx, clockPos.sy, zoom);
+  }
+
+  // Zone headers
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+  for (const z of layout.zones) {
+    const pos = toScreen(z.x * TILE_SIZE + 16, z.y * TILE_SIZE - 8, flat ? 0 : 12);
+    if (pos.sx < -120 || pos.sx > width + 120 || pos.sy < -40 || pos.sy > height + 40) continue;
+    const textW = ctx.measureText(z.label).width + 14;
+    const cx = Math.max(textW / 2 + 6, Math.min(width - textW / 2 - 6, pos.sx));
+    const cy = Math.max(14, Math.min(height - 14, pos.sy));
+    ctx.fillStyle = 'rgba(13, 20, 34, 0.82)';
+    ctx.fillRect(cx - textW / 2, cy - 9, textW, 18);
+    ctx.strokeStyle = z.color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - textW / 2 + 0.5, cy - 8.5, textW - 1, 17);
+    ctx.fillStyle = z.color;
+    ctx.fillText(z.label, cx, cy + 0.5);
+  }
+
+  // Desk owner plaques
+  ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
+  for (const item of layout.furniture) {
+    if (item.type !== 'desk_slot') continue;
+    const assign = assignmentByDesk.get(item.id);
+    const label = assign ? assign.ownerName : item.meta?.deskLabel ?? 'Open Desk';
+    const pos = toScreen((item.x + 1) * TILE_SIZE, (item.y + 1) * TILE_SIZE + 4, 0);
+    if (pos.sx < -80 || pos.sx > width + 80 || pos.sy < -30 || pos.sy > height + 30) continue;
+    const w = ctx.measureText(label).width + 10;
+    ctx.fillStyle = assign ? 'rgba(13, 20, 34, 0.88)' : 'rgba(27, 38, 56, 0.72)';
+    ctx.fillRect(pos.sx - w / 2, pos.sy - 7, w, 14);
+    ctx.fillStyle = assign ? '#f5c84c' : '#94a3b8';
+    ctx.fillText(label, pos.sx, pos.sy + 0.5);
+  }
+
+  // Players: nameplates (with overlap separation), status dots, custom status, emotes, speech bubbles
+  const placedTags: { x: number; y: number; w: number; h: number }[] = [];
+
+  for (const p of players) {
+    const headScreen = toScreen(p.x, p.y - (flat ? 31 : 0), flat ? 0 : 32);
+    const statusMeta = STATUS_META[p.status];
+    const isMe = p.userId === localUserId;
+
+    ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+    const nameText = p.displayName + (isMe ? ' (You)' : '');
+    const nameW = ctx.measureText(nameText).width;
+    const pillW = nameW + 20;
+    let pillX = Math.round(headScreen.sx - pillW / 2);
+    let pillY = Math.round(headScreen.sy - 18);
+
+    pillX = Math.max(8, Math.min(width - pillW - 8, pillX));
+    pillY = Math.max(8, Math.min(height - 26, pillY));
+
+    for (const prev of placedTags) {
+      const overlapsX = pillX < prev.x + prev.w + 4 && pillX + pillW + 4 > prev.x;
+      const overlapsY = Math.abs(pillY - prev.y) < prev.h + 2;
+      if (overlapsX && overlapsY) {
+        pillY = Math.max(8, prev.y - 20);
+      }
+    }
+    placedTags.push({ x: pillX, y: pillY, w: pillW, h: 18 });
+
+    ctx.fillStyle = 'rgba(13, 20, 34, 0.90)';
+    ctx.fillRect(pillX, pillY, pillW, 18);
+    ctx.strokeStyle = p.avatar.nameplateColor || '#60a5fa';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pillX + 0.5, pillY + 0.5, pillW - 1, 17);
+
+    ctx.fillStyle = statusMeta.dotColor;
+    ctx.beginPath();
+    ctx.arc(pillX + 8, pillY + 9, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f3f6fb';
+    ctx.fillText(nameText, pillX + 14, pillY + 9.5);
+
+    const anchorX = pillX + pillW / 2;
+
+    if (p.customStatus) {
+      ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+      const subText = p.customStatus.slice(0, 26);
+      const subW = ctx.measureText(subText).width + 10;
+      const sx = Math.max(8, Math.min(width - subW - 8, Math.round(anchorX - subW / 2)));
+      const sy = Math.max(8, pillY - 15);
+      ctx.fillStyle = 'rgba(27, 38, 56, 0.90)';
+      ctx.fillRect(sx, sy, subW, 14);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = statusMeta.textColor;
+      ctx.fillText(subText, sx + subW / 2, sy + 7.5);
+    }
+
+    if (p.activeEmote) {
+      const emote = EMOTE_META[p.activeEmote];
+      if (emote) {
+        const ey = Math.max(
+          16,
+          pillY - (p.customStatus ? 30 : 16) + Math.sin(now * 0.01) * 2
+        );
+        ctx.font = '16px ui-sans-serif, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(emote.icon, anchorX, ey);
+      }
+    }
+
+    if (p.speechText) {
+      ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+      const msg = p.speechText.length > 52 ? `${p.speechText.slice(0, 49)}...` : p.speechText;
+      const bw = Math.min(220, ctx.measureText(msg).width + 18);
+      const bx = Math.max(8, Math.min(width - bw - 8, Math.round(anchorX - bw / 2)));
+      const by = Math.max(8, pillY - (p.customStatus ? 44 : 30));
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(bx, by, bw, 22);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 21);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(Math.max(bx + 4, Math.min(bx + bw - 10, anchorX - 3)), by + 21, 6, 4);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(msg, bx + bw / 2, by + 11.5);
+    }
+  }
+
+  // [E] Interact prompt
+  if (nearestPrompt && !editorPreview?.active) {
+    const { item, label } = nearestPrompt;
+    const pos = toScreen(
+      (item.x + item.w / 2) * TILE_SIZE,
+      item.y * TILE_SIZE - 8,
+      flat ? 0 : 28
+    );
+    const text = `[E] ${label}`;
+    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const w = ctx.measureText(text).width + 14;
+    const px = Math.max(8, Math.min(width - w - 8, pos.sx - w / 2));
+    const py = Math.max(12, Math.min(height - 24, pos.sy - 10));
+    ctx.fillStyle = 'rgba(13, 20, 34, 0.94)';
+    ctx.fillRect(px, py, w, 20);
+    ctx.strokeStyle = '#f5c84c';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px + 0.5, py + 0.5, w - 1, 19);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(text, px + w / 2, py + 10);
+  }
+
+  ctx.restore();
+}
+
+function renderClassic2D(
+  input: RenderSceneInput & {
+    zoom: number;
+    assignmentByDesk: Map<string, DeskAssignment>;
+    deskOccupied: Map<string, boolean>;
+  }
+): void {
+  const {
+    ctx,
+    width,
+    height,
+    dpr,
+    now,
+    layout,
+    camera,
+    lighting,
+    players,
+    deskCustomizations,
+    floorLampStates,
+    walkMarker,
+    hoveredItem,
+    jukeboxPlaying,
+    particles,
+    editorPreview,
+    zoom,
+    assignmentByDesk,
+    deskOccupied,
+  } = input;
+
+  const atlas = getOfficeSpriteAtlas();
+  const camLeft = Math.round(camera.x - width / (2 * zoom));
+  const camTop = Math.round(camera.y - height / (2 * zoom));
+
   ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, -camLeft * dpr * zoom, -camTop * dpr * zoom);
   ctx.imageSmoothingEnabled = false;
 
@@ -169,9 +513,6 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   const minTy = Math.max(0, Math.floor(camTop / TILE_SIZE) - 1);
   const maxTy = Math.min(layout.height - 1, Math.ceil((camTop + height / zoom) / TILE_SIZE) + 1);
 
-  // ============================================================================
-  // PASS 1: FLOOR & WALLS
-  // ============================================================================
   for (let ty = minTy; ty <= maxTy; ty++) {
     const row = layout.tiles[ty];
     if (!row) continue;
@@ -182,20 +523,10 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     }
   }
 
-  // ============================================================================
-  // PASS 2: RUGS / DECALS / TARGET RETICLE / EDITOR GRID
-  // ============================================================================
-  const assignmentByDesk = new Map<string, DeskAssignment>();
-  for (const a of deskAssignments) {
-    assignmentByDesk.set(a.deskId, a);
-  }
-
   for (const item of layout.furniture) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
       const spr = atlas.furniture[item.type];
-      if (spr) {
-        ctx.drawImage(spr as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
-      }
+      if (spr) ctx.drawImage(spr as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
     }
     if (item.type === 'desk_slot') {
       const custom = deskCustomizations[item.id];
@@ -213,10 +544,9 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     }
   }
 
-  // Click-to-walk reticle
   if (walkMarker && now < walkMarker.until) {
     const pulse = 0.5 + 0.5 * Math.sin(now * 0.015);
-    ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 + pulse * 0.4})`;
+    ctx.strokeStyle = `rgba(96, 165, 250, ${0.45 + pulse * 0.4})`;
     ctx.lineWidth = 2;
     ctx.strokeRect(
       walkMarker.x * TILE_SIZE + 4,
@@ -226,9 +556,8 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     );
   }
 
-  // Hovered interactive highlight
   if (hoveredItem && !editorPreview?.active) {
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
+    ctx.strokeStyle = 'rgba(245, 200, 76, 0.75)';
     ctx.lineWidth = 1;
     ctx.strokeRect(
       hoveredItem.x * TILE_SIZE + 0.5,
@@ -238,7 +567,6 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     );
   }
 
-  // Admin Layout Editor grid & hover preview
   if (editorPreview?.active) {
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
     ctx.lineWidth = 1;
@@ -247,14 +575,15 @@ export function renderOfficeScene(input: RenderSceneInput): void {
         ctx.strokeRect(tx * TILE_SIZE + 0.5, ty * TILE_SIZE + 0.5, TILE_SIZE, TILE_SIZE);
       }
     }
-    ctx.fillStyle = editorPreview.valid === false ? 'rgba(239,68,68,0.3)' : 'rgba(56,189,248,0.28)';
+    ctx.fillStyle =
+      editorPreview.valid === false ? 'rgba(239,68,68,0.3)' : 'rgba(96,165,250,0.28)';
     ctx.fillRect(
       editorPreview.hoverTileX * TILE_SIZE,
       editorPreview.hoverTileY * TILE_SIZE,
       TILE_SIZE,
       TILE_SIZE
     );
-    ctx.strokeStyle = editorPreview.valid === false ? '#ef4444' : '#38bdf8';
+    ctx.strokeStyle = editorPreview.valid === false ? '#ef4444' : '#60a5fa';
     ctx.strokeRect(
       editorPreview.hoverTileX * TILE_SIZE + 0.5,
       editorPreview.hoverTileY * TILE_SIZE + 0.5,
@@ -263,20 +592,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     );
   }
 
-  // ============================================================================
-  // PASS 3: Y-SORTED ENTITIES (FURNITURE, SPLIT CHAIRS, DESK PROPS, AVATARS)
-  // ============================================================================
   const entities: RenderableEntity[] = [];
-  const deskOccupied = new Map<string, boolean>();
-
-  for (const p of players) {
-    if (p.sittingChairId) {
-      const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
-      if (chair?.meta?.pairedDeskId) {
-        deskOccupied.set(chair.meta.pairedDeskId, true);
-      }
-    }
-  }
 
   for (const item of layout.furniture) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
@@ -292,19 +608,12 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       entities.push({
         sortY: baseFootY,
         subLayer: 0,
-        draw: (c) => {
-          c.drawImage(seat as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
-        },
+        draw: (c) => c.drawImage(seat as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE),
       });
-
-      // Backrest sits behind avatar when facing down, in front of avatar when facing up
-      const backSubLayer = chairDir === 'up' ? 3 : 1;
       entities.push({
         sortY: baseFootY,
-        subLayer: backSubLayer,
-        draw: (c) => {
-          c.drawImage(back as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
-        },
+        subLayer: chairDir === 'up' ? 3 : 1,
+        draw: (c) => c.drawImage(back as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE),
       });
       continue;
     }
@@ -319,18 +628,19 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       draw: (c) => {
         c.drawImage(sprite as CanvasImageSource, dx, dy);
 
-        // Desk decorations & monitor glow
+        if (item.type === 'floor_lamp' && floorLampStates[item.id] === false) {
+          c.fillStyle = 'rgba(15, 23, 42, 0.45)';
+          c.fillRect(dx + 8, dy + 4, 16, 12);
+        }
+
         if (item.type === 'desk_slot') {
           const assignment = assignmentByDesk.get(item.id);
           const custom = deskCustomizations[item.id];
           const isOccupied = Boolean(deskOccupied.get(item.id));
           const monitorStyle = custom?.monitorStyle ?? 'dual';
           const monitorLit = isOccupied || Boolean(assignment);
-          const monKey = `${monitorStyle}_${monitorLit ? 'on' : 'off'}`;
-          const monSpr = atlas.monitors[monKey];
-          if (monSpr) {
-            c.drawImage(monSpr as CanvasImageSource, dx + 14, dy - 6);
-          }
+          const monSpr = atlas.monitors[`${monitorStyle}_${monitorLit ? 'on' : 'off'}`];
+          if (monSpr) c.drawImage(monSpr as CanvasImageSource, dx + 14, dy - 6);
 
           if (custom?.lampStyle && custom.lampStyle !== 'none') {
             const lampSpr = atlas.lamps[custom.lampStyle];
@@ -354,7 +664,6 @@ export function renderOfficeScene(input: RenderSceneInput): void {
           }
         }
 
-        // Jukebox equalizer pulse when playing
         if (item.type === 'jukebox' && jukeboxPlaying) {
           const phase = Math.floor(now / 180) % 3;
           c.fillStyle = phase === 0 ? '#38bdf8' : phase === 1 ? '#f472b6' : '#facc15';
@@ -364,7 +673,6 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     });
   }
 
-  // Avatars
   for (const p of players) {
     const spriteSet = getAvatarSpriteSet(p.avatar);
     const pose = resolveAvatarPose(p, now);
@@ -373,18 +681,14 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     const drawY = Math.round(p.y - 28);
 
     let sortY = p.y;
-    let subLayer = 2;
     if (p.sittingChairId) {
       const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
-      if (chair) {
-        sortY = (chair.y + 1) * TILE_SIZE;
-        subLayer = 2; // strictly between seat (0) and up-backrest (3)
-      }
+      if (chair) sortY = (chair.y + 1) * TILE_SIZE;
     }
 
     entities.push({
       sortY,
-      subLayer,
+      subLayer: 2,
       draw: (c) => {
         c.drawImage(sprite as CanvasImageSource, drawX, drawY);
         if (p.heldItem !== 'none') {
@@ -403,7 +707,6 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     entities[i].draw(ctx);
   }
 
-  // Particles (confetti, coffee steam, jukebox music notes)
   for (const pt of particles) {
     const alpha = Math.max(0, pt.life / pt.maxLife);
     ctx.globalAlpha = alpha;
@@ -418,13 +721,9 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     ctx.globalAlpha = 1;
   }
 
-  // ============================================================================
-  // PASS 4: LIGHTING OVERLAY (DAY / EVENING / NIGHT)
-  // ============================================================================
   if (lighting === 'day') {
-    // Subtle sunbeams from windows along y=1
     ctx.save();
-    ctx.fillStyle = 'rgba(254, 249, 195, 0.09)';
+    ctx.fillStyle = 'rgba(254, 249, 195, 0.08)';
     for (let tx = 0; tx < layout.width; tx++) {
       if (layout.tiles[1]?.[tx] === 'window') {
         const wx = tx * TILE_SIZE;
@@ -439,16 +738,12 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       }
     }
     ctx.restore();
-  } else if (lighting === 'evening' || lighting === 'night') {
+  } else {
     ctx.save();
-    // Ambient tint
     ctx.fillStyle =
-      lighting === 'evening'
-        ? 'rgba(46, 24, 18, 0.24)'
-        : 'rgba(10, 14, 34, 0.56)';
+      lighting === 'evening' ? 'rgba(46, 24, 18, 0.24)' : 'rgba(10, 14, 34, 0.56)';
     ctx.fillRect(camLeft - 32, camTop - 32, width / zoom + 64, height / zoom + 64);
 
-    // Warm additive glows for occupied desks, lamps, jukebox, vending machine, windows
     ctx.globalCompositeOperation = 'lighter';
     const drawGlow = (gx: number, gy: number, r: number, color: string) => {
       const grad = ctx.createRadialGradient(gx, gy, 2, gx, gy, r);
@@ -457,7 +752,6 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       ctx.fillStyle = grad;
       ctx.fillRect(gx - r, gy - r, r * 2, r * 2);
     };
-
     const intensity = lighting === 'night' ? 0.34 : 0.16;
 
     for (const item of layout.furniture) {
@@ -465,22 +759,24 @@ export function renderOfficeScene(input: RenderSceneInput): void {
         const custom = deskCustomizations[item.id];
         const isLit = deskOccupied.get(item.id) || assignmentByDesk.has(item.id);
         if (isLit) {
-          drawGlow(
-            (item.x + 1) * TILE_SIZE,
-            item.y * TILE_SIZE + 10,
-            48,
-            `rgba(56, 189, 248, ${intensity})`
-          );
+          drawGlow((item.x + 1) * TILE_SIZE, item.y * TILE_SIZE + 10, 48, `rgba(56, 189, 248, ${intensity})`);
         }
         if (custom?.lampStyle && custom.lampStyle !== 'none') {
-          const lampColor =
+          const lc =
             custom.lampStyle === 'green'
               ? `rgba(74, 222, 128, ${intensity * 1.15})`
               : custom.lampStyle === 'neon'
               ? `rgba(244, 114, 182, ${intensity * 1.15})`
               : `rgba(251, 191, 36, ${intensity * 1.25})`;
-          drawGlow(item.x * TILE_SIZE + 8, item.y * TILE_SIZE + 4, 44, lampColor);
+          drawGlow(item.x * TILE_SIZE + 8, item.y * TILE_SIZE + 4, 44, lc);
         }
+      } else if (item.type === 'floor_lamp' && floorLampStates[item.id] !== false) {
+        drawGlow(
+          item.x * TILE_SIZE + 16,
+          item.y * TILE_SIZE + 6,
+          64,
+          `rgba(251, 191, 36, ${intensity * 1.35})`
+        );
       } else if (item.type === 'jukebox') {
         drawGlow(
           item.x * TILE_SIZE + 16,
@@ -489,171 +785,298 @@ export function renderOfficeScene(input: RenderSceneInput): void {
           `rgba(244, 114, 182, ${intensity * 1.1})`
         );
       } else if (item.type === 'vending_machine') {
-        drawGlow(
-          item.x * TILE_SIZE + 16,
-          item.y * TILE_SIZE + 14,
-          44,
-          `rgba(186, 230, 253, ${intensity * 0.9})`
-        );
+        drawGlow(item.x * TILE_SIZE + 16, item.y * TILE_SIZE + 14, 44, `rgba(186, 230, 253, ${intensity * 0.9})`);
       } else if (item.type === 'coffee_machine') {
-        drawGlow(
-          item.x * TILE_SIZE + 16,
-          item.y * TILE_SIZE + 14,
-          30,
-          `rgba(251, 191, 36, ${intensity * 0.7})`
-        );
+        drawGlow(item.x * TILE_SIZE + 16, item.y * TILE_SIZE + 14, 30, `rgba(251, 191, 36, ${intensity * 0.7})`);
       }
     }
+    ctx.restore();
+  }
+}
 
-    if (lighting === 'evening') {
-      for (let tx = 0; tx < layout.width; tx++) {
-        if (layout.tiles[1]?.[tx] === 'window') {
-          drawGlow(tx * TILE_SIZE + 16, 2 * TILE_SIZE + 12, 46, 'rgba(251, 146, 60, 0.2)');
-        }
-      }
-    }
+function renderDiorama25D(
+  input: RenderSceneInput & {
+    zoom: number;
+    assignmentByDesk: Map<string, DeskAssignment>;
+    deskOccupied: Map<string, boolean>;
+  }
+): void {
+  const {
+    ctx,
+    width,
+    height,
+    dpr,
+    now,
+    layout,
+    camera,
+    lighting,
+    players,
+    deskCustomizations,
+    floorLampStates,
+    walkMarker,
+    hoveredItem,
+    jukeboxPlaying,
+    particles,
+    zoom,
+    assignmentByDesk,
+    deskOccupied,
+  } = input;
 
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+
+  const worldW = layout.width * TILE_SIZE;
+  const worldH = layout.height * TILE_SIZE;
+  const floorSurface = getCachedFloorSurface(layout, deskCustomizations);
+
+  const slabDepth = 12;
+  for (let s = slabDepth; s >= 1; s -= 2) {
+    const p = projectWorld(worldW / 2, worldH / 2, -s, camera, width, height);
+    ctx.save();
+    ctx.translate(Math.round(p.sx), Math.round(p.sy));
+    ctx.scale(zoom, zoom * camera.squash);
+    ctx.rotate(camera.yaw);
+    ctx.fillStyle = s > 6 ? '#1b2130' : '#2b3448';
+    ctx.fillRect(-worldW / 2, -worldH / 2, worldW, worldH);
     ctx.restore();
   }
 
-  // ============================================================================
-  // PASS 5: NATIVE-DPR OVERLAY (RAZOR-SHARP TEXT, NAMEPLATES, BUBBLES, PROMPTS)
-  // ============================================================================
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.imageSmoothingEnabled = true;
+  const floorCenter = projectWorld(worldW / 2, worldH / 2, 0, camera, width, height);
+  ctx.save();
+  ctx.translate(Math.round(floorCenter.sx), Math.round(floorCenter.sy));
+  ctx.scale(zoom, zoom * camera.squash);
+  ctx.rotate(camera.yaw);
+  ctx.drawImage(floorSurface as CanvasImageSource, -worldW / 2, -worldH / 2);
+  ctx.restore();
 
-  const toScreen = (wx: number, wy: number) => ({
-    sx: Math.round((wx - camLeft) * zoom),
-    sy: Math.round((wy - camTop) * zoom),
-  });
-
-  // Zone headers
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-  for (const z of layout.zones) {
-    const pos = toScreen(z.x * TILE_SIZE + 16, z.y * TILE_SIZE - 8);
-    if (pos.sx < -120 || pos.sx > width + 120 || pos.sy < -40 || pos.sy > height + 40) continue;
-    const textW = ctx.measureText(z.label).width + 14;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
-    ctx.fillRect(pos.sx - textW / 2, pos.sy - 9, textW, 18);
-    ctx.strokeStyle = z.color;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(pos.sx - textW / 2 + 0.5, pos.sy - 8.5, textW - 1, 17);
-    ctx.fillStyle = z.color;
-    ctx.fillText(z.label, pos.sx, pos.sy + 0.5);
-  }
-
-  // Desk owner plaques
-  ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
-  for (const item of layout.furniture) {
-    if (item.type !== 'desk_slot') continue;
-    const assign = assignmentByDesk.get(item.id);
-    const label = assign ? assign.ownerName : item.meta?.deskLabel ?? 'Open Desk';
-    const pos = toScreen((item.x + 1) * TILE_SIZE, (item.y + 1) * TILE_SIZE + 4);
-    const w = ctx.measureText(label).width + 10;
-    ctx.fillStyle = assign ? 'rgba(15, 23, 42, 0.85)' : 'rgba(30, 41, 59, 0.68)';
-    ctx.fillRect(pos.sx - w / 2, pos.sy - 7, w, 14);
-    ctx.fillStyle = assign ? '#fbbf24' : '#94a3b8';
-    ctx.fillText(label, pos.sx, pos.sy + 0.5);
-  }
-
-  // Players: nameplates, status dots, custom status, active emote badge, speech bubbles
-  for (const p of players) {
-    const headScreen = toScreen(p.x, p.y - 31);
-    const statusMeta = STATUS_META[p.status];
-    const isMe = p.userId === localUserId;
-
-    // Nameplate
-    ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
-    const nameText = p.displayName + (isMe ? ' (You)' : '');
-    const nameW = ctx.measureText(nameText).width;
-    const pillW = nameW + 20;
-    const pillX = Math.round(headScreen.sx - pillW / 2);
-    const pillY = Math.round(headScreen.sy - 18);
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    ctx.fillRect(pillX, pillY, pillW, 18);
-    ctx.strokeStyle = p.avatar.nameplateColor || '#38bdf8';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(pillX + 0.5, pillY + 0.5, pillW - 1, 17);
-
-    // Status dot
-    ctx.fillStyle = statusMeta.dotColor;
+  const drawFloorQuad = (
+    x0: number,
+    y0: number,
+    w: number,
+    h: number,
+    stroke: string,
+    fill?: string
+  ) => {
+    const a = projectWorld(x0, y0, 0, camera, width, height);
+    const b = projectWorld(x0 + w, y0, 0, camera, width, height);
+    const c = projectWorld(x0 + w, y0 + h, 0, camera, width, height);
+    const d = projectWorld(x0, y0 + h, 0, camera, width, height);
     ctx.beginPath();
-    ctx.arc(pillX + 8, pillY + 9, 3.2, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+    ctx.lineTo(c.sx, c.sy);
+    ctx.lineTo(d.sx, d.sy);
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  };
 
-    // Name text
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(nameText, pillX + 14, pillY + 9.5);
+  if (walkMarker && now < walkMarker.until) {
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.015);
+    drawFloorQuad(
+      walkMarker.x * TILE_SIZE + 4,
+      walkMarker.y * TILE_SIZE + 4,
+      TILE_SIZE - 8,
+      TILE_SIZE - 8,
+      `rgba(96, 165, 250, ${0.5 + pulse * 0.45})`
+    );
+  }
 
-    // Custom status sub-pill
-    if (p.customStatus) {
-      ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
-      const subText = p.customStatus.slice(0, 26);
-      const subW = ctx.measureText(subText).width + 10;
-      const sx = Math.round(headScreen.sx - subW / 2);
-      const sy = pillY - 15;
-      ctx.fillStyle = 'rgba(30, 41, 59, 0.88)';
-      ctx.fillRect(sx, sy, subW, 14);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = statusMeta.textColor;
-      ctx.fillText(subText, headScreen.sx, sy + 7.5);
+  if (hoveredItem) {
+    drawFloorQuad(
+      hoveredItem.x * TILE_SIZE,
+      hoveredItem.y * TILE_SIZE,
+      hoveredItem.w * TILE_SIZE,
+      hoveredItem.h * TILE_SIZE,
+      'rgba(245, 200, 76, 0.85)',
+      'rgba(245, 200, 76, 0.14)'
+    );
+  }
+
+  interface StackedDrawItem {
+    depth: number;
+    subLayer: number;
+    draw: () => void;
+  }
+
+  const stackItems: StackedDrawItem[] = [];
+  const cs = Math.cos(camera.yaw);
+  const sn = Math.sin(camera.yaw);
+  const floorDepth = (wx: number, wy: number) =>
+    (wx - camera.x) * sn + (wy - camera.y) * cs;
+
+  const backCutMaxZ = cs < -0.15 ? 16 : undefined;
+
+  for (let ty = 0; ty < layout.height; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      const tile = row[tx];
+      const st = getTileStack(tile);
+      if (!st) continue;
+      const wx = tx * TILE_SIZE + TILE_SIZE / 2;
+      const wy =
+        tile === 'wall_front' || tile === 'window'
+          ? ty * TILE_SIZE + 12
+          : ty * TILE_SIZE + TILE_SIZE / 2;
+      const isBackWall = ty <= 1 && (tile === 'wall_top' || tile === 'wall_front' || tile === 'window');
+      stackItems.push({
+        depth: floorDepth(wx, wy),
+        subLayer: 1,
+        draw: () =>
+          drawSpriteStack(ctx, st, wx, wy, 0, 0, camera, width, height, {
+            maxZ: isBackWall ? backCutMaxZ : undefined,
+            shadow: tile !== 'wall_top',
+          }),
+      });
+    }
+  }
+
+  for (const item of layout.furniture) {
+    if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
+
+    const wx = (item.x + item.w / 2) * TILE_SIZE;
+    const wy = (item.y + item.h / 2) * TILE_SIZE;
+
+    if (item.type === 'chair') {
+      const dir = item.dir ?? 'up';
+      const pairedDeskId = item.meta?.pairedDeskId;
+      const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
+      const chairColor = custom?.chairColor ?? '#3b82f6';
+      const stack = getChairStack(chairColor, dir);
+      stackItems.push({
+        depth: floorDepth(wx, wy) - 2,
+        subLayer: 0,
+        draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, 0, camera, width, height),
+      });
+      continue;
     }
 
-    // Active emote pop
-    if (p.activeEmote) {
-      const emote = EMOTE_META[p.activeEmote];
-      if (emote) {
-        const ey = pillY - (p.customStatus ? 30 : 16) + Math.sin(now * 0.01) * 2;
-        ctx.font = '16px ui-sans-serif, system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(emote.icon, headScreen.sx, ey);
+    if (item.type === 'desk_slot') {
+      const custom = deskCustomizations[item.id];
+      const lit = Boolean(deskOccupied.get(item.id) || assignmentByDesk.has(item.id));
+      const stack = getDeskStack(custom, lit);
+      stackItems.push({
+        depth: floorDepth(wx, wy),
+        subLayer: 2,
+        draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, 0, camera, width, height),
+      });
+      continue;
+    }
+
+    const lampLit = item.type === 'floor_lamp' ? floorLampStates[item.id] !== false : true;
+    const stack = getFurnitureStack(item, { lampLit });
+    if (!stack) continue;
+    stackItems.push({
+      depth: floorDepth(wx, wy),
+      subLayer: 2,
+      draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, 0, camera, width, height),
+    });
+  }
+
+  for (const p of players) {
+    const pose = resolveAvatarPose(p, now);
+    const stack = getAvatarStack(p.avatar, pose, p.heldItem);
+    const turn = dirToTurnRad(p.dir);
+    stackItems.push({
+      depth: floorDepth(p.x, p.y) + 1,
+      subLayer: 3,
+      draw: () => drawSpriteStack(ctx, stack, p.x, p.y, 0, turn, camera, width, height),
+    });
+  }
+
+  stackItems.sort((a, b) => a.depth - b.depth || a.subLayer - b.subLayer);
+  for (let i = 0; i < stackItems.length; i++) {
+    stackItems[i].draw();
+  }
+
+  for (const pt of particles) {
+    const alpha = Math.max(0, pt.life / pt.maxLife);
+    const pos = projectWorld(pt.x, pt.y, 26, camera, width, height);
+    ctx.globalAlpha = alpha;
+    if (pt.kind === 'note' && pt.label) {
+      ctx.fillStyle = pt.color;
+      ctx.font = `bold ${Math.round(10 * zoom)}px monospace`;
+      ctx.fillText(pt.label, Math.round(pos.sx), Math.round(pos.sy));
+    } else {
+      ctx.fillStyle = pt.color;
+      const sz = Math.max(2, Math.round(2 * zoom));
+      ctx.fillRect(Math.round(pos.sx), Math.round(pos.sy), sz, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  if (lighting === 'evening' || lighting === 'night') {
+    ctx.save();
+    ctx.fillStyle =
+      lighting === 'evening' ? 'rgba(46, 24, 18, 0.22)' : 'rgba(10, 14, 34, 0.52)';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.globalCompositeOperation = 'lighter';
+    const intensity = lighting === 'night' ? 0.36 : 0.18;
+    const drawGlow3D = (wx: number, wy: number, wz: number, radius: number, color: string) => {
+      const pos = projectWorld(wx, wy, wz, camera, width, height);
+      const r = radius * zoom;
+      const grad = ctx.createRadialGradient(pos.sx, pos.sy, 2, pos.sx, pos.sy, r);
+      grad.addColorStop(0, color);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(pos.sx - r, pos.sy - r, r * 2, r * 2);
+    };
+
+    for (const item of layout.furniture) {
+      if (item.type === 'desk_slot') {
+        const custom = deskCustomizations[item.id];
+        const isLit = deskOccupied.get(item.id) || assignmentByDesk.has(item.id);
+        if (isLit) {
+          drawGlow3D(
+            (item.x + 1) * TILE_SIZE,
+            item.y * TILE_SIZE + 10,
+            24,
+            46,
+            `rgba(56, 189, 248, ${intensity})`
+          );
+        }
+        if (custom?.lampStyle && custom.lampStyle !== 'none') {
+          const lc =
+            custom.lampStyle === 'green'
+              ? `rgba(74, 222, 128, ${intensity * 1.15})`
+              : custom.lampStyle === 'neon'
+              ? `rgba(244, 114, 182, ${intensity * 1.15})`
+              : `rgba(251, 191, 36, ${intensity * 1.25})`;
+          drawGlow3D(item.x * TILE_SIZE + 8, item.y * TILE_SIZE + 8, 26, 40, lc);
+        }
+      } else if (item.type === 'floor_lamp' && floorLampStates[item.id] !== false) {
+        drawGlow3D(
+          item.x * TILE_SIZE + 16,
+          item.y * TILE_SIZE + 16,
+          32,
+          68,
+          `rgba(251, 191, 36, ${intensity * 1.35})`
+        );
+      } else if (item.type === 'jukebox') {
+        drawGlow3D(
+          item.x * TILE_SIZE + 16,
+          item.y * TILE_SIZE + 16,
+          24,
+          jukeboxPlaying ? 56 : 36,
+          `rgba(244, 114, 182, ${intensity * 1.1})`
+        );
+      } else if (item.type === 'vending_machine') {
+        drawGlow3D(
+          item.x * TILE_SIZE + 16,
+          item.y * TILE_SIZE + 16,
+          24,
+          44,
+          `rgba(186, 230, 253, ${intensity * 0.9})`
+        );
       }
     }
-
-    // Floating speech bubble
-    if (p.speechText) {
-      ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-      const msg = p.speechText.length > 52 ? `${p.speechText.slice(0, 49)}...` : p.speechText;
-      const bw = Math.min(220, ctx.measureText(msg).width + 18);
-      const bx = Math.round(headScreen.sx - bw / 2);
-      const by = pillY - (p.customStatus ? 44 : 30);
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(bx, by, bw, 22);
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 21);
-
-      // Tail
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(headScreen.sx - 3, by + 21, 6, 4);
-
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#0f172a';
-      ctx.fillText(msg, headScreen.sx, by + 11.5);
-    }
+    ctx.restore();
   }
-
-  // [E] Interact prompt
-  if (nearestPrompt && !editorPreview?.active) {
-    const { item, label } = nearestPrompt;
-    const pos = toScreen((item.x + item.w / 2) * TILE_SIZE, item.y * TILE_SIZE - 10);
-    const text = `[E] ${label}`;
-    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const w = ctx.measureText(text).width + 14;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-    ctx.fillRect(pos.sx - w / 2, pos.sy - 10, w, 20);
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(pos.sx - w / 2 + 0.5, pos.sy - 9.5, w - 1, 19);
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#fef08a';
-    ctx.fillText(text, pos.sx, pos.sy + 0.5);
-  }
-
-  ctx.restore();
 }

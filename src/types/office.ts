@@ -33,7 +33,9 @@ export type FurnitureType =
   | 'reception_desk'
   | 'rug_lounge'
   | 'rug_entry'
-  | 'cafe_table';
+  | 'cafe_table'
+  | 'filing_cabinet'
+  | 'floor_lamp';
 
 export interface FurnitureItem {
   id: string;
