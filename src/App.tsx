@@ -129,9 +129,14 @@ export const App: React.FC = () => {
     };
   }, [backend]);
 
-  // Connect to office room once profile is authenticated
+  // Connect to office room once profile ID is authenticated (avoids reconnect on avatar/role edits)
+  const profileId = profile?.id ?? null;
+  const profileRef = useRef<UserProfile | null>(profile);
+  profileRef.current = profile;
+
   useEffect(() => {
-    if (!profile) return;
+    const activeProfile = profileRef.current;
+    if (!profileId || !activeProfile) return;
 
     const defaultLayout = createDefaultOfficeLayout();
     const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
@@ -146,11 +151,11 @@ export const App: React.FC = () => {
     setViewMode(cameraRef.current.viewMode);
 
     const initialPresence: PresenceState = {
-      userId: profile.id,
-      displayName: profile.displayName,
-      roleTitle: profile.roleTitle,
-      role: profile.role,
-      avatar: profile.avatar,
+      userId: activeProfile.id,
+      displayName: activeProfile.displayName,
+      roleTitle: activeProfile.roleTitle,
+      role: activeProfile.role,
+      avatar: activeProfile.avatar,
       status: 'working',
       customStatus: '',
       heldItem: 'none',
@@ -166,7 +171,7 @@ export const App: React.FC = () => {
     let cancelled = false;
 
     backend
-      .connect(profile, initialPresence, {
+      .connect(activeProfile, initialPresence, {
         onPresenceSync: (nextPeers) => {
           if (!cancelled) setPeers(nextPeers);
         },
@@ -226,7 +231,7 @@ export const App: React.FC = () => {
             if (prev.some((m) => m.id === msg.id)) return prev;
             return [...prev, msg].slice(-120);
           });
-          if (msg.userId === profile.id) {
+          if (msg.userId === activeProfile.id) {
             canvasHandleRef.current?.showLocalSpeech(msg.text);
           } else {
             canvasHandleRef.current?.showRemoteSpeech(msg.userId, msg.text);
@@ -241,7 +246,7 @@ export const App: React.FC = () => {
         },
         onJukeboxState: (st) => {
           setJukeboxState({ playing: st.playing, trackIndex: st.trackIndex });
-          if (st.updatedBy !== profile.displayName) {
+          if (st.updatedBy !== (profileRef.current?.displayName ?? activeProfile.displayName)) {
             showToast(
               st.playing
                 ? `${st.updatedBy} started the Lo-fi Jukebox`
@@ -268,7 +273,7 @@ export const App: React.FC = () => {
       cancelled = true;
       backend.disconnect().catch(() => {});
     };
-  }, [backend, profile, showToast]);
+  }, [backend, profileId, showToast]);
 
   const updateLocalPresence = useCallback(
     (patch: Partial<PresenceState>) => {

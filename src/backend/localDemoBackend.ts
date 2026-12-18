@@ -37,7 +37,7 @@ const SCORES_KEY = 'scores:v1';
 const MAX_WB_STROKES = 500;
 const MAX_CHAT_MESSAGES = 120;
 
-type BroadcastEnvelope =
+type BroadcastBody =
   | { kind: 'presence_ping'; senderId: string; state: PresenceState }
   | { kind: 'presence_leave'; senderId: string }
   | { kind: 'walk_target'; senderId: string; payload: WalkTargetPayload }
@@ -57,6 +57,11 @@ type BroadcastEnvelope =
       senderId: string;
       state: { playing: boolean; trackIndex: number; updatedBy: string };
     };
+
+type BroadcastEnvelope = BroadcastBody & {
+  msgId?: string;
+  tabId?: string;
+};
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -79,10 +84,25 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+type LanStateSnapshot = {
+  layout?: OfficeLayout | null;
+  deskAssignments?: DeskAssignment[];
+  deskCustomizations?: Record<string, DeskCustomization>;
+  chatMessages?: ChatMessage[];
+  whiteboardStrokes?: WhiteboardStroke[];
+  whiteboardStickies?: WhiteboardSticky[];
+  dartScores?: DartScore[];
+  peers?: Record<string, PresenceState>;
+};
+
 export class LocalDemoBackend implements OfficeBackend {
   readonly mode = 'demo' as const;
 
+  private readonly tabId = makeId('tab');
   private channel: BroadcastChannel | null = null;
+  private sse: EventSource | null = null;
+  private lanRelayActive = false;
+  private connectionToken = 0;
   private profile: UserProfile | null = null;
   private localPresence: PresenceState | null = null;
   private peers = new Map<string, PresenceState>();
@@ -90,9 +110,20 @@ export class LocalDemoBackend implements OfficeBackend {
   private heartbeatTimer: number | null = null;
   private pruneTimer: number | null = null;
   private unloadBound = false;
+  private seenMsgIds: string[] = [];
+  private seenMsgSet = new Set<string>();
 
   async restoreSession(): Promise<UserProfile | null> {
     try {
+      // Only restore sessionStorage on an actual reload; duplicated tabs get a fresh session
+      // so they never share the same userId and ignore each other.
+      const nav = performance.getEntriesByType('navigation')[0] as
+        | PerformanceNavigationTiming
+        | undefined;
+      if (nav && nav.type !== 'reload') {
+        sessionStorage.removeItem(TAB_PROFILE_KEY);
+        return null;
+      }
       const raw = sessionStorage.getItem(TAB_PROFILE_KEY);
       if (!raw) return null;
       this.profile = JSON.parse(raw) as UserProfile;
@@ -112,7 +143,7 @@ export class LocalDemoBackend implements OfficeBackend {
       id,
       displayName: displayName.trim().slice(0, 32) || 'Guest',
       roleTitle: roleTitle.trim().slice(0, 40) || 'Team Member',
-      role: 'admin', // Demo starts with admin enabled so user can test everything immediately
+      role: 'admin',
       avatar,
     };
     this.profile = profile;
@@ -168,24 +199,105 @@ export class LocalDemoBackend implements OfficeBackend {
     initialPresence: PresenceState,
     handlers: OfficeEventHandlers
   ): Promise<OfficeSnapshot> {
-    await this.disconnect();
+    // Synchronous teardown prevents StrictMode unmount/remount races
+    this.disconnectSync();
+    const myToken = ++this.connectionToken;
+
     this.profile = profile;
     this.localPresence = { ...initialPresence, lastSeen: Date.now() };
     this.handlers = handlers;
     this.peers.clear();
     this.peers.set(profile.id, this.localPresence);
 
+    // 1. Same-browser multi-tab BroadcastChannel
     this.channel = new BroadcastChannel(CHANNEL_NAME);
     this.channel.onmessage = (ev: MessageEvent<BroadcastEnvelope>) => {
       this.handleMessage(ev.data);
     };
 
-    // Announce immediately + request peers
+    // 2. Optional Vite dev LAN relay (cross-browser & LAN devices when running `vite --host`)
+    let lanState: LanStateSnapshot | null = null;
+
+    if (typeof EventSource !== 'undefined') {
+      try {
+        const res = await fetch('/__vo_sync/state');
+        if (myToken !== this.connectionToken) {
+          return {
+            layout: createDefaultOfficeLayout(),
+            deskAssignments: [],
+            deskCustomizations: {},
+            chatMessages: [],
+            whiteboardStrokes: [],
+            whiteboardStickies: [],
+            dartScores: [],
+          };
+        }
+        if (res.ok) {
+          const ct = res.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            lanState = (await res.json()) as LanStateSnapshot;
+            this.lanRelayActive = true;
+
+            const sse = new EventSource('/__vo_sync/events');
+            this.sse = sse;
+            sse.onmessage = (ev) => {
+              if (!ev.data) return;
+              try {
+                this.handleMessage(JSON.parse(ev.data) as BroadcastEnvelope);
+              } catch {
+                // ignore malformed SSE chunk
+              }
+            };
+            sse.onopen = () => {
+              if (myToken !== this.connectionToken || !this.localPresence) return;
+              this.post({
+                kind: 'presence_ping',
+                senderId: profile.id,
+                state: { ...this.localPresence, lastSeen: Date.now() },
+              });
+            };
+          }
+        }
+      } catch {
+        this.lanRelayActive = false;
+      }
+    }
+
+    if (myToken !== this.connectionToken) {
+      return {
+        layout: createDefaultOfficeLayout(),
+        deskAssignments: [],
+        deskCustomizations: {},
+        chatMessages: [],
+        whiteboardStrokes: [],
+        whiteboardStickies: [],
+        dartScores: [],
+      };
+    }
+
+    if (lanState?.peers) {
+      for (const [uid, st] of Object.entries(lanState.peers)) {
+        if (uid !== profile.id && st) {
+          this.peers.set(uid, { ...st, lastSeen: Date.now() });
+        }
+      }
+    }
+
+    // Immediate ping + quick retry so existing tabs/browsers respond fast
     this.post({
       kind: 'presence_ping',
       senderId: profile.id,
       state: this.localPresence,
     });
+    window.setTimeout(() => {
+      if (myToken === this.connectionToken && this.localPresence) {
+        this.post({
+          kind: 'presence_ping',
+          senderId: profile.id,
+          state: { ...this.localPresence, lastSeen: Date.now() },
+        });
+      }
+    }, 350);
 
     this.heartbeatTimer = window.setInterval(() => {
       if (!this.localPresence || !this.profile) return;
@@ -195,14 +307,14 @@ export class LocalDemoBackend implements OfficeBackend {
         senderId: this.profile.id,
         state: this.localPresence,
       });
-    }, 3000);
+    }, 2500);
 
     this.pruneTimer = window.setInterval(() => {
       const now = Date.now();
       let changed = false;
       for (const [uid, p] of this.peers.entries()) {
         if (uid === this.profile?.id) continue;
-        if (now - p.lastSeen > 9500) {
+        if (now - p.lastSeen > 12000) {
           this.peers.delete(uid);
           changed = true;
         }
@@ -215,25 +327,54 @@ export class LocalDemoBackend implements OfficeBackend {
     if (!this.unloadBound) {
       this.unloadBound = true;
       window.addEventListener('beforeunload', () => {
-        if (this.profile && this.channel) {
-          this.post({ kind: 'presence_leave', senderId: this.profile.id });
+        if (this.profile) {
+          const msg: BroadcastEnvelope = {
+            kind: 'presence_leave',
+            senderId: this.profile.id,
+            tabId: this.tabId,
+            msgId: makeId('m'),
+          };
+          this.channel?.postMessage(msg);
+          if (this.lanRelayActive && navigator.sendBeacon) {
+            navigator.sendBeacon('/__vo_sync/emit', JSON.stringify(msg));
+          }
         }
       });
     }
 
-    const layout = readJson<OfficeLayout>(LAYOUT_KEY, createDefaultOfficeLayout());
-    const deskAssignments = readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
+    const layout =
+      lanState?.layout ?? readJson<OfficeLayout>(LAYOUT_KEY, createDefaultOfficeLayout());
+    const deskAssignments =
+      lanState?.deskAssignments && lanState.deskAssignments.length > 0
+        ? lanState.deskAssignments
+        : readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
     const deskIds = readJson<string[]>(DESK_CUSTOM_INDEX_KEY, []);
-    const deskCustomizations: Record<string, DeskCustomization> = {};
+    const deskCustomizations: Record<string, DeskCustomization> = {
+      ...(lanState?.deskCustomizations ?? {}),
+    };
     for (const did of deskIds) {
-      const custom = readJson<DeskCustomization | null>(`desk:${did}`, null);
-      if (custom) deskCustomizations[did] = custom;
+      if (!deskCustomizations[did]) {
+        const custom = readJson<DeskCustomization | null>(`desk:${did}`, null);
+        if (custom) deskCustomizations[did] = custom;
+      }
     }
 
-    const chatMessages = readJson<ChatMessage[]>(CHAT_KEY, []);
-    const whiteboardStrokes = readJson<WhiteboardStroke[]>(WB_STROKES_KEY, []);
-    const whiteboardStickies = readJson<WhiteboardSticky[]>(WB_STICKIES_KEY, []);
-    const dartScores = readJson<DartScore[]>(SCORES_KEY, []);
+    const chatMessages =
+      lanState?.chatMessages && lanState.chatMessages.length > 0
+        ? lanState.chatMessages
+        : readJson<ChatMessage[]>(CHAT_KEY, []);
+    const whiteboardStrokes =
+      lanState?.whiteboardStrokes && lanState.whiteboardStrokes.length > 0
+        ? lanState.whiteboardStrokes
+        : readJson<WhiteboardStroke[]>(WB_STROKES_KEY, []);
+    const whiteboardStickies =
+      lanState?.whiteboardStickies && lanState.whiteboardStickies.length > 0
+        ? lanState.whiteboardStickies
+        : readJson<WhiteboardSticky[]>(WB_STICKIES_KEY, []);
+    const dartScores =
+      lanState?.dartScores && lanState.dartScores.length > 0
+        ? lanState.dartScores
+        : readJson<DartScore[]>(SCORES_KEY, []);
 
     this.emitPresence();
 
@@ -248,7 +389,8 @@ export class LocalDemoBackend implements OfficeBackend {
     };
   }
 
-  async disconnect(): Promise<void> {
+  private disconnectSync(): void {
+    this.connectionToken++;
     if (this.heartbeatTimer !== null) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -257,16 +399,39 @@ export class LocalDemoBackend implements OfficeBackend {
       window.clearInterval(this.pruneTimer);
       this.pruneTimer = null;
     }
-    if (this.channel && this.profile) {
+    if (this.profile && (this.channel || this.lanRelayActive)) {
       this.post({ kind: 'presence_leave', senderId: this.profile.id });
+    }
+    if (this.channel) {
       this.channel.close();
       this.channel = null;
     }
+    if (this.sse) {
+      this.sse.close();
+      this.sse = null;
+    }
+    this.lanRelayActive = false;
     this.peers.clear();
   }
 
-  private post(msg: BroadcastEnvelope): void {
-    this.channel?.postMessage(msg);
+  async disconnect(): Promise<void> {
+    this.disconnectSync();
+  }
+
+  private post(body: BroadcastBody): void {
+    const envelope: BroadcastEnvelope = {
+      ...body,
+      tabId: this.tabId,
+      msgId: makeId('m'),
+    };
+    this.channel?.postMessage(envelope);
+    if (this.lanRelayActive) {
+      fetch('/__vo_sync/emit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(envelope),
+      }).catch(() => {});
+    }
   }
 
   private emitPresence(): void {
@@ -278,7 +443,18 @@ export class LocalDemoBackend implements OfficeBackend {
   }
 
   private handleMessage(msg: BroadcastEnvelope): void {
-    if (!msg || msg.senderId === this.profile?.id) return;
+    if (!msg) return;
+    if (msg.tabId && msg.tabId === this.tabId) return;
+    if (msg.senderId === this.profile?.id) return;
+    if (msg.msgId) {
+      if (this.seenMsgSet.has(msg.msgId)) return;
+      this.seenMsgSet.add(msg.msgId);
+      this.seenMsgIds.push(msg.msgId);
+      if (this.seenMsgIds.length > 400) {
+        const old = this.seenMsgIds.shift();
+        if (old) this.seenMsgSet.delete(old);
+      }
+    }
 
     switch (msg.kind) {
       case 'presence_ping': {
