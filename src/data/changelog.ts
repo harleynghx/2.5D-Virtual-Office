@@ -18,11 +18,11 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     version: 'v1.9.0',
     date: '2026-12-18',
-    title: 'Version History Viewer',
+    title: 'Patch Notes Viewer',
     changes: [
       {
         tag: 'NEW',
-        text: 'Added Version History button in the top-right corner with release notes across every version.',
+        text: 'Added Patch Notes button in the top-right corner with release notes across every version.',
       },
       {
         tag: 'IMPROVED',

@@ -111,11 +111,12 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         <button
           type="button"
           onClick={onOpenChangelog}
-          className="relative bg-[#0d1422]/95 border border-[#243247] hover:border-[#f5c84c] text-slate-200 p-2 rounded-lg shadow-lg flex items-center justify-center cursor-pointer"
-          title="Version History & What's New"
-          aria-label="Version History"
+          className="relative bg-[#0d1422]/95 border border-[#243247] hover:border-[#f5c84c] text-slate-200 px-2.5 py-2 rounded-lg shadow-lg flex items-center gap-1.5 text-xs font-pixel cursor-pointer whitespace-nowrap"
+          title="Patch Notes"
+          aria-label="Patch Notes"
         >
-          <IconHistory className="w-4 h-4 text-amber-300" />
+          <IconHistory className="w-3.5 h-3.5 text-amber-300" />
+          <span>PATCH NOTES</span>
           {hasUnseenChangelog && (
             <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#f5c84c] border border-[#0d1422]" />
           )}
@@ -155,11 +156,12 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           <button
             type="button"
             onClick={onOpenChangelog}
-            className="relative p-1.5 rounded bg-[#1b2638] hover:bg-slate-700 text-amber-300 border border-[#243247] cursor-pointer"
-            title="Version History & What's New"
-            aria-label="Version History"
+            className="relative px-1.5 py-1 rounded bg-[#1b2638] hover:bg-slate-700 text-amber-300 border border-[#243247] cursor-pointer flex items-center gap-1 text-[10px] font-pixel whitespace-nowrap"
+            title="Patch Notes"
+            aria-label="Patch Notes"
           >
-            <IconHistory className="w-3.5 h-3.5" />
+            <IconHistory className="w-3 h-3 shrink-0" />
+            <span>PATCH NOTES</span>
             {hasUnseenChangelog && (
               <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#f5c84c]" />
             )}

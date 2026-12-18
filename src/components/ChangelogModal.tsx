@@ -32,7 +32,7 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ onClose }) => {
         <div className="px-5 py-3.5 bg-[#1e2536] border-b border-slate-700 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <h2 className="font-pixel text-sm font-bold text-amber-300 tracking-wide">
-              VERSION HISTORY
+              PATCH NOTES
             </h2>
             <span className="text-[10px] font-pixel px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40">
               {CURRENT_VERSION}
