@@ -9,6 +9,7 @@ import {
 import { AuthScreen } from './components/AuthScreen';
 import { AvatarEditorModal } from './components/AvatarEditorModal';
 import { BottomToolbar } from './components/BottomToolbar';
+import { ChangelogModal } from './components/ChangelogModal';
 import { DartboardModal } from './components/DartboardModal';
 import { DeskEditorModal } from './components/DeskEditorModal';
 import { JukeboxModal } from './components/JukeboxModal';
@@ -24,6 +25,7 @@ import {
   getRotatedFootprint,
   rotateDirectionCW,
 } from './data/defaultOffice';
+import { CURRENT_VERSION } from './data/changelog';
 import {
   loadInitialCameraState,
   type CameraState,
@@ -97,6 +99,24 @@ export const App: React.FC = () => {
   const [showPingPong, setShowPingPong] = useState(false);
   const [showDartboard, setShowDartboard] = useState(false);
   const [showRoleManager, setShowRoleManager] = useState(false);
+  const [showChangelog, setShowChangelog] = useState(false);
+  const [hasUnseenChangelog, setHasUnseenChangelog] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('vo:seen_version') !== CURRENT_VERSION;
+    } catch {
+      return false;
+    }
+  });
+
+  const openChangelog = useCallback(() => {
+    setShowChangelog(true);
+    setHasUnseenChangelog(false);
+    try {
+      window.localStorage.setItem('vo:seen_version', CURRENT_VERSION);
+    } catch {
+      // ignore storage failure
+    }
+  }, []);
 
   // Admin Layout Editor state
   const [adminEditMode, setAdminEditMode] = useState(false);
@@ -841,6 +861,8 @@ export const App: React.FC = () => {
           onFocusPlayer={(p) => {
             canvasHandleRef.current?.focusAt(p.x, p.y);
           }}
+          onOpenChangelog={openChangelog}
+          hasUnseenChangelog={hasUnseenChangelog}
           onSignOut={async () => {
             soundEngine.stopJukebox();
             await backend.signOut();
@@ -1113,6 +1135,10 @@ export const App: React.FC = () => {
           onSaveInviteCode={(code) => backend.setInviteCode(code)}
           onClose={() => setShowRoleManager(false)}
         />
+      )}
+
+      {showChangelog && (
+        <ChangelogModal onClose={() => setShowChangelog(false)} />
       )}
     </div>
   );

@@ -1,0 +1,188 @@
+export type ChangeTag = 'NEW' | 'FIX' | 'IMPROVED';
+
+export interface ChangelogItem {
+  tag: ChangeTag;
+  text: string;
+}
+
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  changes: ChangelogItem[];
+}
+
+export const CURRENT_VERSION = 'v1.9.0';
+
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.9.0',
+    date: '2026-12-18',
+    title: 'Version History Viewer',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added Version History button in the top-right corner with release notes across every version.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Shows a subtle gold indicator dot whenever a new release ships.',
+      },
+    ],
+  },
+  {
+    version: 'v1.8.0',
+    date: '2026-12-18',
+    title: 'Drag-and-Drop Office Editor & 1px Snap',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Click any placed object to highlight it (cyan outline + corner handles) and drag it smoothly around the map.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Drag tiles or furniture directly out of the editor catalog onto the office canvas with a live sprite ghost.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Press R (or F) while editing to rotate selected or hovered furniture 90°, Arrow keys to nudge, Delete to remove.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Added 1px default Snap Step (1px / 4px / 8px / 32px) with pixel-accurate collision.',
+      },
+    ],
+  },
+  {
+    version: 'v1.7.0',
+    date: '2026-12-18',
+    title: 'Visual Catalog Previews & Editor Cancel',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Replaced text-only editor buttons with crisp pixel-art thumbnails for all tiles and furniture + live rotated preview.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added CANCEL button in the Admin Office Editor to discard unsaved edits and restore the previous layout.',
+      },
+    ],
+  },
+  {
+    version: 'v1.6.0',
+    date: '2026-12-18',
+    title: 'Chibi Avatars & Universal RGB Color Wheel',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Reshaped all 2D & 2.5D avatars to chibi proportions (big expressive heads, smaller compact bodies & stubby limbs).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added interactive HSV RGB Color Wheel + Hex/RGB inputs to every color setting (skin, hair, outfit, pants, nameplate, chair, rug, stickies, whiteboard marker, zone signs).',
+      },
+    ],
+  },
+  {
+    version: 'v1.5.0',
+    date: '2026-12-18',
+    title: 'Furniture Rotation & Rock-Solid Presence',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added 90° clockwise furniture rotation across 2D and 2.5D diorama views.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Fixed teammates temporarily vanishing on network hiccups or tab throttling with a 4.5s leave grace window, broadcast self-healing, and 25s presence keepalive.',
+      },
+    ],
+  },
+  {
+    version: 'v1.4.0',
+    date: '2026-12-18',
+    title: '3-Tier RBAC & Role Manager',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added Owner / Admin / Member roles enforced in Supabase Postgres RLS policies.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added in-app ROLES modal for Owners to promote/demote Admins & Members live and configure workspace invite codes.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Scoped whiteboard clearing and chat message moderation to Owner/Admin; fixed owner canvas edit guard.',
+      },
+    ],
+  },
+  {
+    version: 'v1.3.0',
+    date: '2026-12-18',
+    title: 'Cloud Hosting, GitHub OAuth & Position Persistence',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Deployed on Supabase Free Tier + Vercel Hobby with zero-config Guest Demo Mode preserved.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added Continue with GitHub OAuth login and automatic profile initialization.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Saved last position, facing direction, chair, and status locally so browser refreshes keep you in place.',
+      },
+    ],
+  },
+  {
+    version: 'v1.2.0',
+    date: '2026-12-18',
+    title: 'Unified Seated Animation, 28×19 Map & LAN Sync',
+    changes: [
+      {
+        tag: 'FIX',
+        text: 'Centered seated typing animation cleanly inside unified 3D chair voxel stacks.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Balanced office floor plan to a crisp fit-to-viewport 28×19 layout.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added Vite dev LAN sync relay so multiple browsers & devices on local Wi-Fi see each other in Demo Mode.',
+      },
+    ],
+  },
+  {
+    version: 'v1.1.0',
+    date: '2026-12-18',
+    title: 'Switchable 2.5D Diorama Engine',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added procedural voxel sprite stacks with smooth 2D ↔ 2.5D camera transitions (V) and Q/R 360° camera turns.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Upgraded dark slate retro UI chrome, collapsible team sidebar, and map controls.',
+      },
+    ],
+  },
+  {
+    version: 'v1.0.0',
+    date: '2026-12-18',
+    title: 'Initial Launch — 2.5D Virtual Office',
+    changes: [
+      {
+        tag: 'NEW',
+        text: '100% procedural pixel-art multiplayer office with A* click-to-walk, WASD movement, and 5-pass Canvas renderer.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Claimable personal desks, live whiteboard + sticky notes, Team Chat + speech bubbles, 7 emotes, lo-fi Web Audio jukebox, Ping-Pong, and Dartboard.',
+      },
+    ],
+  },
+];

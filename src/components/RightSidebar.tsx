@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { STATUS_META, type UserStatus } from '../types/avatar';
 import { isAdminRole, type UserRole } from '../types/backend';
 import type { ChatMessage, PresenceState } from '../types/realtime';
-import { IconChat, IconSearch, IconUsers } from './PixelIcons';
+import { IconChat, IconHistory, IconSearch, IconUsers } from './PixelIcons';
 
 interface RightSidebarProps {
   open: boolean;
@@ -17,6 +17,8 @@ interface RightSidebarProps {
   onSendChat: (text: string) => void;
   onDeleteChat: (messageId: string) => void;
   onFocusPlayer: (player: PresenceState) => void;
+  onOpenChangelog: () => void;
+  hasUnseenChangelog?: boolean;
   onSignOut: () => void;
   mode: 'demo' | 'supabase';
 }
@@ -34,6 +36,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onSendChat,
   onDeleteChat,
   onFocusPlayer,
+  onOpenChangelog,
+  hasUnseenChangelog,
   onSignOut,
   mode,
 }) => {
@@ -103,20 +107,34 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
   if (!open) {
     return (
-      <button
-        type="button"
-        onClick={onToggleOpen}
-        className="fixed top-3 right-3 z-30 bg-[#0d1422]/95 border border-[#243247] hover:border-[#f5c84c] text-slate-200 px-3 py-2 rounded-lg shadow-lg flex items-center gap-2 text-xs font-pixel cursor-pointer"
-        title="Expand Team Sidebar"
-      >
-        <IconUsers className="w-4 h-4 text-[#f5c84c]" />
-        <span>{peers.length} ONLINE</span>
-        {unreadChat > 0 && (
-          <span className="bg-[#f5c84c] text-[#1a1405] px-1.5 py-0.5 rounded-full text-[10px] font-bold">
-            {unreadChat}
-          </span>
-        )}
-      </button>
+      <div className="fixed top-3 right-3 z-30 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenChangelog}
+          className="relative bg-[#0d1422]/95 border border-[#243247] hover:border-[#f5c84c] text-slate-200 p-2 rounded-lg shadow-lg flex items-center justify-center cursor-pointer"
+          title="Version History & What's New"
+          aria-label="Version History"
+        >
+          <IconHistory className="w-4 h-4 text-amber-300" />
+          {hasUnseenChangelog && (
+            <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#f5c84c] border border-[#0d1422]" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          className="bg-[#0d1422]/95 border border-[#243247] hover:border-[#f5c84c] text-slate-200 px-3 py-2 rounded-lg shadow-lg flex items-center gap-2 text-xs font-pixel cursor-pointer"
+          title="Expand Team Sidebar"
+        >
+          <IconUsers className="w-4 h-4 text-[#f5c84c]" />
+          <span>{peers.length} ONLINE</span>
+          {unreadChat > 0 && (
+            <span className="bg-[#f5c84c] text-[#1a1405] px-1.5 py-0.5 rounded-full text-[10px] font-bold">
+              {unreadChat}
+            </span>
+          )}
+        </button>
+      </div>
     );
   }
 
@@ -134,6 +152,18 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenChangelog}
+            className="relative p-1.5 rounded bg-[#1b2638] hover:bg-slate-700 text-amber-300 border border-[#243247] cursor-pointer"
+            title="Version History & What's New"
+            aria-label="Version History"
+          >
+            <IconHistory className="w-3.5 h-3.5" />
+            {hasUnseenChangelog && (
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#f5c84c]" />
+            )}
+          </button>
           <button
             type="button"
             onClick={onSignOut}

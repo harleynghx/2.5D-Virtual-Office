@@ -192,3 +192,18 @@ export const IconShield: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
     <rect x="7" y="13" width="2" height="2" />
   </svg>
 );
+
+export const IconHistory: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    <rect x="5" y="1" width="6" height="2" />
+    <rect x="3" y="3" width="2" height="2" />
+    <rect x="11" y="3" width="2" height="2" />
+    <rect x="2" y="5" width="2" height="6" />
+    <rect x="12" y="5" width="2" height="6" />
+    <rect x="3" y="11" width="2" height="2" />
+    <rect x="11" y="11" width="2" height="2" />
+    <rect x="5" y="13" width="6" height="2" />
+    <rect x="7" y="4" width="2" height="5" />
+    <rect x="9" y="8" width="2" height="2" />
+  </svg>
+);
