@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import { FURNITURE_SPECS } from '../data/defaultOffice';
 import {
+  computeFitScale,
   fitCameraToOffice,
   rotateCamera,
   screenDeltaToWorld,
@@ -24,10 +25,10 @@ import {
 import {
   createSimPlayerFromPresence,
   findNearestInteractiveFurniture,
+  getChairSeatAnchor,
   pxToTile,
   stepLocalPlayer,
   stepRemotePlayer,
-  tileCenterPx,
   type Particle,
   type SimPlayer,
 } from '../engine/simulation';
@@ -186,7 +187,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const lastFootstepRef = useRef(0);
   const lastInputTimeRef = useRef(Date.now());
   const autoIdleSentRef = useRef(false);
-  const cameraFollowRef = useRef(true);
+  const cameraFollowRef = useRef(false);
 
   const spawnConfetti = (wx: number, wy: number) => {
     const colors = ['#facc15', '#f472b6', '#38bdf8', '#4ade80', '#fb923c'];
@@ -405,7 +406,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         else dir = vy < 0 ? 'up' : 'down';
         me.sittingChairId = null;
         pendingInteractRef.current = null;
-        cameraFollowRef.current = true;
+        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
       }
 
       const speed = vx !== 0 || vy !== 0 ? 128 / Math.hypot(vx, vy) : 0;
@@ -511,9 +512,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const interactWithFurniture = (item: FurnitureItem) => {
     const me = localSimRef.current;
     if (item.type === 'chair') {
-      const center = tileCenterPx(item.x, item.y);
-      me.x = center.x;
-      me.y = center.y;
+      const anchor = getChairSeatAnchor(item, propsRef.current.layout);
+      me.x = anchor.x;
+      me.y = anchor.y;
       me.dir = item.dir ?? 'up';
       me.sittingChairId = item.id;
       me.path = [];
@@ -621,7 +622,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           pendingInteractRef.current = clickedItem;
           me.path = path;
           walkMarkerRef.current = { x: clickedItem.x, y: clickedItem.y, until: performance.now() + 1200 };
-          cameraFollowRef.current = true;
+          if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
           callbacksRef.current.onBroadcastWalk({
             userId: propsRef.current.localUserId,
             fromX: me.x,
@@ -649,7 +650,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
             pendingInteractRef.current = clickedItem;
             me.path = path;
             walkMarkerRef.current = { x: adj.x, y: adj.y, until: performance.now() + 1200 };
-            cameraFollowRef.current = true;
+            if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
             callbacksRef.current.onBroadcastWalk({
               userId: propsRef.current.localUserId,
               fromX: me.x,
@@ -669,7 +670,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         pendingInteractRef.current = null;
         me.path = path;
         walkMarkerRef.current = { x: tx, y: ty, until: performance.now() + 1200 };
-        cameraFollowRef.current = true;
+        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
         callbacksRef.current.onBroadcastWalk({
           userId: propsRef.current.localUserId,
           fromX: me.x,
@@ -720,8 +721,29 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       dpr = Math.max(1, window.devicePixelRatio || 1);
       canvas.width = Math.max(1, Math.floor(viewW * dpr));
       canvas.height = Math.max(1, Math.floor(viewH * dpr));
+      const curL = propsRef.current.layout;
+      cameraRef.current.baseScale = computeFitScale(
+        cameraRef.current,
+        curL.width * TILE_SIZE,
+        curL.height * TILE_SIZE,
+        viewW,
+        viewH
+      );
+      if (cameraRef.current.zoomIndex === 0 && !cameraFollowRef.current) {
+        cameraRef.current.x = (curL.width * TILE_SIZE) / 2;
+        cameraRef.current.y = (curL.height * TILE_SIZE) / 2;
+      }
     };
     resize();
+    // Ensure initial load fits the entire office cleanly
+    fitCameraToOffice(
+      cameraRef.current,
+      propsRef.current.layout.width * TILE_SIZE,
+      propsRef.current.layout.height * TILE_SIZE,
+      viewW,
+      viewH
+    );
+    callbacksRef.current.onZoomChange(0);
 
     const ro = new ResizeObserver(resize);
     ro.observe(container);
@@ -746,7 +768,20 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       } = propsRef.current;
 
       // Smoothly ease camera yaw & pitch (2D <-> 2.5D, Q/R turns, Edit Mode flat)
-      stepCamera(cameraRef.current, editMode, dt * 1000);
+      const camMoving = stepCamera(cameraRef.current, editMode, dt * 1000);
+      if (camMoving) {
+        cameraRef.current.baseScale = computeFitScale(
+          cameraRef.current,
+          curLayout.width * TILE_SIZE,
+          curLayout.height * TILE_SIZE,
+          viewW,
+          viewH
+        );
+        if (cameraRef.current.zoomIndex === 0 && !cameraFollowRef.current) {
+          cameraRef.current.x = (curLayout.width * TILE_SIZE) / 2;
+          cameraRef.current.y = (curLayout.height * TILE_SIZE) / 2;
+        }
+      }
 
       // 1. Step local player (WASD rotated into world space relative to camera yaw)
       const { vx: ivx, vy: ivy } = getWorldInputVector();
@@ -976,6 +1011,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           cameraFollowRef.current = true;
           cameraRef.current.x = localSimRef.current.x;
           cameraRef.current.y = localSimRef.current.y;
+          if (cameraRef.current.zoomIndex === 0) {
+            cameraRef.current.zoomIndex = 1;
+            onZoomChange(1);
+          }
         }}
         onRotateLeft={() => runRotate(-1)}
         onRotateRight={() => runRotate(1)}

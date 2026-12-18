@@ -1,10 +1,11 @@
-export const ZOOM_STEPS = [1, 2, 3, 4] as const;
+export const ZOOM_STEPS = [1, 1.35, 1.75, 2.25, 3] as const;
 
 export type ViewMode = '2d' | '2.5d';
 
 export interface CameraState {
   x: number; // world px at viewport center
   y: number; // world px at viewport center
+  baseScale: number; // auto-computed scale so zoomIndex=0 fits entire office
   zoomIndex: number; // index into ZOOM_STEPS
   viewMode: ViewMode;
   yaw: number; // current animated yaw (radians)
@@ -18,7 +19,7 @@ const DEFAULT_DIORAMA_YAW = (-30 * Math.PI) / 180;
 const DIORAMA_SQUASH = 0.7;
 
 export function getZoomScale(camera: CameraState): number {
-  return ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, camera.zoomIndex))];
+  return camera.baseScale * ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, camera.zoomIndex))];
 }
 
 function wrapAngle(rad: number): number {
@@ -50,7 +51,8 @@ export function loadInitialCameraState(centerX: number, centerY: number): Camera
   return {
     x: centerX,
     y: centerY,
-    zoomIndex: 1,
+    baseScale: 1,
+    zoomIndex: 0,
     viewMode,
     yaw: is2D ? 0 : yawTarget,
     yawTarget: is2D ? DEFAULT_DIORAMA_YAW : yawTarget,
@@ -68,6 +70,26 @@ function saveViewPrefs(cam: CameraState): void {
   } catch {
     // ignore
   }
+}
+
+export function computeFitScale(
+  cam: CameraState,
+  layoutWidthPx: number,
+  layoutHeightPx: number,
+  viewW: number,
+  viewH: number
+): number {
+  if (viewW <= 0 || viewH <= 0) return 1;
+  const cs = Math.abs(Math.cos(cam.yaw));
+  const sn = Math.abs(Math.sin(cam.yaw));
+  const boundW = layoutWidthPx * cs + layoutHeightPx * sn;
+  const boundH = (layoutWidthPx * sn + layoutHeightPx * cs) * cam.squash + 64;
+
+  const availW = Math.max(200, viewW - 56);
+  const availH = Math.max(180, viewH - 76);
+  const raw = Math.min(availW / Math.max(1, boundW), availH / Math.max(1, boundH));
+  const clamped = Math.max(0.55, Math.min(2.5, raw));
+  return clamped >= 1 ? Math.floor(clamped * 4) / 4 : clamped;
 }
 
 export function stepCamera(cam: CameraState, forceFlat: boolean, dtMs: number): boolean {
@@ -196,22 +218,9 @@ export function fitCameraToOffice(
   viewW: number,
   viewH: number
 ): number {
+  cam.baseScale = computeFitScale(cam, layoutWidthPx, layoutHeightPx, viewW, viewH);
   cam.x = layoutWidthPx / 2;
   cam.y = layoutHeightPx / 2;
-
-  const cs = Math.abs(Math.cos(cam.yaw));
-  const sn = Math.abs(Math.sin(cam.yaw));
-  const boundW = layoutWidthPx * cs + layoutHeightPx * sn + 48;
-  const boundH = (layoutWidthPx * sn + layoutHeightPx * cs) * cam.squash + 96;
-
-  let bestIdx = 0;
-  for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
-    const z = ZOOM_STEPS[i];
-    if (boundW * z <= viewW && boundH * z <= viewH) {
-      bestIdx = i;
-      break;
-    }
-  }
-  cam.zoomIndex = bestIdx;
-  return bestIdx;
+  cam.zoomIndex = 0;
+  return 0;
 }

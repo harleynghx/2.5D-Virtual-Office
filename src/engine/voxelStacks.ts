@@ -476,6 +476,54 @@ export function getFurnitureStack(
   }
 }
 
+function paintAvatarHead(
+  m: VoxelModel,
+  ox: number,
+  oy: number,
+  hz: number,
+  cfg: AvatarConfig
+): void {
+  // Head
+  m.box(ox, oy, hz, 10, 8, 9, cfg.skinColor);
+  // Eyes (south +y face)
+  m.box(ox + 2, oy + 7, hz + 3, 2, 1, 2, '#0f172a');
+  m.box(ox + 6, oy + 7, hz + 3, 2, 1, 2, '#0f172a');
+
+  if (cfg.accessory === 'beard') {
+    m.box(ox, oy + 5, hz, 10, 3, 3, shadeHex(cfg.hairColor, 0.8));
+  }
+
+  // Hair
+  m.box(ox, oy - 1, hz + 7, 10, 9, 3, cfg.hairColor);
+  m.box(ox, oy - 1, hz + 2, 10, 2, 6, cfg.hairColor);
+  if (cfg.hairStyle === 'long' || cfg.hairStyle === 'bob') {
+    const len = cfg.hairStyle === 'long' ? 9 : 6;
+    m.box(ox - 1, oy, hz + 7 - len, 2, 7, len, cfg.hairColor);
+    m.box(ox + 9, oy, hz + 7 - len, 2, 7, len, cfg.hairColor);
+  } else if (cfg.hairStyle === 'bun') {
+    m.box(ox + 2, oy - 1, hz + 10, 6, 5, 3, shadeHex(cfg.hairColor, 0.85));
+  } else if (cfg.hairStyle === 'spiky') {
+    m.box(ox + 1, oy + 1, hz + 10, 2, 4, 2, cfg.hairColor);
+    m.box(ox + 7, oy + 1, hz + 10, 2, 4, 2, cfg.hairColor);
+  }
+
+  if (cfg.accessory === 'glasses') {
+    m.box(ox + 1, oy + 8, hz + 3, 3, 1, 2, '#0f172a');
+    m.box(ox + 6, oy + 8, hz + 3, 3, 1, 2, '#0f172a');
+    m.box(ox + 4, oy + 8, hz + 4, 2, 1, 1, '#0f172a');
+  } else if (cfg.accessory === 'headphones') {
+    m.box(ox - 1, oy + 2, hz + 3, 2, 4, 4, '#0284c7');
+    m.box(ox + 9, oy + 2, hz + 3, 2, 4, 4, '#0284c7');
+    m.box(ox, oy + 3, hz + 10, 10, 2, 1, '#38bdf8');
+  } else if (cfg.accessory === 'beanie') {
+    m.box(ox, oy, hz + 8, 10, 8, 3, '#ef4444');
+    m.box(ox + 3, oy + 2, hz + 11, 4, 4, 1, '#f8fafc');
+  } else if (cfg.accessory === 'cap') {
+    m.box(ox, oy, hz + 8, 10, 8, 2, '#2563eb');
+    m.box(ox, oy + 7, hz + 8, 10, 3, 1, '#1d4ed8');
+  }
+}
+
 export function getAvatarStack(
   cfg: AvatarConfig,
   pose: AvatarPose,
@@ -484,25 +532,17 @@ export function getAvatarStack(
   const key = `av:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
     const m = new VoxelModel(18, 18, 30);
-    const sit = pose === 'sit';
-    const zBase = sit ? 3 : 0;
 
-    // Legs & shoes
-    if (sit) {
-      m.box(5, 6, zBase + 3, 8, 7, 4, cfg.pantsColor);
-      m.box(5, 11, zBase, 3, 3, 3, '#0f172a');
-      m.box(10, 11, zBase, 3, 3, 3, '#0f172a');
-    } else {
-      const lOff = pose === 'walk1' ? -1 : pose === 'walk2' ? 1 : 0;
-      const rOff = -lOff;
-      m.box(5, 7 + lOff, 0, 3, 4, 2, '#0f172a');
-      m.box(10, 7 + rOff, 0, 3, 4, 2, '#0f172a');
-      m.box(5, 7 + lOff, 2, 3, 4, 7, cfg.pantsColor);
-      m.box(10, 7 + rOff, 2, 3, 4, 7, shadeHex(cfg.pantsColor, 0.88));
-    }
+    // Standing / Walking / Dancing legs & shoes
+    const lOff = pose === 'walk1' ? -1 : pose === 'walk2' ? 1 : 0;
+    const rOff = -lOff;
+    m.box(5, 7 + lOff, 0, 3, 4, 2, '#0f172a');
+    m.box(10, 7 + rOff, 0, 3, 4, 2, '#0f172a');
+    m.box(5, 7 + lOff, 2, 3, 4, 7, cfg.pantsColor);
+    m.box(10, 7 + rOff, 2, 3, 4, 7, shadeHex(cfg.pantsColor, 0.88));
 
     // Torso / Outfit
-    const tz = zBase + 9;
+    const tz = 9;
     m.box(4, 6, tz, 10, 6, 9, cfg.outfitColor);
     if (cfg.outfitStyle === 'blazer') {
       m.box(7, 11, tz + 3, 4, 2, 6, '#f8fafc');
@@ -523,49 +563,70 @@ export function getAvatarStack(
       m.box(14, 11, rArmZ, 3, 3, 4, hCol);
     }
 
-    // Head
-    const hz = tz + 9;
-    m.box(4, 5, hz, 10, 8, 9, cfg.skinColor);
-    // Eyes (south +y face)
-    m.box(6, 12, hz + 3, 2, 1, 2, '#0f172a');
-    m.box(10, 12, hz + 3, 2, 1, 2, '#0f172a');
+    paintAvatarHead(m, 4, 5, tz + 9, cfg);
+    return m;
+  });
+}
 
-    // Beard
-    if (cfg.accessory === 'beard') {
-      m.box(4, 10, hz, 10, 3, 3, shadeHex(cfg.hairColor, 0.8));
+/**
+ * Unified Chair + Seated Avatar in one voxel grid so there is zero Z-fighting
+ * or backrest clipping at any 360-degree camera turn.
+ * Oriented facing south (+y) in model space; draw with turn = dirToTurnRad(chairDir).
+ */
+export function getSeatedAvatarInChairStack(
+  cfg: AvatarConfig,
+  chairColor: string,
+  pose: 'sit1' | 'sit2',
+  held: HeldItem
+): SpriteStack {
+  const key = `sit:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  return getOrBake(key, () => {
+    const m = new VoxelModel(26, 26, 32);
+
+    // 1. Chair base, seat, backrest (-y), armrests
+    m.box(11, 11, 0, 4, 4, 5, '#1e293b');
+    m.box(6, 12, 0, 14, 2, 2, '#334155');
+    m.box(12, 6, 0, 2, 14, 2, '#334155');
+    m.box(5, 5, 5, 16, 15, 4, chairColor);
+    m.box(6, 6, 9, 14, 13, 1, shadeHex(chairColor, 1.15));
+    // Backrest behind avatar (-y)
+    m.box(5, 5, 9, 16, 3, 11, shadeHex(chairColor, 0.85));
+    // Armrests
+    m.box(4, 8, 9, 2, 9, 5, '#334155');
+    m.box(20, 8, 9, 2, 9, 5, '#334155');
+
+    // 2. Seated thighs extending forward (+y), shins & shoes resting on floor
+    m.box(8, 10, 9, 4, 8, 3, cfg.pantsColor);
+    m.box(14, 10, 9, 4, 8, 3, shadeHex(cfg.pantsColor, 0.9));
+    m.box(8, 16, 2, 4, 3, 7, cfg.pantsColor);
+    m.box(14, 16, 2, 4, 3, 7, shadeHex(cfg.pantsColor, 0.9));
+    m.box(8, 16, 0, 4, 4, 2, '#0f172a');
+    m.box(14, 16, 0, 4, 4, 2, '#0f172a');
+
+    // 3. Torso leaning slightly forward in front of backrest
+    const tz = 11;
+    m.box(8, 9, tz, 10, 5, 9, cfg.outfitColor);
+    if (cfg.outfitStyle === 'blazer') {
+      m.box(11, 13, tz + 3, 4, 2, 6, '#f8fafc');
+    } else if (cfg.outfitStyle === 'overalls') {
+      m.box(8, 9, tz, 10, 5, 5, cfg.pantsColor);
     }
 
-    // Hair
-    m.box(4, 4, hz + 7, 10, 9, 3, cfg.hairColor);
-    m.box(4, 4, hz + 2, 10, 2, 6, cfg.hairColor);
-    if (cfg.hairStyle === 'long' || cfg.hairStyle === 'bob') {
-      const len = cfg.hairStyle === 'long' ? 9 : 6;
-      m.box(3, 5, hz + 7 - len, 2, 7, len, cfg.hairColor);
-      m.box(13, 5, hz + 7 - len, 2, 7, len, cfg.hairColor);
-    } else if (cfg.hairStyle === 'bun') {
-      m.box(6, 4, hz + 10, 6, 5, 3, shadeHex(cfg.hairColor, 0.85));
-    } else if (cfg.hairStyle === 'spiky') {
-      m.box(5, 6, hz + 10, 2, 4, 2, cfg.hairColor);
-      m.box(11, 6, hz + 10, 2, 4, 2, cfg.hairColor);
+    // 4. Animated typing arms reaching forward (+y)
+    const lTap = pose === 'sit1' ? 1 : 0;
+    const rTap = pose === 'sit2' ? 1 : 0;
+    m.box(6, 11, tz + 3 + lTap, 2, 8, 3, shadeHex(cfg.outfitColor, 0.84));
+    m.box(6, 19, tz + 3 + lTap, 2, 2, 2, cfg.skinColor);
+    m.box(18, 11, tz + 3 + rTap, 2, 8, 3, shadeHex(cfg.outfitColor, 0.84));
+    m.box(18, 19, tz + 3 + rTap, 2, 2, 2, cfg.skinColor);
+
+    if (held !== 'none') {
+      const hCol = held === 'coffee' ? '#92400e' : held === 'soda' ? '#ef4444' : '#38bdf8';
+      m.box(18, 18, tz + 5, 3, 3, 4, hCol);
     }
 
-    // Accessories
-    if (cfg.accessory === 'glasses') {
-      m.box(5, 13, hz + 3, 3, 1, 2, '#0f172a');
-      m.box(10, 13, hz + 3, 3, 1, 2, '#0f172a');
-      m.box(8, 13, hz + 4, 2, 1, 1, '#0f172a');
-    } else if (cfg.accessory === 'headphones') {
-      m.box(3, 7, hz + 3, 2, 4, 4, '#0284c7');
-      m.box(13, 7, hz + 3, 2, 4, 4, '#0284c7');
-      m.box(4, 8, hz + 10, 10, 2, 1, '#38bdf8');
-    } else if (cfg.accessory === 'beanie') {
-      m.box(4, 5, hz + 8, 10, 8, 3, '#ef4444');
-      m.box(7, 7, hz + 11, 4, 4, 1, '#f8fafc');
-    } else if (cfg.accessory === 'cap') {
-      m.box(4, 5, hz + 8, 10, 8, 2, '#2563eb');
-      m.box(4, 12, hz + 8, 10, 3, 1, '#1d4ed8');
-    }
-
+    // 5. Head cleanly above backrest (z=20..30)
+    paintAvatarHead(m, 8, 8, tz + 9, cfg);
     return m;
   });
 }

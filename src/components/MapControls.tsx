@@ -51,7 +51,7 @@ export const MapControls: React.FC<MapControlsProps> = ({
         +
       </button>
       <span className="text-[10px] font-pixel text-[#f5c84c] select-none py-0.5">
-        {ZOOM_STEPS[zoomIndex]}x
+        {zoomIndex === 0 ? 'FIT' : `${ZOOM_STEPS[zoomIndex]}x`}
       </span>
       <button
         type="button"

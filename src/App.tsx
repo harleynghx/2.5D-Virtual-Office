@@ -70,7 +70,7 @@ export const App: React.FC = () => {
   const [unreadChat, setUnreadChat] = useState(0);
   const [lighting, setLighting] = useState<LightingMode>('day');
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
-  const [zoomIndex, setZoomIndex] = useState(1); // 2x default crisp zoom
+  const [zoomIndex, setZoomIndex] = useState(0); // 0 = Fit whole office
   const [jukeboxState, setJukeboxState] = useState({ playing: false, trackIndex: 0 });
   const [floorLampStates, setFloorLampStates] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
@@ -97,7 +97,7 @@ export const App: React.FC = () => {
   const [savingLayout, setSavingLayout] = useState(false);
 
   const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
-  const cameraRef = useRef<CameraState>(loadInitialCameraState(17 * 32, 14 * 32));
+  const cameraRef = useRef<CameraState>(loadInitialCameraState(14 * 32, 9.5 * 32));
   const [viewMode, setViewMode] = useState<ViewMode>(cameraRef.current.viewMode);
   const sidebarTabRef = useRef(sidebarTab);
   sidebarTabRef.current = sidebarTab;
@@ -136,9 +136,13 @@ export const App: React.FC = () => {
     const defaultLayout = createDefaultOfficeLayout();
     const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
     cameraRef.current = {
-      ...loadInitialCameraState(spawnPos.x, spawnPos.y),
-      zoomIndex: 1,
+      ...loadInitialCameraState(
+        (defaultLayout.width * 32) / 2,
+        (defaultLayout.height * 32) / 2
+      ),
+      zoomIndex: 0,
     };
+    setZoomIndex(0);
     setViewMode(cameraRef.current.viewMode);
 
     const initialPresence: PresenceState = {

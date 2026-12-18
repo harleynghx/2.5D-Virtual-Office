@@ -248,11 +248,11 @@ function buildChairLayers(): {
       const bctx = get2DContext(back);
       if (dir === 'up') {
         bctx.fillStyle = dark;
-        bctx.fillRect(8, 14, 16, 9);
+        bctx.fillRect(8, 17, 16, 7);
         bctx.fillStyle = color;
-        bctx.fillRect(9, 15, 14, 6);
+        bctx.fillRect(9, 18, 14, 5);
         bctx.fillStyle = light;
-        bctx.fillRect(9, 14, 14, 2);
+        bctx.fillRect(9, 17, 14, 2);
       } else if (dir === 'down') {
         bctx.fillStyle = dark;
         bctx.fillRect(8, 4, 16, 11);

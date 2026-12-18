@@ -26,7 +26,7 @@ import type {
 
 const CHANNEL_NAME = 'virtual-office-v1';
 const TAB_PROFILE_KEY = 'vo:demo:tab-profile';
-const LAYOUT_KEY = 'layout:v1';
+const LAYOUT_KEY = 'layout:v2';
 const DESK_ASSIGN_KEY = 'desk_assign:v1';
 const DESK_CUSTOM_INDEX_KEY = 'desk:index:v1';
 const CHAT_KEY = 'chat:v1';

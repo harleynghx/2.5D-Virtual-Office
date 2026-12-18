@@ -1,7 +1,7 @@
 import type { AvatarConfig, Direction } from '../types/avatar';
 import { createSurface, get2DContext, shadeHex, type SpriteSurface } from './spriteCompiler';
 
-export type AvatarPose = 'idle' | 'walk1' | 'walk2' | 'sit' | 'dance1' | 'dance2' | 'wave';
+export type AvatarPose = 'idle' | 'walk1' | 'walk2' | 'sit1' | 'sit2' | 'dance1' | 'dance2' | 'wave';
 
 export interface AvatarSpriteSet {
   frames: Record<`${Direction}_${AvatarPose}`, SpriteSurface>;
@@ -40,6 +40,7 @@ function drawAvatarFrame(
   const pants = cfg.pantsColor;
   const pantsDark = shadeHex(pants, 0.75);
 
+  const isSit = pose === 'sit1' || pose === 'sit2';
   const bobY =
     pose === 'walk1' || pose === 'walk2'
       ? -1
@@ -47,23 +48,24 @@ function drawAvatarFrame(
       ? -2
       : pose === 'dance2'
       ? 1
-      : pose === 'sit'
-      ? 2
+      : isSit
+      ? 0
       : 0;
 
   // Ground shadow
-  if (pose !== 'sit') {
+  if (!isSit) {
     ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
     ctx.fillRect(6, 28, 12, 3);
   }
 
   // Legs / Shoes
-  if (pose === 'sit') {
+  if (isSit) {
+    // Compact seated thighs & tucked shoes
     ctx.fillStyle = pants;
-    ctx.fillRect(7, 23, 10, 4);
+    ctx.fillRect(7, 22, 10, 3);
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(7, 27, 4, 2);
-    ctx.fillRect(13, 27, 4, 2);
+    ctx.fillRect(7, 25, 4, 2);
+    ctx.fillRect(13, 25, 4, 2);
   } else {
     const leftLegY = pose === 'walk1' ? 23 : pose === 'walk2' ? 24 : 24;
     const rightLegY = pose === 'walk2' ? 23 : pose === 'walk1' ? 24 : 24;
@@ -81,7 +83,7 @@ function drawAvatarFrame(
   }
 
   // Torso / Outfit
-  const ty = 15 + bobY;
+  const ty = (isSit ? 13 : 15) + bobY;
   ctx.fillStyle = outfitDark;
   ctx.fillRect(6, ty, 12, 9);
   ctx.fillStyle = outfit;
@@ -109,21 +111,52 @@ function drawAvatarFrame(
     ctx.fillRect(14, ty, 2, 3);
   }
 
-  // Arms
-  const leftArmY =
-    pose === 'dance1' ? ty - 3 : pose === 'wave' ? ty - 4 : pose === 'walk1' ? ty + 1 : ty;
-  const rightArmY =
-    pose === 'dance2' ? ty - 3 : pose === 'walk2' ? ty + 1 : ty;
+  // Arms (animated typing when sitting)
+  if (isSit) {
+    const lTap = pose === 'sit1' ? -1 : 0;
+    const rTap = pose === 'sit2' ? -1 : 0;
+    if (dir === 'up') {
+      // Reaching forward toward desk keyboard
+      ctx.fillStyle = outfitDark;
+      ctx.fillRect(5, ty - 1 + lTap, 2, 5);
+      ctx.fillRect(17, ty - 1 + rTap, 2, 5);
+      ctx.fillStyle = skin;
+      ctx.fillRect(5, ty - 2 + lTap, 2, 2);
+      ctx.fillRect(17, ty - 2 + rTap, 2, 2);
+    } else if (dir === 'down') {
+      ctx.fillStyle = outfitDark;
+      ctx.fillRect(5, ty + 1, 2, 5);
+      ctx.fillRect(17, ty + 1, 2, 5);
+      ctx.fillStyle = skin;
+      ctx.fillRect(7, ty + 5 + lTap, 3, 2);
+      ctx.fillRect(14, ty + 5 + rTap, 3, 2);
+    } else if (dir === 'left') {
+      ctx.fillStyle = outfitDark;
+      ctx.fillRect(3, ty + 2 + lTap, 4, 2);
+      ctx.fillStyle = skin;
+      ctx.fillRect(2, ty + 2 + lTap, 2, 2);
+    } else {
+      ctx.fillStyle = outfitDark;
+      ctx.fillRect(17, ty + 2 + rTap, 4, 2);
+      ctx.fillStyle = skin;
+      ctx.fillRect(20, ty + 2 + rTap, 2, 2);
+    }
+  } else {
+    const leftArmY =
+      pose === 'dance1' ? ty - 3 : pose === 'wave' ? ty - 4 : pose === 'walk1' ? ty + 1 : ty;
+    const rightArmY =
+      pose === 'dance2' ? ty - 3 : pose === 'walk2' ? ty + 1 : ty;
 
-  ctx.fillStyle = outfitDark;
-  ctx.fillRect(4, leftArmY, 2, 6);
-  ctx.fillRect(18, rightArmY, 2, 6);
-  ctx.fillStyle = skin;
-  ctx.fillRect(4, leftArmY + 5, 2, 2);
-  ctx.fillRect(18, rightArmY + 5, 2, 2);
+    ctx.fillStyle = outfitDark;
+    ctx.fillRect(4, leftArmY, 2, 6);
+    ctx.fillRect(18, rightArmY, 2, 6);
+    ctx.fillStyle = skin;
+    ctx.fillRect(4, leftArmY + 5, 2, 2);
+    ctx.fillRect(18, rightArmY + 5, 2, 2);
+  }
 
   // Head
-  const hy = 4 + bobY;
+  const hy = (isSit ? 2 : 4) + bobY;
   ctx.fillStyle = skinShadow;
   ctx.fillRect(6, hy + 1, 12, 11);
   ctx.fillStyle = skin;
@@ -251,7 +284,8 @@ export function getAvatarSpriteSet(cfg: AvatarConfig): AvatarSpriteSet {
     'idle',
     'walk1',
     'walk2',
-    'sit',
+    'sit1',
+    'sit2',
     'dance1',
     'dance2',
     'wave',

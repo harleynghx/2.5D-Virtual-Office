@@ -61,6 +61,29 @@ export function tileCenterPx(tx: number, ty: number): { x: number; y: number } {
   };
 }
 
+/**
+ * Exact anchor for rendering a chair and a player seated in it.
+ * Desk-paired chairs center dead-on their 2-tile desk and tuck slightly north.
+ */
+export function getChairSeatAnchor(
+  chair: FurnitureItem,
+  layout: OfficeLayout
+): { x: number; y: number } {
+  if (chair.meta?.pairedDeskId) {
+    const desk = layout.furniture.find((f) => f.id === chair.meta?.pairedDeskId);
+    if (desk) {
+      return {
+        x: (desk.x + desk.w / 2) * TILE_SIZE,
+        y: chair.y * TILE_SIZE + TILE_SIZE * 0.44,
+      };
+    }
+  }
+  return {
+    x: (chair.x + 0.5) * TILE_SIZE,
+    y: (chair.y + 0.5) * TILE_SIZE,
+  };
+}
+
 export function pxToTile(x: number, y: number): { tx: number; ty: number } {
   return {
     tx: Math.floor(x / TILE_SIZE),
@@ -288,6 +311,9 @@ export function stepRemotePlayer(
       if (remote.path.length === 0) {
         const chair = getChairAtTile(layout, next.x, next.y);
         if (chair) {
+          const anchor = getChairSeatAnchor(chair, layout);
+          remote.x = anchor.x;
+          remote.y = anchor.y;
           remote.sittingChairId = chair.id;
           remote.dir = chair.dir ?? 'up';
         }

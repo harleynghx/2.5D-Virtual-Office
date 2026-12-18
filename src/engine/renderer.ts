@@ -21,7 +21,7 @@ import {
   type ViewMode,
 } from './camera';
 import { getChairSpritePair, getOfficeSpriteAtlas } from './officeSprites';
-import type { Particle, SimPlayer } from './simulation';
+import { getChairSeatAnchor, type Particle, type SimPlayer } from './simulation';
 import { createSurface, get2DContext, type SpriteSurface } from './spriteCompiler';
 import {
   drawSpriteStack,
@@ -29,6 +29,7 @@ import {
   getChairStack,
   getDeskStack,
   getFurnitureStack,
+  getSeatedAvatarInChairStack,
   getTileStack,
 } from './voxelStacks';
 
@@ -78,7 +79,8 @@ function resolveAvatarPose(p: SimPlayer, now: number): AvatarPose {
     return 'wave';
   }
   if (p.sittingChairId) {
-    return 'sit';
+    const period = p.status === 'working' ? 220 : 650;
+    return Math.floor(now / period) % 2 === 0 ? 'sit1' : 'sit2';
   }
   if (p.isMoving) {
     return Math.floor(p.walkAnimTime * 7) % 2 === 0 ? 'walk1' : 'walk2';
@@ -314,8 +316,8 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     return { sx: Math.round(p.sx), sy: Math.round(p.sy) };
   };
 
-  // Real-time analog wall clock on center north wall
-  const clockPos = toScreen(17.5 * TILE_SIZE, 1.45 * TILE_SIZE, flat ? 0 : 28);
+  // Real-time analog wall clock centered on north wall
+  const clockPos = toScreen((layout.width / 2) * TILE_SIZE, 1.45 * TILE_SIZE, flat ? 0 : 28);
   if (clockPos.sx > -30 && clockPos.sx < width + 30 && clockPos.sy > -30 && clockPos.sy < height + 30) {
     drawWallClockOverlay(ctx, clockPos.sx, clockPos.sy, zoom);
   }
@@ -603,17 +605,20 @@ function renderClassic2D(
       const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
       const chairColor = custom?.chairColor ?? '#3b82f6';
       const { seat, back } = getChairSpritePair(atlas, chairColor, chairDir);
-      const baseFootY = (item.y + 1) * TILE_SIZE;
+      const anchor = getChairSeatAnchor(item, layout);
+      const cx = Math.round(anchor.x - 16);
+      const cy = Math.round(anchor.y - 16);
+      const baseFootY = Math.round(anchor.y + 16);
 
       entities.push({
         sortY: baseFootY,
         subLayer: 0,
-        draw: (c) => c.drawImage(seat as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE),
+        draw: (c) => c.drawImage(seat as CanvasImageSource, cx, cy),
       });
       entities.push({
         sortY: baseFootY,
         subLayer: chairDir === 'up' ? 3 : 1,
-        draw: (c) => c.drawImage(back as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE),
+        draw: (c) => c.drawImage(back as CanvasImageSource, cx, cy),
       });
       continue;
     }
@@ -677,13 +682,17 @@ function renderClassic2D(
     const spriteSet = getAvatarSpriteSet(p.avatar);
     const pose = resolveAvatarPose(p, now);
     const sprite = spriteSet.frames[`${p.dir}_${pose}`];
+    const isSit = Boolean(p.sittingChairId);
     const drawX = Math.round(p.x - 12);
-    const drawY = Math.round(p.y - 28);
+    const drawY = Math.round(p.y - (isSit ? 26 : 28));
 
     let sortY = p.y;
     if (p.sittingChairId) {
       const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
-      if (chair) sortY = (chair.y + 1) * TILE_SIZE;
+      if (chair) {
+        const anchor = getChairSeatAnchor(chair, layout);
+        sortY = Math.round(anchor.y + 16);
+      }
     }
 
     entities.push({
@@ -937,6 +946,11 @@ function renderDiorama25D(
     }
   }
 
+  const occupiedChairIds = new Set<string>();
+  for (const p of players) {
+    if (p.sittingChairId) occupiedChairIds.add(p.sittingChairId);
+  }
+
   for (const item of layout.furniture) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
 
@@ -944,15 +958,20 @@ function renderDiorama25D(
     const wy = (item.y + item.h / 2) * TILE_SIZE;
 
     if (item.type === 'chair') {
+      if (occupiedChairIds.has(item.id)) {
+        // Rendered unified with the seated avatar below for clean 360-degree depth
+        continue;
+      }
       const dir = item.dir ?? 'up';
       const pairedDeskId = item.meta?.pairedDeskId;
       const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
       const chairColor = custom?.chairColor ?? '#3b82f6';
       const stack = getChairStack(chairColor, dir);
+      const anchor = getChairSeatAnchor(item, layout);
       stackItems.push({
-        depth: floorDepth(wx, wy) - 2,
+        depth: floorDepth(anchor.x, anchor.y) - 2,
         subLayer: 0,
-        draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, 0, camera, width, height),
+        draw: () => drawSpriteStack(ctx, stack, anchor.x, anchor.y, 0, 0, camera, width, height),
       });
       continue;
     }
@@ -981,6 +1000,31 @@ function renderDiorama25D(
 
   for (const p of players) {
     const pose = resolveAvatarPose(p, now);
+    if (p.sittingChairId) {
+      const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
+      if (chair) {
+        const pairedDeskId = chair.meta?.pairedDeskId;
+        const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
+        const chairColor = custom?.chairColor ?? '#3b82f6';
+        const chairDir = chair.dir ?? 'up';
+        const anchor = getChairSeatAnchor(chair, layout);
+        const sitPose: 'sit1' | 'sit2' = pose === 'sit2' ? 'sit2' : 'sit1';
+        const stack = getSeatedAvatarInChairStack(
+          p.avatar,
+          chairColor,
+          sitPose,
+          p.heldItem
+        );
+        const turn = dirToTurnRad(chairDir);
+        stackItems.push({
+          depth: floorDepth(anchor.x, anchor.y),
+          subLayer: 2,
+          draw: () =>
+            drawSpriteStack(ctx, stack, anchor.x, anchor.y, 0, turn, camera, width, height),
+        });
+        continue;
+      }
+    }
     const stack = getAvatarStack(p.avatar, pose, p.heldItem);
     const turn = dirToTurnRad(p.dir);
     stackItems.push({
