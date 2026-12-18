@@ -544,6 +544,10 @@ export const App: React.FC = () => {
           setBackend(sb);
           setProfile(user);
         }}
+        onSignInGitHub={async () => {
+          const sb = createBackend(false);
+          await sb.signInWithGitHub();
+        }}
       />
     );
   }

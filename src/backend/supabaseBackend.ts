@@ -71,7 +71,32 @@ export class SupabaseBackend implements OfficeBackend {
       .eq('id', user.id)
       .maybeSingle();
 
-    if (error || !data) return null;
+    if (error) return null;
+
+    if (!data) {
+      const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+      const rawName =
+        (typeof meta.user_name === 'string' && meta.user_name) ||
+        (typeof meta.preferred_username === 'string' && meta.preferred_username) ||
+        (typeof meta.full_name === 'string' && meta.full_name) ||
+        (typeof meta.name === 'string' && meta.name) ||
+        user.email?.split('@')[0] ||
+        'Teammate';
+
+      const { data: created, error: rpcErr } = await this.client.rpc(
+        'create_profile_with_invite',
+        {
+          p_display_name: rawName.slice(0, 32),
+          p_role_title: 'Team Member',
+          p_avatar: DEFAULT_AVATAR_CONFIG,
+          p_invite_code: null,
+        }
+      );
+      if (rpcErr || !created) return null;
+      this.profile = mapProfileRow(created as DbProfileRow);
+      return this.profile;
+    }
+
     this.profile = mapProfileRow(data as DbProfileRow);
     return this.profile;
   }
@@ -153,6 +178,18 @@ export class SupabaseBackend implements OfficeBackend {
 
     this.profile = mapProfileRow(created as DbProfileRow);
     return this.profile;
+  }
+
+  async signInWithGitHub(): Promise<void> {
+    const { error } = await this.client.auth.signInWithOAuth({
+      provider: 'github',
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
   }
 
   async signOut(): Promise<void> {
