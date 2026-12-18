@@ -1,11 +1,14 @@
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
 import type { AvatarConfig } from '../types/avatar';
-import type {
-  AuthCredentials,
-  OfficeBackend,
-  OfficeEventHandlers,
-  OfficeSnapshot,
-  UserProfile,
+import {
+  isAdminRole,
+  isOwnerRole,
+  type AuthCredentials,
+  type OfficeBackend,
+  type OfficeEventHandlers,
+  type OfficeSnapshot,
+  type UserProfile,
+  type UserRole,
 } from '../types/backend';
 import type {
   DeskAssignment,
@@ -33,6 +36,7 @@ const CHAT_KEY = 'chat:v1';
 const WB_STROKES_KEY = 'whiteboard:v1';
 const WB_STICKIES_KEY = 'stickies:v1';
 const SCORES_KEY = 'scores:v1';
+const DEMO_INVITE_KEY = 'vo:invite_code:v1';
 
 const MAX_WB_STROKES = 500;
 const MAX_CHAT_MESSAGES = 120;
@@ -51,6 +55,8 @@ type BroadcastBody =
   | { kind: 'desk_assign'; senderId: string; assignments: DeskAssignment[] }
   | { kind: 'desk_custom'; senderId: string; customization: DeskCustomization }
   | { kind: 'chat'; senderId: string; message: ChatMessage }
+  | { kind: 'chat_deleted'; senderId: string; messageId: string }
+  | { kind: 'role_updated'; senderId: string; userId: string; role: UserRole }
   | { kind: 'dart_scores'; senderId: string; scores: DartScore[] }
   | {
       kind: 'jukebox';
@@ -143,7 +149,7 @@ export class LocalDemoBackend implements OfficeBackend {
       id,
       displayName: displayName.trim().slice(0, 32) || 'Guest',
       roleTitle: roleTitle.trim().slice(0, 40) || 'Team Member',
-      role: 'admin',
+      role: 'owner',
       avatar,
     };
     this.profile = profile;
@@ -187,7 +193,7 @@ export class LocalDemoBackend implements OfficeBackend {
     return this.profile;
   }
 
-  async setDemoRole(role: 'admin' | 'member'): Promise<UserProfile> {
+  async setDemoRole(role: UserRole): Promise<UserProfile> {
     if (!this.profile) throw new Error('Not signed in');
     this.profile = { ...this.profile, role };
     sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
@@ -513,6 +519,26 @@ export class LocalDemoBackend implements OfficeBackend {
       case 'chat':
         this.handlers.onChatMessage?.(msg.message);
         break;
+      case 'chat_deleted':
+        this.handlers.onChatMessageDeleted?.(msg.messageId);
+        break;
+      case 'role_updated': {
+        const peer = this.peers.get(msg.userId);
+        if (peer) {
+          this.peers.set(msg.userId, { ...peer, role: msg.role });
+          this.emitPresence();
+        }
+        if (this.profile && msg.userId === this.profile.id) {
+          this.profile = { ...this.profile, role: msg.role };
+          sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
+          if (this.localPresence) {
+            this.localPresence = { ...this.localPresence, role: msg.role };
+            void this.updatePresence(this.localPresence);
+          }
+        }
+        this.handlers.onProfileRoleUpdated?.(msg.userId, msg.role);
+        break;
+      }
       case 'dart_scores':
         this.handlers.onDartScoresUpdated?.(msg.scores);
         break;
@@ -573,7 +599,7 @@ export class LocalDemoBackend implements OfficeBackend {
   }
 
   async saveLayout(layout: OfficeLayout): Promise<void> {
-    if (this.profile?.role !== 'admin') {
+    if (!this.profile || !isAdminRole(this.profile.role)) {
       throw new Error('Only admins can save the global office layout');
     }
     writeJson(LAYOUT_KEY, layout);
@@ -684,10 +710,11 @@ export class LocalDemoBackend implements OfficeBackend {
   }
 
   async clearWhiteboard(): Promise<void> {
-    writeJson(WB_STROKES_KEY, []);
-    if (this.profile) {
-      this.post({ kind: 'wb_clear', senderId: this.profile.id });
+    if (!this.profile || !isAdminRole(this.profile.role)) {
+      throw new Error('Only admins can clear the whiteboard');
     }
+    writeJson(WB_STROKES_KEY, []);
+    this.post({ kind: 'wb_clear', senderId: this.profile.id });
     this.handlers.onWhiteboardCleared?.();
   }
 
@@ -740,5 +767,82 @@ export class LocalDemoBackend implements OfficeBackend {
     this.post({ kind: 'dart_scores', senderId: this.profile.id, scores: next });
     this.handlers.onDartScoresUpdated?.(next);
     return next;
+  }
+
+  async listProfiles(): Promise<UserProfile[]> {
+    const out: UserProfile[] = [];
+    for (const p of this.peers.values()) {
+      out.push({
+        id: p.userId,
+        displayName: p.displayName,
+        roleTitle: p.roleTitle,
+        role: p.role,
+        avatar: p.avatar,
+      });
+    }
+    if (this.profile && !out.some((u) => u.id === this.profile!.id)) {
+      out.unshift(this.profile);
+    }
+    return out;
+  }
+
+  async setUserRole(userId: string, role: 'admin' | 'member'): Promise<UserProfile> {
+    if (!this.profile || !isOwnerRole(this.profile.role)) {
+      throw new Error('Only workspace owners can modify user roles');
+    }
+    if (userId === this.profile.id) {
+      throw new Error('Cannot change your own owner role');
+    }
+    const peer = this.peers.get(userId);
+    if (!peer) throw new Error('User not currently online in demo mode');
+    if (peer.role === 'owner') {
+      throw new Error('Cannot change the workspace owner role');
+    }
+    const nextPeer = { ...peer, role };
+    this.peers.set(userId, nextPeer);
+    this.emitPresence();
+    this.post({ kind: 'role_updated', senderId: this.profile.id, userId, role });
+    this.handlers.onProfileRoleUpdated?.(userId, role);
+    return {
+      id: nextPeer.userId,
+      displayName: nextPeer.displayName,
+      roleTitle: nextPeer.roleTitle,
+      role: nextPeer.role,
+      avatar: nextPeer.avatar,
+    };
+  }
+
+  async deleteChatMessage(messageId: string): Promise<void> {
+    if (!this.profile) throw new Error('Not signed in');
+    const list = readJson<ChatMessage[]>(CHAT_KEY, []);
+    const target = list.find((m) => m.id === messageId);
+    if (target && target.userId !== this.profile.id && !isAdminRole(this.profile.role)) {
+      throw new Error('Only admins can delete messages from others');
+    }
+    const next = list.filter((m) => m.id !== messageId);
+    writeJson(CHAT_KEY, next);
+    this.post({ kind: 'chat_deleted', senderId: this.profile.id, messageId });
+    this.handlers.onChatMessageDeleted?.(messageId);
+  }
+
+  async getInviteCode(): Promise<string | null> {
+    if (!this.profile || !isAdminRole(this.profile.role)) {
+      throw new Error('Only admins can view invite code');
+    }
+    const raw = localStorage.getItem(DEMO_INVITE_KEY);
+    return raw && raw.trim().length > 0 ? raw : null;
+  }
+
+  async setInviteCode(code: string | null): Promise<string | null> {
+    if (!this.profile || !isAdminRole(this.profile.role)) {
+      throw new Error('Only admins can update invite code');
+    }
+    const normalized = code?.trim().slice(0, 64) || '';
+    if (normalized) {
+      localStorage.setItem(DEMO_INVITE_KEY, normalized);
+      return normalized;
+    }
+    localStorage.removeItem(DEMO_INVITE_KEY);
+    return null;
   }
 }

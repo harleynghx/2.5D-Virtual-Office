@@ -5,6 +5,7 @@ import {
   type EmoteId,
   type UserStatus,
 } from '../types/avatar';
+import { isAdminRole, type UserRole } from '../types/backend';
 import type { LightingMode } from '../types/office';
 import {
   IconAvatar,
@@ -13,6 +14,7 @@ import {
   IconEdit,
   IconMoon,
   IconMusic,
+  IconShield,
   IconSoundOff,
   IconSoundOn,
   IconSun,
@@ -34,9 +36,10 @@ interface BottomToolbarProps {
   onOpenAvatarEditor: () => void;
   hasClaimedDesk: boolean;
   onOpenDeskEditor: () => void;
-  isAdmin: boolean;
+  userRole: UserRole;
   adminEditMode: boolean;
   onToggleAdminEditor: () => void;
+  onOpenRoleManager: () => void;
   demoMode: boolean;
   onToggleDemoRole?: () => void;
   unreadChat: number;
@@ -58,9 +61,10 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onOpenAvatarEditor,
   hasClaimedDesk,
   onOpenDeskEditor,
-  isAdmin,
+  userRole,
   adminEditMode,
   onToggleAdminEditor,
+  onOpenRoleManager,
   demoMode,
   onToggleDemoRole,
   unreadChat,
@@ -71,6 +75,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   const [statusInput, setStatusInput] = useState(customStatus);
 
   const curMeta = STATUS_META[status];
+  const isAdmin = isAdminRole(userRole);
 
   return (
     <div className="h-13 bg-[#0d1422] border-t border-[#243247] px-3 flex items-center justify-between gap-2 z-20 shrink-0">
@@ -210,20 +215,31 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         )}
 
         {isAdmin && (
-          <button
-            type="button"
-            onClick={onToggleAdminEditor}
-            className={`border rounded-md px-2.5 py-1.5 text-xs font-pixel flex items-center gap-1.5 cursor-pointer ${
-              adminEditMode
-                ? 'bg-[#f5c84c] text-[#1a1405] border-amber-300 font-bold'
-                : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-200'
-            }`}
-          >
-            <IconEdit className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">
-              {adminEditMode ? 'EDITING OFFICE' : 'EDIT OFFICE'}
-            </span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={onToggleAdminEditor}
+              className={`border rounded-md px-2.5 py-1.5 text-xs font-pixel flex items-center gap-1.5 cursor-pointer ${
+                adminEditMode
+                  ? 'bg-[#f5c84c] text-[#1a1405] border-amber-300 font-bold'
+                  : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-200'
+              }`}
+            >
+              <IconEdit className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">
+                {adminEditMode ? 'EDITING OFFICE' : 'EDIT OFFICE'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenRoleManager}
+              className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2.5 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1.5 cursor-pointer"
+              title="Roles & Access Control"
+            >
+              <IconShield className="w-3.5 h-3.5 text-amber-300" />
+              <span className="hidden md:inline">ROLES</span>
+            </button>
+          </>
         )}
       </div>
 
@@ -234,9 +250,9 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             type="button"
             onClick={onToggleDemoRole}
             className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-[10px] font-pixel text-slate-300 cursor-pointer"
-            title="Toggle Demo Role (Admin / Member) to test permissions"
+            title="Cycle Demo Role (Owner / Admin / Member) to test permissions"
           >
-            ROLE: {isAdmin ? 'ADMIN' : 'MEMBER'}
+            ROLE: {userRole.toUpperCase()}
           </button>
         )}
 

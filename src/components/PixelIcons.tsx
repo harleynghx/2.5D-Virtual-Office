@@ -182,3 +182,13 @@ export const IconSearch: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
     <rect x="12" y="12" width="2" height="2" />
   </svg>
 );
+
+export const IconShield: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    <rect x="3" y="2" width="10" height="2" />
+    <rect x="2" y="4" width="12" height="5" />
+    <rect x="3" y="9" width="10" height="2" />
+    <rect x="5" y="11" width="6" height="2" />
+    <rect x="7" y="13" width="2" height="2" />
+  </svg>
+);

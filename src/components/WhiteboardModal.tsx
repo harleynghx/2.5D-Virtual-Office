@@ -9,6 +9,7 @@ import type {
 interface WhiteboardModalProps {
   userId: string;
   userName: string;
+  canClear: boolean;
   strokes: WhiteboardStroke[];
   stickies: WhiteboardSticky[];
   liveStrokes: Record<string, WhiteboardBatchPayload>;
@@ -26,6 +27,7 @@ const STICKY_COLORS = ['#fef08a', '#bae6fd', '#bbf7d0', '#fbcfe8'];
 export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
   userId,
   userName,
+  canClear,
   strokes,
   stickies,
   liveStrokes,
@@ -259,13 +261,19 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={onClearBoard}
-            className="px-3 py-1 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-pixel cursor-pointer"
-          >
-            CLEAR BOARD
-          </button>
+          {canClear ? (
+            <button
+              type="button"
+              onClick={onClearBoard}
+              className="px-3 py-1 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-pixel cursor-pointer"
+            >
+              CLEAR BOARD
+            </button>
+          ) : (
+            <span className="text-[10px] font-pixel text-slate-500">
+              CLEAR: ADMIN ONLY
+            </span>
+          )}
         </div>
 
         {/* Canvas + Stickies Overlay */}

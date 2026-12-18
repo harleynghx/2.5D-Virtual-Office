@@ -16,11 +16,21 @@ import type {
   WhiteboardStroke,
 } from './realtime';
 
+export type UserRole = 'owner' | 'admin' | 'member';
+
+export function isAdminRole(role: UserRole): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
+export function isOwnerRole(role: UserRole): boolean {
+  return role === 'owner';
+}
+
 export interface UserProfile {
   id: string;
   displayName: string;
   roleTitle: string;
-  role: 'admin' | 'member';
+  role: UserRole;
   avatar: AvatarConfig;
 }
 
@@ -54,6 +64,8 @@ export interface OfficeEventHandlers {
   onDeskAssignmentsUpdated?: (assignments: DeskAssignment[]) => void;
   onDeskCustomizationUpdated?: (customization: DeskCustomization) => void;
   onChatMessage?: (message: ChatMessage) => void;
+  onChatMessageDeleted?: (messageId: string) => void;
+  onProfileRoleUpdated?: (userId: string, role: UserRole) => void;
   onWhiteboardStrokeSaved?: (stroke: WhiteboardStroke) => void;
   onWhiteboardStickiesUpdated?: (stickies: WhiteboardSticky[]) => void;
   onDartScoresUpdated?: (scores: DartScore[]) => void;
@@ -71,7 +83,11 @@ export interface OfficeBackend {
   signInWithGitHub(): Promise<void>;
   signOut(): Promise<void>;
   updateProfile(patch: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'avatar'>>): Promise<UserProfile>;
-  setDemoRole?(role: 'admin' | 'member'): Promise<UserProfile>;
+  setDemoRole?(role: UserRole): Promise<UserProfile>;
+  listProfiles(): Promise<UserProfile[]>;
+  setUserRole(userId: string, role: 'admin' | 'member'): Promise<UserProfile>;
+  getInviteCode(): Promise<string | null>;
+  setInviteCode(code: string | null): Promise<string | null>;
 
   // Room Connection & Snapshot
   connect(profile: UserProfile, initialPresence: PresenceState, handlers: OfficeEventHandlers): Promise<OfficeSnapshot>;
@@ -94,6 +110,7 @@ export interface OfficeBackend {
   unclaimDesk(deskId: string): Promise<DeskAssignment[]>;
   saveDeskCustomization(customization: DeskCustomization): Promise<DeskCustomization>;
   sendChatMessage(msg: Omit<ChatMessage, 'id' | 'createdAt'>): Promise<ChatMessage>;
+  deleteChatMessage(messageId: string): Promise<void>;
   saveWhiteboardStroke(stroke: Omit<WhiteboardStroke, 'createdAt'>): Promise<void>;
   clearWhiteboard(): Promise<void>;
   upsertWhiteboardSticky(sticky: Omit<WhiteboardSticky, 'updatedAt'>): Promise<WhiteboardSticky[]>;

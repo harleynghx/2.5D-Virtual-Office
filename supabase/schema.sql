@@ -28,7 +28,7 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   display_name text not null check (char_length(trim(display_name)) between 1 and 32),
   role_title text not null default 'Team Member' check (char_length(role_title) <= 40),
-  role text not null default 'member' check (role in ('admin', 'member')),
+  role text not null default 'member' check (role in ('owner', 'admin', 'member')),
   avatar jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -36,7 +36,20 @@ create table if not exists public.profiles (
 
 alter table public.profiles enable row level security;
 
--- Helper function to check admin role without triggering RLS recursion
+-- Helper functions to check roles without triggering RLS recursion
+create or replace function public.is_owner(uid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.id = uid and p.role = 'owner'
+  );
+$$;
+
 create or replace function public.is_admin(uid uuid)
 returns boolean
 language sql
@@ -46,11 +59,11 @@ set search_path = public
 as $$
   select exists (
     select 1 from public.profiles p
-    where p.id = uid and p.role = 'admin'
+    where p.id = uid and p.role in ('owner', 'admin')
   );
 $$;
 
--- Atomic first-registered-user auto-admin trigger
+-- Atomic first-registered-user auto-owner trigger
 create or replace function public.enforce_first_admin_on_profiles()
 returns trigger
 language plpgsql
@@ -63,7 +76,7 @@ begin
   perform pg_advisory_xact_lock(hashtext('virtual_office_profiles_init'));
   select count(*) into profile_count from public.profiles;
   if profile_count = 0 then
-    new.role := 'admin';
+    new.role := 'owner';
   else
     new.role := 'member';
   end if;
@@ -76,7 +89,7 @@ create trigger trg_profiles_first_admin
 before insert on public.profiles
 for each row execute function public.enforce_first_admin_on_profiles();
 
--- Prevent members from escalating their own role via UPDATE
+-- Prevent members/admins from escalating roles via direct UPDATE
 create or replace function public.prevent_role_escalation()
 returns trigger
 language plpgsql
@@ -85,8 +98,12 @@ set search_path = public
 as $$
 begin
   if new.role is distinct from old.role then
-    if not public.is_admin(auth.uid()) then
-      raise exception 'Only admins can modify user roles';
+    if auth.uid() is not null then
+      if not public.is_owner(auth.uid())
+         or old.role = 'owner'
+         or new.role not in ('admin', 'member') then
+        raise exception 'Only workspace owners can modify admin/member roles';
+      end if;
     end if;
   end if;
   new.updated_at := now();
@@ -146,8 +163,116 @@ begin
 end;
 $$;
 
-revoke all on function public.create_profile_with_invite(text, text, jsonb, text) from public;
+revoke all on function public.is_owner(uuid) from public, anon;
+grant execute on function public.is_owner(uuid) to authenticated;
+
+revoke all on function public.is_admin(uuid) from public, anon;
+grant execute on function public.is_admin(uuid) to authenticated;
+
+revoke all on function public.create_profile_with_invite(text, text, jsonb, text) from public, anon;
 grant execute on function public.create_profile_with_invite(text, text, jsonb, text) to authenticated;
+
+-- Owner-only RPC to promote/demote team members
+create or replace function public.set_user_role(
+  p_target_user_id uuid,
+  p_new_role text
+)
+returns public.profiles
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_target public.profiles;
+  v_updated public.profiles;
+begin
+  if v_uid is null or not public.is_owner(v_uid) then
+    raise exception 'Only workspace owners can modify user roles';
+  end if;
+
+  if p_new_role not in ('admin', 'member') then
+    raise exception 'Invalid role: must be admin or member';
+  end if;
+
+  if p_target_user_id = v_uid then
+    raise exception 'Cannot change your own owner role';
+  end if;
+
+  select * into v_target from public.profiles where id = p_target_user_id;
+  if not found then
+    raise exception 'User profile not found';
+  end if;
+
+  if v_target.role = 'owner' then
+    raise exception 'Cannot change the workspace owner role';
+  end if;
+
+  update public.profiles
+  set role = p_new_role, updated_at = now()
+  where id = p_target_user_id
+  returning * into v_updated;
+
+  return v_updated;
+end;
+$$;
+
+revoke all on function public.set_user_role(uuid, text) from public, anon;
+grant execute on function public.set_user_role(uuid, text) to authenticated;
+
+-- Admin/Owner RPCs for invite code management
+create or replace function public.get_workspace_invite_code()
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_code text;
+begin
+  if v_uid is null or not public.is_admin(v_uid) then
+    raise exception 'Only admins can view invite code';
+  end if;
+
+  select invite_code into v_code from public.workspace_settings where id = 1;
+  return v_code;
+end;
+$$;
+
+revoke all on function public.get_workspace_invite_code() from public, anon;
+grant execute on function public.get_workspace_invite_code() to authenticated;
+
+create or replace function public.set_workspace_invite_code(
+  p_invite_code text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_code text;
+begin
+  if v_uid is null or not public.is_admin(v_uid) then
+    raise exception 'Only admins can update invite code';
+  end if;
+
+  v_code := left(nullif(trim(coalesce(p_invite_code, '')), ''), 64);
+
+  insert into public.workspace_settings (id, invite_code, updated_at)
+  values (1, v_code, now())
+  on conflict (id) do update
+    set invite_code = excluded.invite_code,
+        updated_at = excluded.updated_at;
+
+  return v_code;
+end;
+$$;
+
+revoke all on function public.set_workspace_invite_code(text) from public, anon;
+grant execute on function public.set_workspace_invite_code(text) to authenticated;
 
 create policy "profiles_select_authenticated"
 on public.profiles for select
@@ -296,6 +421,11 @@ on public.chat_messages for insert
 to authenticated
 with check (auth.uid() = user_id);
 
+create policy "chat_delete_own_or_admin"
+on public.chat_messages for delete
+to authenticated
+using ((select auth.uid()) = user_id or public.is_admin((select auth.uid())));
+
 -- 7. Shared whiteboard strokes (individual rows + 500-row cap trigger)
 create table if not exists public.whiteboard_strokes (
   id uuid primary key default gen_random_uuid(),
@@ -341,10 +471,10 @@ on public.whiteboard_strokes for insert
 to authenticated
 with check (auth.uid() = user_id);
 
-create policy "wb_strokes_delete_authenticated"
+create policy "wb_strokes_delete_admin"
 on public.whiteboard_strokes for delete
 to authenticated
-using (true);
+using (public.is_admin((select auth.uid())));
 
 -- 8. Shared whiteboard sticky notes
 create table if not exists public.whiteboard_stickies (
@@ -432,6 +562,11 @@ end $$;
 do $$
 begin
   alter publication supabase_realtime add table public.whiteboard_stickies;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.profiles;
 exception when duplicate_object then null;
 end $$;
 do $$

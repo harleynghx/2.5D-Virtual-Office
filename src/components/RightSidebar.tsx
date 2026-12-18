@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { STATUS_META, type UserStatus } from '../types/avatar';
+import { isAdminRole, type UserRole } from '../types/backend';
 import type { ChatMessage, PresenceState } from '../types/realtime';
 import { IconChat, IconSearch, IconUsers } from './PixelIcons';
 
@@ -11,8 +12,10 @@ interface RightSidebarProps {
   unreadChat: number;
   peers: PresenceState[];
   localUserId: string;
+  localUserRole: UserRole;
   chatMessages: ChatMessage[];
   onSendChat: (text: string) => void;
+  onDeleteChat: (messageId: string) => void;
   onFocusPlayer: (player: PresenceState) => void;
   onSignOut: () => void;
   mode: 'demo' | 'supabase';
@@ -26,8 +29,10 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   unreadChat,
   peers,
   localUserId,
+  localUserRole,
   chatMessages,
   onSendChat,
+  onDeleteChat,
   onFocusPlayer,
   onSignOut,
   mode,
@@ -269,8 +274,13 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                           {p.displayName}
                           {isMe ? ' (You)' : ''}
                         </span>
+                        {p.role === 'owner' && (
+                          <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-[#f5c84c]/15 text-[#f5c84c] border border-[#f5c84c]/40">
+                            OWNER
+                          </span>
+                        )}
                         {p.role === 'admin' && (
-                          <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-[#f5c84c]/15 text-[#f5c84c] border border-[#f5c84c]/30">
+                          <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35">
                             ADMIN
                           </span>
                         )}
@@ -308,10 +318,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   hour: '2-digit',
                   minute: '2-digit',
                 });
+                const canDelete = isAdminRole(localUserRole) || m.userId === localUserId;
                 return (
                   <div
                     key={m.id}
-                    className="bg-[#131c2c] border border-[#243247] rounded-md px-2.5 py-2"
+                    className="group bg-[#131c2c] border border-[#243247] rounded-md px-2.5 py-2"
                   >
                     <div className="flex items-center justify-between gap-2 mb-0.5">
                       <span
@@ -320,7 +331,19 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       >
                         {m.authorName}
                       </span>
-                      <span className="text-[10px] text-slate-500">{time}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] text-slate-500">{time}</span>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteChat(m.id)}
+                            title="Delete message"
+                            className="text-[11px] leading-none text-slate-500 hover:text-red-400 opacity-70 group-hover:opacity-100 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-slate-200 break-words leading-relaxed">
                       {m.text}

@@ -11,6 +11,7 @@ import { JukeboxModal } from './components/JukeboxModal';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { PingPongModal } from './components/PingPongModal';
 import { RightSidebar } from './components/RightSidebar';
+import { RoleManagerModal } from './components/RoleManagerModal';
 import { WhiteboardModal } from './components/WhiteboardModal';
 import {
   cloneLayout,
@@ -33,7 +34,7 @@ import type {
   HeldItem,
   UserStatus,
 } from './types/avatar';
-import type { OfficeBackend, UserProfile } from './types/backend';
+import { isAdminRole, type OfficeBackend, type UserProfile, type UserRole } from './types/backend';
 import type {
   DeskAssignment,
   DeskCustomization,
@@ -89,6 +90,7 @@ export const App: React.FC = () => {
   const [showJukebox, setShowJukebox] = useState(false);
   const [showPingPong, setShowPingPong] = useState(false);
   const [showDartboard, setShowDartboard] = useState(false);
+  const [showRoleManager, setShowRoleManager] = useState(false);
 
   // Admin Layout Editor state
   const [adminEditMode, setAdminEditMode] = useState(false);
@@ -248,6 +250,25 @@ export const App: React.FC = () => {
             if (!sidebarOpenRef.current || sidebarTabRef.current !== 'chat') {
               setUnreadChat((u) => u + 1);
             }
+          }
+        },
+        onChatMessageDeleted: (messageId) => {
+          setChatMessages((prev) => prev.filter((m) => m.id !== messageId));
+        },
+        onProfileRoleUpdated: (userId, nextRole) => {
+          if (userId === activeProfile.id) {
+            setProfile((prev) => (prev ? { ...prev, role: nextRole } : prev));
+            setLocalPresence((prev) => {
+              if (!prev || prev.role === nextRole) return prev;
+              const next = { ...prev, role: nextRole, lastSeen: Date.now() };
+              backend.updatePresence(next).catch(() => {});
+              return next;
+            });
+            if (!isAdminRole(nextRole)) {
+              setAdminEditMode(false);
+              setShowRoleManager(false);
+            }
+            showToast(`Your role was updated to ${nextRole.toUpperCase()}`);
           }
         },
         onDartScoresUpdated: (scores) => {
@@ -630,7 +651,7 @@ export const App: React.FC = () => {
               sentAt: Date.now(),
             });
           }}
-          adminEditMode={adminEditMode && profile.role === 'admin'}
+          adminEditMode={adminEditMode && isAdminRole(profile.role)}
           adminTool={adminTool}
           onAdminCanvasClick={handleAdminCanvasClick}
           handleRef={canvasHandleRef}
@@ -653,8 +674,16 @@ export const App: React.FC = () => {
           unreadChat={unreadChat}
           peers={peerList}
           localUserId={profile.id}
+          localUserRole={profile.role}
           chatMessages={chatMessages}
           onSendChat={handleSendChat}
+          onDeleteChat={async (messageId) => {
+            try {
+              await backend.deleteChatMessage(messageId);
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Delete failed');
+            }
+          }}
           onFocusPlayer={(p) => {
             canvasHandleRef.current?.focusAt(p.x, p.y);
           }}
@@ -668,7 +697,7 @@ export const App: React.FC = () => {
           mode={backend.mode}
         />
 
-        {adminEditMode && profile.role === 'admin' && (
+        {adminEditMode && isAdminRole(profile.role) && (
           <AdminLayoutPanel
             tool={adminTool}
             onChangeTool={(t) => {
@@ -740,20 +769,29 @@ export const App: React.FC = () => {
         onOpenDeskEditor={() => {
           if (myClaimedDesk) setDeskModalId(myClaimedDesk.deskId);
         }}
-        isAdmin={profile.role === 'admin'}
+        userRole={profile.role}
         adminEditMode={adminEditMode}
         onToggleAdminEditor={() => {
           setAdminEditMode((e) => !e);
           setMovingFurnitureId(null);
         }}
+        onOpenRoleManager={() => setShowRoleManager(true)}
         demoMode={backend.mode === 'demo'}
         onToggleDemoRole={
           backend.setDemoRole
             ? async () => {
-                const nextRole = profile.role === 'admin' ? 'member' : 'admin';
+                const cycle: Record<UserRole, UserRole> = {
+                  owner: 'admin',
+                  admin: 'member',
+                  member: 'owner',
+                };
+                const nextRole = cycle[profile.role];
                 const updated = await backend.setDemoRole!(nextRole);
                 setProfile(updated);
-                if (nextRole === 'member') setAdminEditMode(false);
+                if (!isAdminRole(nextRole)) {
+                  setAdminEditMode(false);
+                  setShowRoleManager(false);
+                }
                 showToast(`Demo role switched to ${nextRole.toUpperCase()}`);
               }
             : undefined
@@ -820,6 +858,7 @@ export const App: React.FC = () => {
         <WhiteboardModal
           userId={profile.id}
           userName={profile.displayName}
+          canClear={isAdminRole(profile.role)}
           strokes={whiteboardStrokes}
           stickies={whiteboardStickies}
           liveStrokes={liveStrokes}
@@ -872,6 +911,18 @@ export const App: React.FC = () => {
             setDartScores(next);
           }}
           onClose={() => setShowDartboard(false)}
+        />
+      )}
+
+      {showRoleManager && isAdminRole(profile.role) && (
+        <RoleManagerModal
+          currentUser={profile}
+          onlineUserIds={new Set(peerList.map((p) => p.userId))}
+          onLoadProfiles={() => backend.listProfiles()}
+          onChangeRole={(userId, role) => backend.setUserRole(userId, role)}
+          onLoadInviteCode={() => backend.getInviteCode()}
+          onSaveInviteCode={(code) => backend.setInviteCode(code)}
+          onClose={() => setShowRoleManager(false)}
         />
       )}
     </div>

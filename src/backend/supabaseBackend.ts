@@ -7,6 +7,7 @@ import type {
   OfficeEventHandlers,
   OfficeSnapshot,
   UserProfile,
+  UserRole,
 } from '../types/backend';
 import type {
   DeskAssignment,
@@ -29,7 +30,7 @@ interface DbProfileRow {
   id: string;
   display_name: string;
   role_title: string;
-  role: 'admin' | 'member';
+  role: UserRole;
   avatar: AvatarConfig;
 }
 
@@ -357,6 +358,32 @@ export class SupabaseBackend implements OfficeBackend {
           payload as { playing: boolean; trackIndex: number; updatedBy: string }
         );
       })
+      .on('broadcast', { event: 'role_updated' }, ({ payload }) => {
+        const p = payload as { userId?: string; role?: UserRole } | null;
+        if (!p?.userId || !p?.role) return;
+        if (this.profile && p.userId === this.profile.id) {
+          this.profile = { ...this.profile, role: p.role };
+        }
+        this.handlers.onProfileRoleUpdated?.(p.userId, p.role);
+      })
+      .on('broadcast', { event: 'chat_deleted' }, ({ payload }) => {
+        const p = payload as { messageId?: string } | null;
+        if (p?.messageId) {
+          this.handlers.onChatMessageDeleted?.(p.messageId);
+        }
+      })
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'profiles' },
+        (payload) => {
+          const r = payload.new as { id?: string; role?: UserRole } | null;
+          if (!r?.id || !r?.role) return;
+          if (this.profile && r.id === this.profile.id && this.profile.role !== r.role) {
+            this.profile = { ...this.profile, role: r.role };
+          }
+          this.handlers.onProfileRoleUpdated?.(r.id, r.role);
+        }
+      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'office_layouts' },
@@ -421,6 +448,16 @@ export class SupabaseBackend implements OfficeBackend {
             text: r.text,
             createdAt: r.created_at,
           });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'chat_messages' },
+        (payload) => {
+          const oldRow = payload.old as { id?: string } | null;
+          if (oldRow?.id) {
+            this.handlers.onChatMessageDeleted?.(oldRow.id);
+          }
         }
       )
       .on(
@@ -775,5 +812,60 @@ export class SupabaseBackend implements OfficeBackend {
     }));
     this.handlers.onDartScoresUpdated?.(next);
     return next;
+  }
+
+  async listProfiles(): Promise<UserProfile[]> {
+    const { data, error } = await this.client
+      .from('profiles')
+      .select('*')
+      .order('created_at', { ascending: true });
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((row) => mapProfileRow(row as DbProfileRow));
+  }
+
+  async setUserRole(userId: string, role: 'admin' | 'member'): Promise<UserProfile> {
+    const { data, error } = await this.client.rpc('set_user_role', {
+      p_target_user_id: userId,
+      p_new_role: role,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? 'Failed to update user role');
+    }
+    const updated = mapProfileRow(data as DbProfileRow);
+    this.channel?.send({
+      type: 'broadcast',
+      event: 'role_updated',
+      payload: { userId: updated.id, role: updated.role },
+    });
+    this.handlers.onProfileRoleUpdated?.(updated.id, updated.role);
+    return updated;
+  }
+
+  async deleteChatMessage(messageId: string): Promise<void> {
+    const { error } = await this.client
+      .from('chat_messages')
+      .delete()
+      .eq('id', messageId);
+    if (error) throw new Error(error.message);
+    this.channel?.send({
+      type: 'broadcast',
+      event: 'chat_deleted',
+      payload: { messageId },
+    });
+    this.handlers.onChatMessageDeleted?.(messageId);
+  }
+
+  async getInviteCode(): Promise<string | null> {
+    const { data, error } = await this.client.rpc('get_workspace_invite_code');
+    if (error) throw new Error(error.message);
+    return (data as string | null) ?? null;
+  }
+
+  async setInviteCode(code: string | null): Promise<string | null> {
+    const { data, error } = await this.client.rpc('set_workspace_invite_code', {
+      p_invite_code: code,
+    });
+    if (error) throw new Error(error.message);
+    return (data as string | null) ?? null;
   }
 }

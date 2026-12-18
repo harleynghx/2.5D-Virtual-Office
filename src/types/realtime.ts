@@ -1,16 +1,11 @@
-import type {
-  AvatarConfig,
-  Direction,
-  EmoteId,
-  HeldItem,
-  UserStatus,
-} from './avatar';
+import type { UserStatus, HeldItem, EmoteId, Direction, AvatarConfig } from './avatar';
+import type { UserRole } from './backend';
 
 export interface PresenceState {
   userId: string;
   displayName: string;
   roleTitle: string;
-  role: 'admin' | 'member';
+  role: UserRole;
   avatar: AvatarConfig;
   status: UserStatus;
   customStatus: string;

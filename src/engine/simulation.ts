@@ -5,6 +5,7 @@ import type {
   HeldItem,
   UserStatus,
 } from '../types/avatar';
+import type { UserRole } from '../types/backend';
 import { TILE_SIZE, type FurnitureItem, type OfficeLayout } from '../types/office';
 import type {
   PresenceState,
@@ -17,7 +18,7 @@ export interface SimPlayer {
   userId: string;
   displayName: string;
   roleTitle: string;
-  role: 'admin' | 'member';
+  role: UserRole;
   avatar: AvatarConfig;
   status: UserStatus;
   customStatus: string;
