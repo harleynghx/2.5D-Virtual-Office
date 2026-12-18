@@ -224,6 +224,86 @@ function getCachedFloorSurface(
   return s;
 }
 
+function drawRoundedBubble(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  tailX: number
+): void {
+  const rad = Math.min(r, w / 2 - 2, h / 2 - 2);
+  const tx = Math.max(x + rad + 6, Math.min(x + w - rad - 6, tailX));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(tx + 5, y + h);
+  ctx.quadraticCurveTo(tx + 2, y + h + 4, tx, y + h + 6);
+  ctx.quadraticCurveTo(tx - 2, y + h + 4, tx - 5, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function wrapSpeechLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+
+  const pushTruncated = (line: string) => {
+    let s = line;
+    while (s.length > 3 && ctx.measureText(`${s}...`).width > maxWidth) {
+      s = s.slice(0, -1);
+    }
+    lines.push(`${s.trimEnd()}...`);
+  };
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else if (!current) {
+      let chunk = word;
+      while (chunk.length > 1 && ctx.measureText(chunk).width > maxWidth) {
+        chunk = chunk.slice(0, -1);
+      }
+      if (lines.length === 1) {
+        pushTruncated(chunk);
+        return lines;
+      }
+      lines.push(chunk);
+      current = word.slice(chunk.length);
+    } else {
+      if (lines.length === 1) {
+        pushTruncated(current);
+        return lines;
+      }
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) {
+    if (lines.length >= 2) {
+      pushTruncated(`${lines.pop() ?? ''} ${current}`);
+    } else if (ctx.measureText(current).width > maxWidth) {
+      pushTruncated(current);
+    } else {
+      lines.push(current);
+    }
+  }
+  return lines.length > 0 ? lines.slice(0, 2) : ['...'];
+}
+
 function drawWallClockOverlay(
   ctx: CanvasRenderingContext2D,
   sx: number,
@@ -436,24 +516,72 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     }
 
     if (p.speechText) {
-      ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-      const msg = p.speechText.length > 52 ? `${p.speechText.slice(0, 49)}...` : p.speechText;
-      const bw = Math.min(220, ctx.measureText(msg).width + 18);
+      ctx.save();
+      ctx.font = '600 11.5px ui-sans-serif, system-ui, sans-serif';
+      const lines = wrapSpeechLines(ctx, p.speechText, 184);
+      const maxLineW = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
+      const padLeft = 20;
+      const padRight = 11;
+      const bw = Math.max(54, Math.min(224, Math.ceil(maxLineW + padLeft + padRight)));
+      const lineH = 14;
+      const bh = lines.length === 1 ? 26 : 40;
+
+      const remaining = p.speechExpiresAt ? Math.max(0, p.speechExpiresAt - now) : 4000;
+      const age = 6000 - remaining;
+      const popScale =
+        age < 180
+          ? 0.72 + Math.sin((age / 180) * (Math.PI * 0.65)) * 0.35
+          : 1;
+      const fadeAlpha = Math.max(0, Math.min(1, remaining / 450));
+      const bob = Math.sin(now * 0.005) * 1.4;
+
       const bx = Math.max(8, Math.min(width - bw - 8, Math.round(anchorX - bw / 2)));
-      const by = Math.max(8, pillY - (p.customStatus ? 44 : 30));
+      const by = Math.max(8, Math.round(pillY - (p.customStatus ? 20 : 6) - bh - 6 + bob));
+      const accent = p.avatar.nameplateColor || '#f59e0b';
+      const originX = Math.max(bx + 10, Math.min(bx + bw - 10, anchorX));
+      const originY = by + bh + 6;
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(bx, by, bw, 22);
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 21);
+      ctx.globalAlpha = fadeAlpha;
+      ctx.translate(originX, originY);
+      ctx.scale(popScale, popScale);
+      ctx.translate(-originX, -originY);
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(Math.max(bx + 4, Math.min(bx + bw - 10, anchorX - 3)), by + 21, 6, 4);
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.30)';
+      ctx.shadowBlur = 7;
+      ctx.shadowOffsetY = 3;
+      drawRoundedBubble(ctx, bx, by, bw, bh, 11, anchorX);
+      ctx.fillStyle = '#fffdf7';
+      ctx.fill();
 
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#0f172a';
-      ctx.fillText(msg, bx + bw / 2, by + 11.5);
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.75;
+      ctx.stroke();
+
+      // Subtle inner top highlight
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(bx + 11, by + 2);
+      ctx.lineTo(bx + bw - 11, by + 2);
+      ctx.stroke();
+
+      // Cute colored accent dot on left
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(bx + 11, by + bh / 2, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#1e293b';
+      const startY = by + bh / 2 - ((lines.length - 1) * lineH) / 2;
+      for (let li = 0; li < lines.length; li++) {
+        ctx.fillText(lines[li], bx + padLeft, startY + li * lineH);
+      }
+      ctx.restore();
     }
   }
 

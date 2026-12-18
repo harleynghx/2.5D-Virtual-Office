@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.9.0';
+export const CURRENT_VERSION = 'v1.10.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.10.0',
+    date: '2026-12-18',
+    title: 'Cute Chat Bubbles',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Redesigned floating speech bubbles with warm cream pillowy rounded corners, curved pointer tail, bouncy pop-in, smooth fade-out, and 2-line wrap.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Updated Team Chat sidebar messages to soft left/right rounded chat bubbles.',
+      },
+    ],
+  },
   {
     version: 'v1.9.0',
     date: '2026-12-18',

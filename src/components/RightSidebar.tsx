@@ -351,35 +351,50 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   minute: '2-digit',
                 });
                 const canDelete = isAdminRole(localUserRole) || m.userId === localUserId;
+                const isMine = m.userId === localUserId;
                 return (
                   <div
                     key={m.id}
-                    className="group bg-[#131c2c] border border-[#243247] rounded-md px-2.5 py-2"
+                    className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-0.5">
-                      <span
-                        className="text-[11px] font-bold truncate"
-                        style={{ color: m.authorColor || '#60a5fa' }}
-                      >
-                        {m.authorName}
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[10px] text-slate-500">{time}</span>
-                        {canDelete && (
-                          <button
-                            type="button"
-                            onClick={() => onDeleteChat(m.id)}
-                            title="Delete message"
-                            className="text-[11px] leading-none text-slate-500 hover:text-red-400 opacity-70 group-hover:opacity-100 cursor-pointer"
+                    <div
+                      className={`group max-w-[90%] rounded-2xl px-3 py-2 border shadow-sm ${
+                        isMine
+                          ? 'rounded-br-sm bg-amber-400/15 border-amber-400/35'
+                          : 'rounded-bl-sm bg-[#162033] border-[#2a3b55]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-0.5">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: m.authorColor || '#60a5fa' }}
+                          />
+                          <span
+                            className="text-[11px] font-bold truncate"
+                            style={{ color: m.authorColor || '#60a5fa' }}
                           >
-                            ×
-                          </button>
-                        )}
+                            {m.authorName}
+                          </span>
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] text-slate-400">{time}</span>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteChat(m.id)}
+                              title="Delete message"
+                              className="text-[11px] leading-none text-slate-400 hover:text-red-400 opacity-70 group-hover:opacity-100 cursor-pointer"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
                       </div>
+                      <p className="text-xs text-slate-100 break-words leading-relaxed">
+                        {m.text}
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-200 break-words leading-relaxed">
-                      {m.text}
-                    </p>
                   </div>
                 );
               })
