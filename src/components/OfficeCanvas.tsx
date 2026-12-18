@@ -27,6 +27,7 @@ import {
   findNearestInteractiveFurniture,
   getChairSeatAnchor,
   pxToTile,
+  saveLocalSpot,
   stepLocalPlayer,
   stepRemotePlayer,
   type Particle,
@@ -421,6 +422,14 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         sittingChairId: me.sittingChairId,
         seq: velSeqRef.current,
       });
+      if (vx === 0 && vy === 0) {
+        callbacksRef.current.onSyncLocalState({
+          x: me.x,
+          y: me.y,
+          dir: me.dir,
+          sittingChairId: me.sittingChairId,
+        });
+      }
     };
 
     const emoteKeys: Record<string, EmoteId> = {
@@ -502,10 +511,25 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    const persistSpot = () => {
+      const me = localSimRef.current;
+      saveLocalSpot(propsRef.current.localUserId, {
+        x: me.x,
+        y: me.y,
+        dir: me.dir,
+        sittingChairId: me.sittingChairId,
+        status: me.status,
+        customStatus: me.customStatus,
+      });
+    };
+    window.addEventListener('pagehide', persistSpot);
+    window.addEventListener('beforeunload', persistSpot);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pagehide', persistSpot);
+      window.removeEventListener('beforeunload', persistSpot);
     };
   });
 
@@ -529,6 +553,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         dir: me.dir,
         sittingChairId: item.id,
         seq: velSeqRef.current,
+      });
+      callbacksRef.current.onSyncLocalState({
+        x: me.x,
+        y: me.y,
+        dir: me.dir,
+        sittingChairId: item.id,
       });
     }
     callbacksRef.current.onInteractFurniture(item);

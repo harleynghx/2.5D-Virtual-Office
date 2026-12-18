@@ -397,3 +397,81 @@ export function findNearestInteractiveFurniture(
   }
   return best;
 }
+
+export interface SavedLocalSpot {
+  x: number;
+  y: number;
+  dir: Direction;
+  sittingChairId: string | null;
+  status: UserStatus;
+  customStatus: string;
+}
+
+const VALID_DIRS: ReadonlySet<string> = new Set(['up', 'down', 'left', 'right']);
+const VALID_STATUSES: ReadonlySet<string> = new Set([
+  'working',
+  'idle',
+  'meeting',
+  'break',
+  'dnd',
+]);
+
+function lastSpotKey(userId: string): string {
+  return `vo:last_spot:v1:${userId}`;
+}
+
+export function loadSavedLocalSpot(
+  userId: string,
+  layoutWidth: number,
+  layoutHeight: number
+): SavedLocalSpot | null {
+  try {
+    const raw = window.localStorage.getItem(lastSpotKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedLocalSpot> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const minX = TILE_SIZE;
+    const maxX = Math.max(TILE_SIZE, (layoutWidth - 1) * TILE_SIZE);
+    const minY = TILE_SIZE;
+    const maxY = Math.max(TILE_SIZE, (layoutHeight - 1) * TILE_SIZE);
+
+    if (
+      typeof parsed.x !== 'number' ||
+      !Number.isFinite(parsed.x) ||
+      parsed.x < minX ||
+      parsed.x > maxX ||
+      typeof parsed.y !== 'number' ||
+      !Number.isFinite(parsed.y) ||
+      parsed.y < minY ||
+      parsed.y > maxY ||
+      typeof parsed.dir !== 'string' ||
+      !VALID_DIRS.has(parsed.dir) ||
+      typeof parsed.status !== 'string' ||
+      !VALID_STATUSES.has(parsed.status) ||
+      (parsed.sittingChairId !== null && typeof parsed.sittingChairId !== 'string') ||
+      typeof parsed.customStatus !== 'string'
+    ) {
+      return null;
+    }
+
+    return {
+      x: parsed.x,
+      y: parsed.y,
+      dir: parsed.dir as Direction,
+      sittingChairId: parsed.sittingChairId,
+      status: parsed.status as UserStatus,
+      customStatus: parsed.customStatus.slice(0, 64),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalSpot(userId: string, spot: SavedLocalSpot): void {
+  try {
+    window.localStorage.setItem(lastSpotKey(userId), JSON.stringify(spot));
+  } catch {
+    // Ignore storage quota or private browsing failures
+  }
+}

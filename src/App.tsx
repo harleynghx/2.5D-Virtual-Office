@@ -22,7 +22,11 @@ import {
   type CameraState,
   type ViewMode,
 } from './engine/camera';
-import { tileCenterPx } from './engine/simulation';
+import {
+  loadSavedLocalSpot,
+  saveLocalSpot,
+  tileCenterPx,
+} from './engine/simulation';
 import type {
   AvatarConfig,
   EmoteId,
@@ -140,6 +144,11 @@ export const App: React.FC = () => {
 
     const defaultLayout = createDefaultOfficeLayout();
     const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
+    const savedSpot = loadSavedLocalSpot(
+      activeProfile.id,
+      defaultLayout.width,
+      defaultLayout.height
+    );
     cameraRef.current = {
       ...loadInitialCameraState(
         (defaultLayout.width * 32) / 2,
@@ -156,13 +165,13 @@ export const App: React.FC = () => {
       roleTitle: activeProfile.roleTitle,
       role: activeProfile.role,
       avatar: activeProfile.avatar,
-      status: 'working',
-      customStatus: '',
+      status: savedSpot?.status ?? 'working',
+      customStatus: savedSpot?.customStatus ?? '',
       heldItem: 'none',
-      x: spawnPos.x,
-      y: spawnPos.y,
-      dir: 'down',
-      sittingChairId: null,
+      x: savedSpot?.x ?? spawnPos.x,
+      y: savedSpot?.y ?? spawnPos.y,
+      dir: savedSpot?.dir ?? 'down',
+      sittingChairId: savedSpot?.sittingChairId ?? null,
       activeEmote: null,
       lastSeen: Date.now(),
     };
@@ -264,6 +273,28 @@ export const App: React.FC = () => {
         setWhiteboardStrokes(snap.whiteboardStrokes);
         setWhiteboardStickies(snap.whiteboardStickies);
         setDartScores(snap.dartScores);
+        if (
+          initialPresence.sittingChairId &&
+          !snap.layout.furniture.some(
+            (f) => f.type === 'chair' && f.id === initialPresence.sittingChairId
+          )
+        ) {
+          canvasHandleRef.current?.standUpLocal();
+          setLocalPresence((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev, sittingChairId: null, lastSeen: Date.now() };
+            saveLocalSpot(next.userId, {
+              x: next.x,
+              y: next.y,
+              dir: next.dir,
+              sittingChairId: next.sittingChairId,
+              status: next.status,
+              customStatus: next.customStatus,
+            });
+            backend.updatePresence(next).catch(() => {});
+            return next;
+          });
+        }
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Failed to connect');
@@ -280,6 +311,14 @@ export const App: React.FC = () => {
       setLocalPresence((prev) => {
         if (!prev) return prev;
         const next = { ...prev, ...patch, lastSeen: Date.now() };
+        saveLocalSpot(next.userId, {
+          x: next.x,
+          y: next.y,
+          dir: next.dir,
+          sittingChairId: next.sittingChairId,
+          status: next.status,
+          customStatus: next.customStatus,
+        });
         backend.updatePresence(next).catch(() => {});
         return next;
       });
