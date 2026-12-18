@@ -55,220 +55,221 @@ function drawAvatarFrame(
   // Ground shadow
   if (!isSit) {
     ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    ctx.fillRect(6, 28, 12, 3);
+    ctx.fillRect(7, 28, 10, 3);
   }
 
-  // Legs / Shoes
+  // Smaller stubby legs & shoes
   if (isSit) {
-    // Compact seated thighs & tucked shoes
     ctx.fillStyle = pants;
-    ctx.fillRect(7, 22, 10, 3);
+    ctx.fillRect(8, 23, 8, 2);
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(7, 25, 4, 2);
-    ctx.fillRect(13, 25, 4, 2);
+    ctx.fillRect(8, 25, 3, 2);
+    ctx.fillRect(13, 25, 3, 2);
   } else {
-    const leftLegY = pose === 'walk1' ? 23 : pose === 'walk2' ? 24 : 24;
-    const rightLegY = pose === 'walk2' ? 23 : pose === 'walk1' ? 24 : 24;
-    const leftH = pose === 'walk1' ? 4 : 5;
-    const rightH = pose === 'walk2' ? 4 : 5;
+    const leftLegY = pose === 'walk1' ? 23 : 24;
+    const rightLegY = pose === 'walk2' ? 23 : 24;
+    const leftH = pose === 'walk1' ? 3 : 4;
+    const rightH = pose === 'walk2' ? 3 : 4;
 
     ctx.fillStyle = pants;
-    ctx.fillRect(7, leftLegY + Math.min(0, bobY), 4, leftH);
+    ctx.fillRect(8, leftLegY + Math.min(0, bobY), 3, leftH);
     ctx.fillStyle = pantsDark;
-    ctx.fillRect(13, rightLegY + Math.min(0, bobY), 4, rightH);
+    ctx.fillRect(13, rightLegY + Math.min(0, bobY), 3, rightH);
     // Shoes
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(7, leftLegY + leftH + Math.min(0, bobY), 4, 2);
-    ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 4, 2);
+    ctx.fillRect(8, leftLegY + leftH + Math.min(0, bobY), 3, 2);
+    ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 3, 2);
   }
 
-  // Torso / Outfit
-  const ty = (isSit ? 13 : 15) + bobY;
+  // Smaller compact torso (8x6)
+  const ty = (isSit ? 17 : 18) + bobY;
   ctx.fillStyle = outfitDark;
-  ctx.fillRect(6, ty, 12, 9);
+  ctx.fillRect(8, ty, 8, 6);
   ctx.fillStyle = outfit;
-  ctx.fillRect(7, ty, 10, 8);
+  ctx.fillRect(9, ty, 6, 5);
   ctx.fillStyle = outfitLight;
-  ctx.fillRect(8, ty + 1, 8, 2);
+  ctx.fillRect(9, ty + 1, 6, 1);
 
   if (cfg.outfitStyle === 'hoodie') {
     ctx.fillStyle = outfitDark;
-    ctx.fillRect(10, ty + 5, 4, 3);
+    ctx.fillRect(10, ty + 4, 4, 2);
     if (dir === 'down') {
       ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(9, ty + 2, 1, 3);
-      ctx.fillRect(14, ty + 2, 1, 3);
+      ctx.fillRect(10, ty + 1, 1, 2);
+      ctx.fillRect(13, ty + 1, 1, 2);
     }
   } else if (cfg.outfitStyle === 'blazer') {
     ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(10, ty, 4, 6);
+    ctx.fillRect(10, ty, 4, 4);
     ctx.fillStyle = '#1e293b';
-    ctx.fillRect(11, ty + 1, 2, 4);
+    ctx.fillRect(11, ty + 1, 2, 3);
   } else if (cfg.outfitStyle === 'overalls') {
     ctx.fillStyle = pants;
-    ctx.fillRect(7, ty + 3, 10, 6);
-    ctx.fillRect(8, ty, 2, 3);
-    ctx.fillRect(14, ty, 2, 3);
+    ctx.fillRect(9, ty + 2, 6, 4);
+    ctx.fillRect(9, ty, 2, 2);
+    ctx.fillRect(13, ty, 2, 2);
   }
 
-  // Arms (animated typing when sitting)
+  // Compact stubby arms (animated typing when sitting)
   if (isSit) {
     const lTap = pose === 'sit1' ? -1 : 0;
     const rTap = pose === 'sit2' ? -1 : 0;
     if (dir === 'up') {
-      // Reaching forward toward desk keyboard
       ctx.fillStyle = outfitDark;
-      ctx.fillRect(5, ty - 1 + lTap, 2, 5);
-      ctx.fillRect(17, ty - 1 + rTap, 2, 5);
+      ctx.fillRect(6, ty - 1 + lTap, 2, 4);
+      ctx.fillRect(16, ty - 1 + rTap, 2, 4);
       ctx.fillStyle = skin;
-      ctx.fillRect(5, ty - 2 + lTap, 2, 2);
-      ctx.fillRect(17, ty - 2 + rTap, 2, 2);
+      ctx.fillRect(6, ty - 2 + lTap, 2, 2);
+      ctx.fillRect(16, ty - 2 + rTap, 2, 2);
     } else if (dir === 'down') {
       ctx.fillStyle = outfitDark;
-      ctx.fillRect(5, ty + 1, 2, 5);
-      ctx.fillRect(17, ty + 1, 2, 5);
+      ctx.fillRect(6, ty + 1, 2, 4);
+      ctx.fillRect(16, ty + 1, 2, 4);
       ctx.fillStyle = skin;
-      ctx.fillRect(7, ty + 5 + lTap, 3, 2);
-      ctx.fillRect(14, ty + 5 + rTap, 3, 2);
+      ctx.fillRect(8, ty + 4 + lTap, 2, 2);
+      ctx.fillRect(14, ty + 4 + rTap, 2, 2);
     } else if (dir === 'left') {
       ctx.fillStyle = outfitDark;
-      ctx.fillRect(3, ty + 2 + lTap, 4, 2);
+      ctx.fillRect(4, ty + 2 + lTap, 4, 2);
       ctx.fillStyle = skin;
-      ctx.fillRect(2, ty + 2 + lTap, 2, 2);
+      ctx.fillRect(3, ty + 2 + lTap, 2, 2);
     } else {
       ctx.fillStyle = outfitDark;
-      ctx.fillRect(17, ty + 2 + rTap, 4, 2);
+      ctx.fillRect(16, ty + 2 + rTap, 4, 2);
       ctx.fillStyle = skin;
-      ctx.fillRect(20, ty + 2 + rTap, 2, 2);
+      ctx.fillRect(19, ty + 2 + rTap, 2, 2);
     }
   } else {
     const leftArmY =
-      pose === 'dance1' ? ty - 3 : pose === 'wave' ? ty - 4 : pose === 'walk1' ? ty + 1 : ty;
+      pose === 'dance1' ? ty - 2 : pose === 'wave' ? ty - 3 : pose === 'walk1' ? ty + 1 : ty;
     const rightArmY =
-      pose === 'dance2' ? ty - 3 : pose === 'walk2' ? ty + 1 : ty;
+      pose === 'dance2' ? ty - 2 : pose === 'walk2' ? ty + 1 : ty;
 
     ctx.fillStyle = outfitDark;
-    ctx.fillRect(4, leftArmY, 2, 6);
-    ctx.fillRect(18, rightArmY, 2, 6);
+    ctx.fillRect(6, leftArmY, 2, 4);
+    ctx.fillRect(16, rightArmY, 2, 4);
     ctx.fillStyle = skin;
-    ctx.fillRect(4, leftArmY + 5, 2, 2);
-    ctx.fillRect(18, rightArmY + 5, 2, 2);
+    ctx.fillRect(6, leftArmY + 3, 2, 2);
+    ctx.fillRect(16, rightArmY + 3, 2, 2);
   }
 
-  // Head
-  const hy = (isSit ? 2 : 4) + bobY;
+  // Big Chibi Head (16x13 outer / 14x12 inner)
+  const hy = (isSit ? 3 : 4) + bobY;
   ctx.fillStyle = skinShadow;
-  ctx.fillRect(6, hy + 1, 12, 11);
+  ctx.fillRect(4, hy + 1, 16, 13);
   ctx.fillStyle = skin;
-  ctx.fillRect(7, hy + 1, 10, 10);
+  ctx.fillRect(5, hy + 1, 14, 12);
 
-  // Face features (except when facing up)
+  // Expressive eyes + cheeks (except when facing up)
   if (dir === 'down') {
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(9, hy + 6, 2, 2);
-    ctx.fillRect(13, hy + 6, 2, 2);
-    // Rosy cheeks
-    ctx.fillStyle = 'rgba(244, 114, 182, 0.45)';
-    ctx.fillRect(8, hy + 8, 2, 1);
-    ctx.fillRect(14, hy + 8, 2, 1);
+    ctx.fillRect(7, hy + 7, 2, 3);
+    ctx.fillRect(15, hy + 7, 2, 3);
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.5)';
+    ctx.fillRect(6, hy + 10, 2, 1);
+    ctx.fillRect(16, hy + 10, 2, 1);
   } else if (dir === 'left') {
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(8, hy + 6, 2, 2);
+    ctx.fillRect(6, hy + 7, 2, 3);
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.45)';
+    ctx.fillRect(7, hy + 10, 2, 1);
   } else if (dir === 'right') {
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(14, hy + 6, 2, 2);
+    ctx.fillRect(16, hy + 7, 2, 3);
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.45)';
+    ctx.fillRect(15, hy + 10, 2, 1);
   }
 
   // Beard accessory (before hair edges)
   if (cfg.accessory === 'beard' && dir !== 'up') {
     ctx.fillStyle = hairDark;
     if (dir === 'down') {
-      ctx.fillRect(7, hy + 9, 10, 3);
+      ctx.fillRect(5, hy + 11, 14, 3);
     } else if (dir === 'left') {
-      ctx.fillRect(7, hy + 9, 6, 3);
+      ctx.fillRect(5, hy + 11, 8, 3);
     } else {
-      ctx.fillRect(11, hy + 9, 6, 3);
+      ctx.fillRect(11, hy + 11, 8, 3);
     }
   }
 
-  // Hair styles
+  // Hair styles fitted to 16px wide head
   ctx.fillStyle = hair;
   if (cfg.hairStyle === 'short') {
-    ctx.fillRect(6, hy, 12, 4);
+    ctx.fillRect(4, hy, 16, 4);
     if (dir === 'up') {
-      ctx.fillRect(6, hy + 3, 12, 7);
+      ctx.fillRect(4, hy + 3, 16, 9);
     } else {
-      ctx.fillRect(6, hy + 2, 2, 4);
-      ctx.fillRect(16, hy + 2, 2, 4);
+      ctx.fillRect(4, hy + 2, 2, 5);
+      ctx.fillRect(18, hy + 2, 2, 5);
     }
   } else if (cfg.hairStyle === 'spiky') {
-    ctx.fillRect(6, hy + 1, 12, 3);
-    ctx.fillRect(7, hy - 1, 2, 2);
-    ctx.fillRect(11, hy - 2, 2, 3);
-    ctx.fillRect(15, hy - 1, 2, 2);
-    if (dir === 'up') ctx.fillRect(6, hy + 3, 12, 7);
+    ctx.fillRect(4, hy + 1, 16, 3);
+    ctx.fillRect(5, hy - 1, 3, 2);
+    ctx.fillRect(10, hy - 2, 4, 3);
+    ctx.fillRect(16, hy - 1, 3, 2);
+    if (dir === 'up') ctx.fillRect(4, hy + 3, 16, 9);
   } else if (cfg.hairStyle === 'bob') {
-    ctx.fillRect(5, hy, 14, 4);
-    ctx.fillRect(5, hy + 3, 2, 8);
-    ctx.fillRect(17, hy + 3, 2, 8);
-    if (dir === 'up') ctx.fillRect(6, hy + 3, 12, 8);
+    ctx.fillRect(3, hy, 18, 4);
+    ctx.fillRect(3, hy + 3, 2, 10);
+    ctx.fillRect(19, hy + 3, 2, 10);
+    if (dir === 'up') ctx.fillRect(4, hy + 3, 16, 10);
   } else if (cfg.hairStyle === 'long') {
-    ctx.fillRect(5, hy, 14, 4);
-    ctx.fillRect(5, hy + 3, 2, 11);
-    ctx.fillRect(17, hy + 3, 2, 11);
-    if (dir === 'up') ctx.fillRect(6, hy + 3, 12, 11);
+    ctx.fillRect(3, hy, 18, 4);
+    ctx.fillRect(3, hy + 3, 2, 13);
+    ctx.fillRect(19, hy + 3, 2, 13);
+    if (dir === 'up') ctx.fillRect(4, hy + 3, 16, 13);
   } else if (cfg.hairStyle === 'curly') {
-    ctx.fillRect(5, hy - 1, 14, 5);
-    ctx.fillRect(4, hy + 2, 3, 5);
-    ctx.fillRect(17, hy + 2, 3, 5);
-    if (dir === 'up') ctx.fillRect(5, hy + 3, 14, 7);
+    ctx.fillRect(3, hy - 1, 18, 5);
+    ctx.fillRect(2, hy + 2, 3, 6);
+    ctx.fillRect(19, hy + 2, 3, 6);
+    if (dir === 'up') ctx.fillRect(3, hy + 3, 18, 9);
   } else if (cfg.hairStyle === 'bun') {
-    ctx.fillRect(6, hy + 1, 12, 3);
+    ctx.fillRect(4, hy + 1, 16, 3);
     ctx.fillStyle = hairDark;
     ctx.fillRect(9, hy - 2, 6, 3);
     ctx.fillStyle = hair;
-    if (dir === 'up') ctx.fillRect(6, hy + 3, 12, 7);
+    if (dir === 'up') ctx.fillRect(4, hy + 3, 16, 9);
   }
 
-  // Top accessories
+  // Top accessories fitted to 16px wide head
   if (cfg.accessory === 'glasses' && dir !== 'up') {
     ctx.fillStyle = '#0f172a';
     if (dir === 'down') {
-      ctx.fillRect(8, hy + 5, 4, 3);
-      ctx.fillRect(12, hy + 6, 1, 1);
-      ctx.fillRect(13, hy + 5, 4, 3);
+      ctx.fillRect(6, hy + 6, 5, 4);
+      ctx.fillRect(11, hy + 7, 2, 1);
+      ctx.fillRect(13, hy + 6, 5, 4);
       ctx.fillStyle = '#bae6fd';
-      ctx.fillRect(9, hy + 6, 2, 1);
-      ctx.fillRect(14, hy + 6, 2, 1);
+      ctx.fillRect(7, hy + 7, 3, 2);
+      ctx.fillRect(14, hy + 7, 3, 2);
     } else if (dir === 'left') {
-      ctx.fillRect(7, hy + 5, 5, 3);
+      ctx.fillRect(5, hy + 6, 6, 4);
       ctx.fillStyle = '#bae6fd';
-      ctx.fillRect(8, hy + 6, 2, 1);
+      ctx.fillRect(6, hy + 7, 3, 2);
     } else {
-      ctx.fillRect(12, hy + 5, 5, 3);
+      ctx.fillRect(13, hy + 6, 6, 4);
       ctx.fillStyle = '#bae6fd';
-      ctx.fillRect(14, hy + 6, 2, 1);
+      ctx.fillRect(15, hy + 7, 3, 2);
     }
   } else if (cfg.accessory === 'headphones') {
     ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(5, hy - 1, 14, 2);
+    ctx.fillRect(3, hy - 1, 18, 2);
     ctx.fillStyle = '#0284c7';
-    ctx.fillRect(4, hy + 4, 2, 5);
-    ctx.fillRect(18, hy + 4, 2, 5);
+    ctx.fillRect(2, hy + 5, 2, 6);
+    ctx.fillRect(20, hy + 5, 2, 6);
   } else if (cfg.accessory === 'beanie') {
     ctx.fillStyle = '#ef4444';
-    ctx.fillRect(6, hy - 1, 12, 4);
+    ctx.fillRect(4, hy - 1, 16, 4);
     ctx.fillStyle = '#b91c1c';
-    ctx.fillRect(6, hy + 2, 12, 2);
+    ctx.fillRect(4, hy + 2, 16, 2);
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(10, hy - 3, 4, 2);
   } else if (cfg.accessory === 'cap') {
     ctx.fillStyle = '#2563eb';
-    ctx.fillRect(6, hy, 12, 3);
+    ctx.fillRect(4, hy, 16, 3);
     ctx.fillStyle = '#1d4ed8';
-    if (dir === 'down') ctx.fillRect(6, hy + 2, 12, 2);
-    if (dir === 'left') ctx.fillRect(3, hy + 2, 6, 2);
-    if (dir === 'right') ctx.fillRect(15, hy + 2, 6, 2);
+    if (dir === 'down') ctx.fillRect(4, hy + 2, 16, 2);
+    if (dir === 'left') ctx.fillRect(2, hy + 2, 7, 2);
+    if (dir === 'right') ctx.fillRect(15, hy + 2, 7, 2);
   }
 
   return s;

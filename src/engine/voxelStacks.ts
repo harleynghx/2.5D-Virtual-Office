@@ -483,44 +483,50 @@ function paintAvatarHead(
   hz: number,
   cfg: AvatarConfig
 ): void {
-  // Head
-  m.box(ox, oy, hz, 10, 8, 9, cfg.skinColor);
-  // Eyes (south +y face)
-  m.box(ox + 2, oy + 7, hz + 3, 2, 1, 2, '#0f172a');
-  m.box(ox + 6, oy + 7, hz + 3, 2, 1, 2, '#0f172a');
+  // Big Chibi Head (14x12x12)
+  m.box(ox, oy, hz, 14, 12, 12, cfg.skinColor);
+  // Expressive eyes + blush on south (+y) face
+  m.box(ox + 3, oy + 11, hz + 4, 2, 1, 3, '#0f172a');
+  m.box(ox + 9, oy + 11, hz + 4, 2, 1, 3, '#0f172a');
+  m.box(ox + 1, oy + 11, hz + 3, 2, 1, 1, '#f472b6');
+  m.box(ox + 11, oy + 11, hz + 3, 2, 1, 1, '#f472b6');
 
   if (cfg.accessory === 'beard') {
-    m.box(ox, oy + 5, hz, 10, 3, 3, shadeHex(cfg.hairColor, 0.8));
+    m.box(ox, oy + 9, hz, 14, 3, 3, shadeHex(cfg.hairColor, 0.8));
   }
 
-  // Hair
-  m.box(ox, oy - 1, hz + 7, 10, 9, 3, cfg.hairColor);
-  m.box(ox, oy - 1, hz + 2, 10, 2, 6, cfg.hairColor);
+  // Hair cap + back hair
+  m.box(ox, oy - 1, hz + 9, 14, 13, 4, cfg.hairColor);
+  m.box(ox, oy - 1, hz + 3, 14, 3, 8, cfg.hairColor);
   if (cfg.hairStyle === 'long' || cfg.hairStyle === 'bob') {
-    const len = cfg.hairStyle === 'long' ? 9 : 6;
-    m.box(ox - 1, oy, hz + 7 - len, 2, 7, len, cfg.hairColor);
-    m.box(ox + 9, oy, hz + 7 - len, 2, 7, len, cfg.hairColor);
+    const len = cfg.hairStyle === 'long' ? 11 : 7;
+    m.box(ox - 1, oy, hz + 10 - len, 2, 10, len, cfg.hairColor);
+    m.box(ox + 13, oy, hz + 10 - len, 2, 10, len, cfg.hairColor);
+  } else if (cfg.hairStyle === 'curly') {
+    m.box(ox - 1, oy, hz + 4, 2, 10, 7, cfg.hairColor);
+    m.box(ox + 13, oy, hz + 4, 2, 10, 7, cfg.hairColor);
   } else if (cfg.hairStyle === 'bun') {
-    m.box(ox + 2, oy - 1, hz + 10, 6, 5, 3, shadeHex(cfg.hairColor, 0.85));
+    m.box(ox + 3, oy - 1, hz + 13, 8, 6, 4, shadeHex(cfg.hairColor, 0.85));
   } else if (cfg.hairStyle === 'spiky') {
-    m.box(ox + 1, oy + 1, hz + 10, 2, 4, 2, cfg.hairColor);
-    m.box(ox + 7, oy + 1, hz + 10, 2, 4, 2, cfg.hairColor);
+    m.box(ox + 1, oy + 2, hz + 13, 3, 5, 3, cfg.hairColor);
+    m.box(ox + 6, oy + 3, hz + 13, 3, 5, 3, cfg.hairColor);
+    m.box(ox + 10, oy + 2, hz + 13, 3, 5, 3, cfg.hairColor);
   }
 
   if (cfg.accessory === 'glasses') {
-    m.box(ox + 1, oy + 8, hz + 3, 3, 1, 2, '#0f172a');
-    m.box(ox + 6, oy + 8, hz + 3, 3, 1, 2, '#0f172a');
-    m.box(ox + 4, oy + 8, hz + 4, 2, 1, 1, '#0f172a');
+    m.box(ox + 2, oy + 12, hz + 4, 4, 1, 3, '#0f172a');
+    m.box(ox + 8, oy + 12, hz + 4, 4, 1, 3, '#0f172a');
+    m.box(ox + 6, oy + 12, hz + 5, 2, 1, 1, '#0f172a');
   } else if (cfg.accessory === 'headphones') {
-    m.box(ox - 1, oy + 2, hz + 3, 2, 4, 4, '#0284c7');
-    m.box(ox + 9, oy + 2, hz + 3, 2, 4, 4, '#0284c7');
-    m.box(ox, oy + 3, hz + 10, 10, 2, 1, '#38bdf8');
+    m.box(ox - 1, oy + 3, hz + 4, 2, 5, 5, '#0284c7');
+    m.box(ox + 13, oy + 3, hz + 4, 2, 5, 5, '#0284c7');
+    m.box(ox, oy + 4, hz + 13, 14, 3, 1, '#38bdf8');
   } else if (cfg.accessory === 'beanie') {
-    m.box(ox, oy, hz + 8, 10, 8, 3, '#ef4444');
-    m.box(ox + 3, oy + 2, hz + 11, 4, 4, 1, '#f8fafc');
+    m.box(ox, oy, hz + 10, 14, 12, 3, '#ef4444');
+    m.box(ox + 5, oy + 3, hz + 13, 4, 4, 2, '#f8fafc');
   } else if (cfg.accessory === 'cap') {
-    m.box(ox, oy, hz + 8, 10, 8, 2, '#2563eb');
-    m.box(ox, oy + 7, hz + 8, 10, 3, 1, '#1d4ed8');
+    m.box(ox, oy, hz + 10, 14, 12, 3, '#2563eb');
+    m.box(ox, oy + 11, hz + 10, 14, 4, 1, '#1d4ed8');
   }
 }
 
@@ -529,41 +535,41 @@ export function getAvatarStack(
   pose: AvatarPose,
   held: HeldItem
 ): SpriteStack {
-  const key = `av:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const key = `av:chibi:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
-    const m = new VoxelModel(18, 18, 30);
+    const m = new VoxelModel(20, 20, 32);
 
-    // Standing / Walking / Dancing legs & shoes
+    // Shorter stubby legs & shoes (z=0..6)
     const lOff = pose === 'walk1' ? -1 : pose === 'walk2' ? 1 : 0;
     const rOff = -lOff;
-    m.box(5, 7 + lOff, 0, 3, 4, 2, '#0f172a');
-    m.box(10, 7 + rOff, 0, 3, 4, 2, '#0f172a');
-    m.box(5, 7 + lOff, 2, 3, 4, 7, cfg.pantsColor);
-    m.box(10, 7 + rOff, 2, 3, 4, 7, shadeHex(cfg.pantsColor, 0.88));
+    m.box(6, 8 + lOff, 0, 3, 3, 2, '#0f172a');
+    m.box(11, 8 + rOff, 0, 3, 3, 2, '#0f172a');
+    m.box(6, 8 + lOff, 2, 3, 3, 4, cfg.pantsColor);
+    m.box(11, 8 + rOff, 2, 3, 3, 4, shadeHex(cfg.pantsColor, 0.88));
 
-    // Torso / Outfit
-    const tz = 9;
-    m.box(4, 6, tz, 10, 6, 9, cfg.outfitColor);
+    // Smaller compact torso (8x5x7 at z=6..13)
+    const tz = 6;
+    m.box(6, 7, tz, 8, 5, 7, cfg.outfitColor);
     if (cfg.outfitStyle === 'blazer') {
-      m.box(7, 11, tz + 3, 4, 2, 6, '#f8fafc');
+      m.box(8, 11, tz + 2, 4, 2, 5, '#f8fafc');
     } else if (cfg.outfitStyle === 'overalls') {
-      m.box(4, 6, tz, 10, 6, 5, cfg.pantsColor);
+      m.box(6, 7, tz, 8, 5, 4, cfg.pantsColor);
     }
 
-    // Arms
-    const lArmZ = pose === 'dance1' || pose === 'wave' ? tz + 7 : tz + 2;
-    const rArmZ = pose === 'dance2' ? tz + 7 : tz + 2;
-    m.box(2, 7, lArmZ, 2, 4, 6, shadeHex(cfg.outfitColor, 0.82));
-    m.box(2, 7, lArmZ - 1, 2, 3, 2, cfg.skinColor);
-    m.box(14, 7, rArmZ, 2, 4, 6, shadeHex(cfg.outfitColor, 0.82));
-    m.box(14, 7, rArmZ - 1, 2, 3, 2, cfg.skinColor);
+    // Stubby arms
+    const lArmZ = pose === 'dance1' || pose === 'wave' ? tz + 5 : tz + 2;
+    const rArmZ = pose === 'dance2' ? tz + 5 : tz + 2;
+    m.box(4, 8, lArmZ, 2, 3, 4, shadeHex(cfg.outfitColor, 0.82));
+    m.box(4, 8, lArmZ - 1, 2, 3, 1, cfg.skinColor);
+    m.box(14, 8, rArmZ, 2, 3, 4, shadeHex(cfg.outfitColor, 0.82));
+    m.box(14, 8, rArmZ - 1, 2, 3, 1, cfg.skinColor);
 
     if (held !== 'none') {
       const hCol = held === 'coffee' ? '#92400e' : held === 'soda' ? '#ef4444' : '#38bdf8';
       m.box(14, 11, rArmZ, 3, 3, 4, hCol);
     }
 
-    paintAvatarHead(m, 4, 5, tz + 9, cfg);
+    paintAvatarHead(m, 3, 4, tz + 7, cfg);
     return m;
   });
 }
@@ -579,54 +585,52 @@ export function getSeatedAvatarInChairStack(
   pose: 'sit1' | 'sit2',
   held: HeldItem
 ): SpriteStack {
-  const key = `sit:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const key = `sit:chibi:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
-    const m = new VoxelModel(26, 26, 32);
+    const m = new VoxelModel(26, 26, 35);
 
-    // 1. Chair base, seat, backrest (-y), armrests
+    // 1. Chair base, seat, backrest (-y, trimmed to z=9..18 for big chibi head clearance), armrests
     m.box(11, 11, 0, 4, 4, 5, '#1e293b');
     m.box(6, 12, 0, 14, 2, 2, '#334155');
     m.box(12, 6, 0, 2, 14, 2, '#334155');
     m.box(5, 5, 5, 16, 15, 4, chairColor);
     m.box(6, 6, 9, 14, 13, 1, shadeHex(chairColor, 1.15));
-    // Backrest behind avatar (-y)
-    m.box(5, 5, 9, 16, 3, 11, shadeHex(chairColor, 0.85));
-    // Armrests
-    m.box(4, 8, 9, 2, 9, 5, '#334155');
-    m.box(20, 8, 9, 2, 9, 5, '#334155');
+    m.box(5, 5, 9, 16, 3, 9, shadeHex(chairColor, 0.85));
+    m.box(4, 8, 9, 2, 9, 4, '#334155');
+    m.box(20, 8, 9, 2, 9, 4, '#334155');
 
-    // 2. Seated thighs extending forward (+y), shins & shoes resting on floor
-    m.box(8, 10, 9, 4, 8, 3, cfg.pantsColor);
-    m.box(14, 10, 9, 4, 8, 3, shadeHex(cfg.pantsColor, 0.9));
-    m.box(8, 16, 2, 4, 3, 7, cfg.pantsColor);
-    m.box(14, 16, 2, 4, 3, 7, shadeHex(cfg.pantsColor, 0.9));
-    m.box(8, 16, 0, 4, 4, 2, '#0f172a');
-    m.box(14, 16, 0, 4, 4, 2, '#0f172a');
+    // 2. Compact seated legs extending forward (+y)
+    m.box(9, 10, 9, 3, 7, 3, cfg.pantsColor);
+    m.box(14, 10, 9, 3, 7, 3, shadeHex(cfg.pantsColor, 0.9));
+    m.box(9, 16, 2, 3, 3, 7, cfg.pantsColor);
+    m.box(14, 16, 2, 3, 3, 7, shadeHex(cfg.pantsColor, 0.9));
+    m.box(9, 16, 0, 3, 4, 2, '#0f172a');
+    m.box(14, 16, 0, 3, 4, 2, '#0f172a');
 
-    // 3. Torso leaning slightly forward in front of backrest
-    const tz = 11;
-    m.box(8, 9, tz, 10, 5, 9, cfg.outfitColor);
+    // 3. Smaller compact torso (8x4x7 at z=10..17)
+    const tz = 10;
+    m.box(9, 9, tz, 8, 4, 7, cfg.outfitColor);
     if (cfg.outfitStyle === 'blazer') {
-      m.box(11, 13, tz + 3, 4, 2, 6, '#f8fafc');
+      m.box(11, 12, tz + 2, 4, 2, 5, '#f8fafc');
     } else if (cfg.outfitStyle === 'overalls') {
-      m.box(8, 9, tz, 10, 5, 5, cfg.pantsColor);
+      m.box(9, 9, tz, 8, 4, 4, cfg.pantsColor);
     }
 
-    // 4. Animated typing arms reaching forward (+y)
+    // 4. Animated stubby typing arms reaching forward (+y)
     const lTap = pose === 'sit1' ? 1 : 0;
     const rTap = pose === 'sit2' ? 1 : 0;
-    m.box(6, 11, tz + 3 + lTap, 2, 8, 3, shadeHex(cfg.outfitColor, 0.84));
-    m.box(6, 19, tz + 3 + lTap, 2, 2, 2, cfg.skinColor);
-    m.box(18, 11, tz + 3 + rTap, 2, 8, 3, shadeHex(cfg.outfitColor, 0.84));
-    m.box(18, 19, tz + 3 + rTap, 2, 2, 2, cfg.skinColor);
+    m.box(7, 11, tz + 2 + lTap, 2, 7, 2, shadeHex(cfg.outfitColor, 0.84));
+    m.box(7, 18, tz + 2 + lTap, 2, 2, 2, cfg.skinColor);
+    m.box(17, 11, tz + 2 + rTap, 2, 7, 2, shadeHex(cfg.outfitColor, 0.84));
+    m.box(17, 18, tz + 2 + rTap, 2, 2, 2, cfg.skinColor);
 
     if (held !== 'none') {
       const hCol = held === 'coffee' ? '#92400e' : held === 'soda' ? '#ef4444' : '#38bdf8';
-      m.box(18, 18, tz + 5, 3, 3, 4, hCol);
+      m.box(17, 18, tz + 4, 3, 3, 4, hCol);
     }
 
-    // 5. Head cleanly above backrest (z=20..30)
-    paintAvatarHead(m, 8, 8, tz + 9, cfg);
+    // 5. Big Chibi Head cleanly above backrest (z=17..29+)
+    paintAvatarHead(m, 6, 6, tz + 7, cfg);
     return m;
   });
 }

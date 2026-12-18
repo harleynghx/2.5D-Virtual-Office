@@ -364,7 +364,11 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   const placedTags: { x: number; y: number; w: number; h: number }[] = [];
 
   for (const p of players) {
-    const headScreen = toScreen(p.x, p.y - (flat ? 31 : 0), flat ? 0 : 32);
+    const headScreen = toScreen(
+      p.x,
+      p.y - (flat ? 32 : 0),
+      flat ? 0 : p.sittingChairId ? 36 : 33
+    );
     const statusMeta = STATUS_META[p.status];
     const isMe = p.userId === localUserId;
 
