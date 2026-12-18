@@ -488,7 +488,7 @@ export const App: React.FC = () => {
   // Admin Canvas Edit Handler
   const handleAdminCanvasClick = useCallback(
     (tx: number, ty: number) => {
-      if (profile?.role !== 'admin') return;
+      if (!profile || !isAdminRole(profile.role)) return;
       setLayout((prev) => {
         const next = cloneLayout(prev);
 
