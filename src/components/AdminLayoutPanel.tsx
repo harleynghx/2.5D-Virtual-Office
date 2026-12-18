@@ -20,6 +20,7 @@ interface AdminLayoutPanelProps {
   saving: boolean;
   onSave: () => void;
   onReset: () => void;
+  onCancel: () => void;
   onClose: () => void;
 }
 
@@ -68,6 +69,7 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
   saving,
   onSave,
   onReset,
+  onCancel,
   onClose,
 }) => {
   const [zoneName, setZoneName] = React.useState('QUIET ZONE');
@@ -86,10 +88,11 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
         </div>
         <button
           type="button"
-          onClick={onClose}
-          className="text-[10px] font-pixel px-2 py-1 rounded bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+          disabled={saving}
+          onClick={dirty ? onCancel : onClose}
+          className="text-[10px] font-pixel px-2 py-1 rounded bg-slate-800 text-slate-300 hover:text-white cursor-pointer disabled:opacity-50"
         >
-          DONE
+          {dirty ? 'CANCEL' : 'DONE'}
         </button>
       </div>
 
@@ -262,28 +265,44 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
         </div>
       </div>
 
-      {/* Save / Reset Footer */}
-      <div className="px-3 py-2.5 bg-[#121620] border-t border-slate-800 flex items-center justify-between gap-2">
+      {/* Save / Cancel / Reset Footer */}
+      <div className="px-3 py-2.5 bg-[#121620] border-t border-slate-800 flex items-center justify-between gap-1.5">
         <button
           type="button"
           disabled={saving}
           onClick={onReset}
-          className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-pixel text-slate-300 cursor-pointer"
+          className="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-pixel text-slate-300 cursor-pointer disabled:opacity-50"
+          title="Reset office to default layout"
         >
-          RESET DEFAULT
+          RESET
         </button>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={onSave}
-          className={`px-3.5 py-1.5 rounded text-[11px] font-pixel font-bold cursor-pointer ${
-            dirty
-              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-          }`}
-        >
-          {saving ? 'SAVING...' : dirty ? 'SAVE LAYOUT*' : 'SAVED'}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onCancel}
+            className={`px-2.5 py-1.5 rounded text-[11px] font-pixel border cursor-pointer disabled:opacity-50 ${
+              dirty
+                ? 'bg-red-500/15 hover:bg-red-500/25 border-red-500/40 text-red-200'
+                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+            }`}
+            title="Discard unsaved changes and exit editor"
+          >
+            CANCEL
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onSave}
+            className={`px-3 py-1.5 rounded text-[11px] font-pixel font-bold cursor-pointer disabled:opacity-50 ${
+              dirty
+                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+            }`}
+          >
+            {saving ? 'SAVING...' : dirty ? 'SAVE*' : 'SAVED'}
+          </button>
+        </div>
       </div>
     </div>
   );

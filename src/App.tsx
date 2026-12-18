@@ -104,6 +104,7 @@ export const App: React.FC = () => {
   const [movingFurnitureId, setMovingFurnitureId] = useState<string | null>(null);
   const [layoutDirty, setLayoutDirty] = useState(false);
   const [savingLayout, setSavingLayout] = useState(false);
+  const preEditLayoutRef = useRef<OfficeLayout | null>(null);
 
   const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
   const cameraRef = useRef<CameraState>(loadInitialCameraState(14 * 32, 9.5 * 32));
@@ -232,6 +233,7 @@ export const App: React.FC = () => {
         },
         onLayoutUpdated: (nextLayout) => {
           setLayout(nextLayout);
+          preEditLayoutRef.current = cloneLayout(nextLayout);
           setLayoutDirty(false);
         },
         onDeskAssignmentsUpdated: (assigns) => {
@@ -764,6 +766,7 @@ export const App: React.FC = () => {
               setSavingLayout(true);
               try {
                 await backend.saveLayout(layout);
+                preEditLayoutRef.current = cloneLayout(layout);
                 setLayoutDirty(false);
                 showToast('Office layout saved for all teammates!');
               } catch (e) {
@@ -778,15 +781,27 @@ export const App: React.FC = () => {
               try {
                 await backend.resetLayout(def);
                 setLayout(def);
+                preEditLayoutRef.current = cloneLayout(def);
                 setLayoutDirty(false);
                 showToast('Reset office to default layout');
               } finally {
                 setSavingLayout(false);
               }
             }}
+            onCancel={() => {
+              if (layoutDirty && preEditLayoutRef.current) {
+                setLayout(cloneLayout(preEditLayoutRef.current));
+                setLayoutDirty(false);
+                showToast('Discarded unsaved layout changes');
+              }
+              setAdminEditMode(false);
+              setMovingFurnitureId(null);
+              preEditLayoutRef.current = null;
+            }}
             onClose={() => {
               setAdminEditMode(false);
               setMovingFurnitureId(null);
+              preEditLayoutRef.current = null;
             }}
           />
         )}
@@ -825,8 +840,20 @@ export const App: React.FC = () => {
         userRole={profile.role}
         adminEditMode={adminEditMode}
         onToggleAdminEditor={() => {
-          setAdminEditMode((e) => !e);
-          setMovingFurnitureId(null);
+          if (adminEditMode) {
+            if (layoutDirty && preEditLayoutRef.current) {
+              setLayout(cloneLayout(preEditLayoutRef.current));
+              setLayoutDirty(false);
+              showToast('Discarded unsaved layout changes');
+            }
+            setAdminEditMode(false);
+            setMovingFurnitureId(null);
+            preEditLayoutRef.current = null;
+          } else {
+            preEditLayoutRef.current = cloneLayout(layout);
+            setAdminEditMode(true);
+            setMovingFurnitureId(null);
+          }
         }}
         onOpenRoleManager={() => setShowRoleManager(true)}
         demoMode={backend.mode === 'demo'}
