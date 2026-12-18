@@ -1,5 +1,10 @@
-import React from 'react';
-import { FURNITURE_SPECS, rotateDirectionCW } from '../data/defaultOffice';
+import React, { useMemo } from 'react';
+import {
+  FURNITURE_SPECS,
+  getRotatedFootprint,
+  rotateDirectionCW,
+} from '../data/defaultOffice';
+import { getChairSpritePair, getOfficeSpriteAtlas } from '../engine/officeSprites';
 import type { Direction } from '../types/avatar';
 import type { FurnitureType, TileType } from '../types/office';
 import { RgbColorWheel } from './RgbColorWheel';
@@ -61,6 +66,108 @@ const FURNITURE_CHOICES: FurnitureType[] = [
   'floor_lamp',
 ];
 
+const thumbCache = new Map<string, string>();
+
+function dirToTurnRad(dir: Direction): number {
+  switch (dir) {
+    case 'down':
+      return 0;
+    case 'left':
+      return Math.PI / 2;
+    case 'up':
+      return Math.PI;
+    case 'right':
+      return -Math.PI / 2;
+  }
+}
+
+function getTileThumbUrl(tile: TileType): string {
+  const key = `tile:${tile}`;
+  const hit = thumbCache.get(key);
+  if (hit) return hit;
+
+  const atlas = getOfficeSpriteAtlas();
+  const src = atlas.tiles[tile] ?? atlas.tiles.floor_check;
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 32;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(src as CanvasImageSource, 0, 0, 32, 32);
+  }
+  const url = c.toDataURL();
+  thumbCache.set(key, url);
+  return url;
+}
+
+function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string {
+  const key = `furn:${ft}:${dir ?? 'default'}`;
+  const hit = thumbCache.get(key);
+  if (hit) return hit;
+
+  const atlas = getOfficeSpriteAtlas();
+  const W = 64;
+  const H = 48;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+  ctx.imageSmoothingEnabled = false;
+
+  if (ft === 'chair') {
+    const { seat, back } = getChairSpritePair(atlas, '#3b82f6', dir ?? 'up');
+    const sc = 1.25;
+    ctx.drawImage(seat as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
+    ctx.drawImage(back as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
+  } else if (ft === 'desk_slot') {
+    const deskSpr = atlas.furniture.desk_slot;
+    const monSpr = atlas.monitors.dual_on;
+    if (deskSpr) {
+      const scratch = document.createElement('canvas');
+      scratch.width = deskSpr.width;
+      scratch.height = deskSpr.height + 10;
+      const sctx = scratch.getContext('2d');
+      if (sctx) {
+        sctx.imageSmoothingEnabled = false;
+        sctx.drawImage(deskSpr as CanvasImageSource, 0, 8);
+        if (monSpr) sctx.drawImage(monSpr as CanvasImageSource, 14, 2);
+      }
+      const rot = dir ? dirToTurnRad(dir) : 0;
+      const rotatedSide = dir === 'left' || dir === 'right';
+      const bw = rotatedSide ? scratch.height : scratch.width;
+      const bh = rotatedSide ? scratch.width : scratch.height;
+      const fit = Math.min((W - 8) / bw, (H - 6) / bh);
+      ctx.save();
+      ctx.translate(W / 2, H / 2);
+      ctx.rotate(rot);
+      ctx.scale(fit, fit);
+      ctx.drawImage(scratch, -scratch.width / 2, -scratch.height / 2);
+      ctx.restore();
+    }
+  } else {
+    const spr = atlas.furniture[ft];
+    if (spr) {
+      const rot = dir ? dirToTurnRad(dir) : 0;
+      const rotatedSide = dir === 'left' || dir === 'right';
+      const bw = rotatedSide ? spr.height : spr.width;
+      const bh = rotatedSide ? spr.width : spr.height;
+      const fit = Math.min((W - 8) / bw, (H - 6) / bh);
+      ctx.save();
+      ctx.translate(W / 2, H / 2);
+      ctx.rotate(rot);
+      ctx.scale(fit, fit);
+      ctx.drawImage(spr as CanvasImageSource, -spr.width / 2, -spr.height / 2);
+      ctx.restore();
+    }
+  }
+
+  const url = c.toDataURL();
+  thumbCache.set(key, url);
+  return url;
+}
+
 export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
   tool,
   onChangeTool,
@@ -75,8 +182,28 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
   const [zoneName, setZoneName] = React.useState('QUIET ZONE');
   const [zoneColor, setZoneColor] = React.useState('#38bdf8');
 
+  const tileThumbs = useMemo(
+    () =>
+      Object.fromEntries(TILE_CHOICES.map((t) => [t.id, getTileThumbUrl(t.id)])) as Record<
+        TileType,
+        string
+      >,
+    []
+  );
+
+  const furnitureThumbs = useMemo(
+    () =>
+      Object.fromEntries(
+        FURNITURE_CHOICES.map((ft) => [
+          ft,
+          getFurnitureThumbUrl(ft, ft === 'chair' ? 'up' : 'down'),
+        ])
+      ) as Record<FurnitureType, string>,
+    []
+  );
+
   return (
-    <div className="fixed top-3 left-3 z-30 w-72 bg-[#161b26]/95 border-2 border-amber-500/60 rounded-lg shadow-2xl overflow-hidden">
+    <div className="fixed top-3 left-3 z-30 w-80 bg-[#161b26]/95 border-2 border-amber-500/60 rounded-lg shadow-2xl overflow-hidden">
       <div className="px-3.5 py-2.5 bg-[#1e2536] border-b border-slate-700 flex items-center justify-between">
         <div>
           <div className="font-pixel text-xs font-bold text-amber-300">
@@ -137,23 +264,34 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
         {/* Floors & Walls */}
         <div>
           <div className="text-[10px] font-pixel text-slate-400 mb-1.5">
-            PLACE FLOOR / WALL / DIVIDER
+            FLOOR / WALL / DIVIDER
           </div>
-          <div className="grid grid-cols-2 gap-1">
-            {TILE_CHOICES.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onChangeTool({ kind: 'place_tile', tile: t.id })}
-                className={`px-2 py-1 rounded text-[11px] text-left border cursor-pointer ${
-                  tool.kind === 'place_tile' && tool.tile === t.id
-                    ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                    : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className="grid grid-cols-3 gap-1.5">
+            {TILE_CHOICES.map((t) => {
+              const selected = tool.kind === 'place_tile' && tool.tile === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onChangeTool({ kind: 'place_tile', tile: t.id })}
+                  className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-pointer transition ${
+                    selected
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                      : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
+                  }`}
+                  title={t.label}
+                >
+                  <img
+                    src={tileThumbs[t.id]}
+                    alt={t.label}
+                    className="w-8 h-8 rounded-sm border border-slate-700/80 pixelated"
+                  />
+                  <span className="text-[10px] leading-tight w-full text-center truncate">
+                    {t.label}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -161,7 +299,7 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10px] font-pixel text-slate-400">
-              PLACE FURNITURE & DESK SLOTS
+              FURNITURE & DESK SLOTS
             </span>
             {tool.kind === 'place_furniture' && (
               <button
@@ -176,51 +314,85 @@ export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
               </button>
             )}
           </div>
-          {tool.kind === 'place_furniture' && (
-            <div className="grid grid-cols-4 gap-1 mb-2">
-              {(['down', 'left', 'up', 'right'] as const).map((d) => (
+          {tool.kind === 'place_furniture' && (() => {
+            const fp = getRotatedFootprint(tool.furniture, tool.dir);
+            return (
+              <div className="bg-[#0e131e] border border-emerald-500/40 rounded p-2 mb-2 space-y-1.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-16 h-12 bg-[#090d16] border border-slate-800 rounded flex items-center justify-center shrink-0">
+                    <img
+                      src={getFurnitureThumbUrl(tool.furniture, tool.dir)}
+                      alt={FURNITURE_SPECS[tool.furniture].label}
+                      className="w-14 h-10 object-contain pixelated"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-emerald-200 truncate">
+                      {FURNITURE_SPECS[tool.furniture].label}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-pixel">
+                      {fp.w}×{fp.h} TILES • {tool.dir.toUpperCase()}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(['down', 'left', 'up', 'right'] as const).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => onChangeTool({ ...tool, dir: d })}
+                      className={`py-1 rounded text-[10px] font-pixel border cursor-pointer ${
+                        tool.dir === d
+                          ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
+                          : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {d === 'down' ? '↓ S' : d === 'left' ? '← W' : d === 'up' ? '↑ N' : '→ E'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+          <div className="grid grid-cols-3 gap-1.5">
+            {FURNITURE_CHOICES.map((ft) => {
+              const selected = tool.kind === 'place_furniture' && tool.furniture === ft;
+              return (
                 <button
-                  key={d}
+                  key={ft}
                   type="button"
-                  onClick={() => onChangeTool({ ...tool, dir: d })}
-                  className={`py-1 rounded text-[10px] font-pixel border cursor-pointer ${
-                    tool.dir === d
-                      ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
+                  onClick={() =>
+                    onChangeTool({
+                      kind: 'place_furniture',
+                      furniture: ft,
+                      dir:
+                        tool.kind === 'place_furniture'
+                          ? tool.dir
+                          : ft === 'chair'
+                          ? 'up'
+                          : 'down',
+                    })
+                  }
+                  className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-pointer transition ${
+                    selected
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
                       : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
                   }`}
+                  title={FURNITURE_SPECS[ft].label}
                 >
-                  {d === 'down' ? '↓ S' : d === 'left' ? '← W' : d === 'up' ? '↑ N' : '→ E'}
+                  <div className="w-full h-10 bg-[#0b0f18] rounded flex items-center justify-center overflow-hidden">
+                    <img
+                      src={furnitureThumbs[ft]}
+                      alt={FURNITURE_SPECS[ft].label}
+                      className="max-w-[54px] max-h-[38px] object-contain pixelated"
+                    />
+                  </div>
+                  <span className="text-[10px] leading-tight w-full text-center truncate">
+                    {FURNITURE_SPECS[ft].label}
+                  </span>
                 </button>
-              ))}
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-1">
-            {FURNITURE_CHOICES.map((ft) => (
-              <button
-                key={ft}
-                type="button"
-                onClick={() =>
-                  onChangeTool({
-                    kind: 'place_furniture',
-                    furniture: ft,
-                    dir:
-                      tool.kind === 'place_furniture'
-                        ? tool.dir
-                        : ft === 'chair'
-                        ? 'up'
-                        : 'down',
-                  })
-                }
-                className={`px-2 py-1 rounded text-[11px] text-left border truncate cursor-pointer ${
-                  tool.kind === 'place_furniture' && tool.furniture === ft
-                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                    : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
-                }`}
-                title={FURNITURE_SPECS[ft].label}
-              >
-                {FURNITURE_SPECS[ft].label}
-              </button>
-            ))}
+              );
+            })}
           </div>
         </div>
 
