@@ -1,0 +1,789 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { soundEngine } from './audio/soundEngine';
+import { createBackend, isSupabaseConfigured } from './backend/createBackend';
+import { AdminLayoutPanel, type AdminToolMode } from './components/AdminLayoutPanel';
+import { AuthScreen } from './components/AuthScreen';
+import { AvatarEditorModal } from './components/AvatarEditorModal';
+import { BottomToolbar } from './components/BottomToolbar';
+import { DartboardModal } from './components/DartboardModal';
+import { DeskEditorModal } from './components/DeskEditorModal';
+import { JukeboxModal } from './components/JukeboxModal';
+import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
+import { PingPongModal } from './components/PingPongModal';
+import { RightSidebar } from './components/RightSidebar';
+import { WhiteboardModal } from './components/WhiteboardModal';
+import {
+  cloneLayout,
+  createDefaultOfficeLayout,
+  FURNITURE_SPECS,
+} from './data/defaultOffice';
+import type { CameraState } from './engine/renderer';
+import { tileCenterPx } from './engine/simulation';
+import type {
+  AvatarConfig,
+  EmoteId,
+  HeldItem,
+  UserStatus,
+} from './types/avatar';
+import type { OfficeBackend, UserProfile } from './types/backend';
+import type {
+  DeskAssignment,
+  DeskCustomization,
+  FurnitureItem,
+  LightingMode,
+  OfficeLayout,
+} from './types/office';
+import type {
+  ChatMessage,
+  DartScore,
+  PresenceState,
+  WhiteboardBatchPayload,
+  WhiteboardSticky,
+  WhiteboardStroke,
+} from './types/realtime';
+
+export const App: React.FC = () => {
+  const supabaseAvailable = isSupabaseConfigured();
+  const [backend, setBackend] = useState<OfficeBackend>(() => createBackend(false));
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [booting, setBooting] = useState(true);
+
+  const [layout, setLayout] = useState<OfficeLayout>(() => createDefaultOfficeLayout());
+  const [peers, setPeers] = useState<Record<string, PresenceState>>({});
+  const [deskAssignments, setDeskAssignments] = useState<DeskAssignment[]>([]);
+  const [deskCustomizations, setDeskCustomizations] = useState<
+    Record<string, DeskCustomization>
+  >({});
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [whiteboardStrokes, setWhiteboardStrokes] = useState<WhiteboardStroke[]>([]);
+  const [whiteboardStickies, setWhiteboardStickies] = useState<WhiteboardSticky[]>([]);
+  const [liveStrokes, setLiveStrokes] = useState<Record<string, WhiteboardBatchPayload>>({});
+  const [dartScores, setDartScores] = useState<DartScore[]>([]);
+
+  // Local UI state
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [lighting, setLighting] = useState<LightingMode>('day');
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+  const [zoomIndex, setZoomIndex] = useState(1); // 2x default crisp zoom
+  const [jukeboxState, setJukeboxState] = useState({ playing: false, trackIndex: 0 });
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Local presence state mirror
+  const [localPresence, setLocalPresence] = useState<PresenceState | null>(null);
+
+  // Modals
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const [deskModalId, setDeskModalId] = useState<string | null>(null);
+  const [showWhiteboard, setShowWhiteboard] = useState(false);
+  const [showJukebox, setShowJukebox] = useState(false);
+  const [showPingPong, setShowPingPong] = useState(false);
+  const [showDartboard, setShowDartboard] = useState(false);
+
+  // Admin Layout Editor state
+  const [adminEditMode, setAdminEditMode] = useState(false);
+  const [adminTool, setAdminTool] = useState<AdminToolMode>({
+    kind: 'place_furniture',
+    furniture: 'plant',
+  });
+  const [movingFurnitureId, setMovingFurnitureId] = useState<string | null>(null);
+  const [layoutDirty, setLayoutDirty] = useState(false);
+  const [savingLayout, setSavingLayout] = useState(false);
+
+  const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
+  const cameraRef = useRef<CameraState>({
+    x: 17 * 32,
+    y: 14 * 32,
+    zoomIndex: 1,
+  });
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  // Try restoring session on load
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const restored = await backend.restoreSession();
+      if (active && restored) {
+        setProfile(restored);
+      }
+      if (active) setBooting(false);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [backend]);
+
+  // Connect to office room once profile is authenticated
+  useEffect(() => {
+    if (!profile) return;
+
+    const defaultLayout = createDefaultOfficeLayout();
+    const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
+    cameraRef.current = { x: spawnPos.x, y: spawnPos.y, zoomIndex: 1 };
+
+    const initialPresence: PresenceState = {
+      userId: profile.id,
+      displayName: profile.displayName,
+      roleTitle: profile.roleTitle,
+      role: profile.role,
+      avatar: profile.avatar,
+      status: 'working',
+      customStatus: '',
+      heldItem: 'none',
+      x: spawnPos.x,
+      y: spawnPos.y,
+      dir: 'down',
+      sittingChairId: null,
+      activeEmote: null,
+      lastSeen: Date.now(),
+    };
+    setLocalPresence(initialPresence);
+
+    let cancelled = false;
+
+    backend
+      .connect(profile, initialPresence, {
+        onPresenceSync: (nextPeers) => {
+          if (!cancelled) setPeers(nextPeers);
+        },
+        onWalkTarget: (payload) => {
+          canvasHandleRef.current?.applyRemoteWalk(payload);
+        },
+        onVelocityUpdate: (payload) => {
+          canvasHandleRef.current?.applyRemoteVel(payload);
+        },
+        onEmote: (payload) => {
+          canvasHandleRef.current?.applyRemoteEmote(payload);
+        },
+        onWhiteboardBatch: (batch) => {
+          setLiveStrokes((prev) => {
+            if (batch.isEnd) {
+              const copy = { ...prev };
+              delete copy[batch.strokeId];
+              return copy;
+            }
+            const existing = prev[batch.strokeId];
+            return {
+              ...prev,
+              [batch.strokeId]: {
+                ...batch,
+                points: existing
+                  ? [...existing.points, ...batch.points]
+                  : batch.points,
+              },
+            };
+          });
+        },
+        onWhiteboardCleared: () => {
+          setWhiteboardStrokes([]);
+          setLiveStrokes({});
+        },
+        onWhiteboardStrokeSaved: (stroke) => {
+          setWhiteboardStrokes((prev) => {
+            if (prev.some((s) => s.id === stroke.id)) return prev;
+            return [...prev, stroke].slice(-500);
+          });
+        },
+        onWhiteboardStickiesUpdated: (stickies) => {
+          setWhiteboardStickies(stickies);
+        },
+        onLayoutUpdated: (nextLayout) => {
+          setLayout(nextLayout);
+          setLayoutDirty(false);
+        },
+        onDeskAssignmentsUpdated: (assigns) => {
+          setDeskAssignments(assigns);
+        },
+        onDeskCustomizationUpdated: (custom) => {
+          setDeskCustomizations((prev) => ({ ...prev, [custom.deskId]: custom }));
+        },
+        onChatMessage: (msg) => {
+          setChatMessages((prev) => {
+            if (prev.some((m) => m.id === msg.id)) return prev;
+            return [...prev, msg].slice(-120);
+          });
+          if (msg.userId === profile.id) {
+            canvasHandleRef.current?.showLocalSpeech(msg.text);
+          } else {
+            canvasHandleRef.current?.showRemoteSpeech(msg.userId, msg.text);
+            soundEngine.playSfx('chatPop');
+          }
+        },
+        onDartScoresUpdated: (scores) => {
+          setDartScores(scores);
+        },
+        onJukeboxState: (st) => {
+          setJukeboxState({ playing: st.playing, trackIndex: st.trackIndex });
+          if (st.updatedBy !== profile.displayName) {
+            showToast(
+              st.playing
+                ? `${st.updatedBy} started the Lo-fi Jukebox`
+                : `${st.updatedBy} paused the Lo-fi Jukebox`
+            );
+          }
+        },
+      })
+      .then((snap) => {
+        if (cancelled) return;
+        setLayout(snap.layout);
+        setDeskAssignments(snap.deskAssignments);
+        setDeskCustomizations(snap.deskCustomizations);
+        setChatMessages(snap.chatMessages);
+        setWhiteboardStrokes(snap.whiteboardStrokes);
+        setWhiteboardStickies(snap.whiteboardStickies);
+        setDartScores(snap.dartScores);
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : 'Failed to connect');
+      });
+
+    return () => {
+      cancelled = true;
+      backend.disconnect().catch(() => {});
+    };
+  }, [backend, profile, showToast]);
+
+  const updateLocalPresence = useCallback(
+    (patch: Partial<PresenceState>) => {
+      setLocalPresence((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, ...patch, lastSeen: Date.now() };
+        backend.updatePresence(next).catch(() => {});
+        return next;
+      });
+    },
+    [backend]
+  );
+
+  // Held item expires cleanly after 60s
+  const heldTimerRef = useRef<number | null>(null);
+  const giveHeldItem = useCallback(
+    (item: HeldItem, toastMsg: string) => {
+      if (heldTimerRef.current) window.clearTimeout(heldTimerRef.current);
+      updateLocalPresence({ heldItem: item, status: 'break' });
+      showToast(toastMsg);
+      heldTimerRef.current = window.setTimeout(() => {
+        updateLocalPresence({ heldItem: 'none' });
+      }, 60000);
+    },
+    [showToast, updateLocalPresence]
+  );
+
+  const handleTriggerEmote = useCallback(
+    (emote: EmoteId) => {
+      if (!profile) return;
+      canvasHandleRef.current?.triggerLocalEmote(emote);
+      backend.broadcastEmote({
+        userId: profile.id,
+        emote,
+        sentAt: Date.now(),
+      });
+    },
+    [backend, profile]
+  );
+
+  const handleSendChat = useCallback(
+    async (rawText: string) => {
+      if (!profile) return;
+      if (rawText === '/dance') {
+        handleTriggerEmote('dance');
+        return;
+      }
+      if (rawText === '/coffee') {
+        soundEngine.playSfx('coffeePour');
+        giveHeldItem('coffee', 'Brewed a fresh coffee — Status set to Break');
+        handleTriggerEmote('coffee');
+        return;
+      }
+      if (rawText.startsWith('/status ')) {
+        const custom = rawText.slice(8).trim().slice(0, 26);
+        updateLocalPresence({ customStatus: custom });
+        return;
+      }
+
+      try {
+        await backend.sendChatMessage({
+          userId: profile.id,
+          authorName: profile.displayName,
+          authorColor: profile.avatar.nameplateColor,
+          text: rawText,
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Chat failed');
+      }
+    },
+    [backend, giveHeldItem, handleTriggerEmote, profile, showToast, updateLocalPresence]
+  );
+
+  const handleInteractFurniture = useCallback(
+    (item: FurnitureItem) => {
+      if (!profile) return;
+      switch (item.type) {
+        case 'chair': {
+          const seatKind = item.meta?.seatKind;
+          const nextStatus: UserStatus =
+            seatKind === 'meeting'
+              ? 'meeting'
+              : seatKind === 'desk'
+              ? 'working'
+              : 'break';
+          updateLocalPresence({
+            sittingChairId: item.id,
+            status: nextStatus,
+          });
+          break;
+        }
+        case 'desk_slot': {
+          setDeskModalId(item.id);
+          soundEngine.playSfx('uiClick');
+          break;
+        }
+        case 'coffee_machine': {
+          soundEngine.playSfx('coffeePour');
+          giveHeldItem('coffee', 'Grabbed a hot coffee — On Break');
+          break;
+        }
+        case 'vending_machine': {
+          soundEngine.playSfx('uiClick');
+          giveHeldItem('soda', 'Grabbed a cold soda — On Break');
+          break;
+        }
+        case 'water_cooler': {
+          soundEngine.playSfx('coffeePour');
+          giveHeldItem('water', 'Hydrated at the water cooler — On Break');
+          break;
+        }
+        case 'whiteboard': {
+          soundEngine.playSfx('uiClick');
+          setShowWhiteboard(true);
+          break;
+        }
+        case 'jukebox': {
+          soundEngine.playSfx('uiClick');
+          setShowJukebox(true);
+          break;
+        }
+        case 'ping_pong': {
+          soundEngine.playSfx('uiClick');
+          setShowPingPong(true);
+          break;
+        }
+        case 'dartboard': {
+          soundEngine.playSfx('uiClick');
+          setShowDartboard(true);
+          break;
+        }
+        case 'sofa': {
+          soundEngine.playSfx('sit');
+          updateLocalPresence({ status: 'break', customStatus: 'Chilling on sofa' });
+          showToast('Relaxing in the Lounge — Status: Break');
+          break;
+        }
+      }
+    },
+    [giveHeldItem, profile, showToast, updateLocalPresence]
+  );
+
+  // Admin Canvas Edit Handler
+  const handleAdminCanvasClick = useCallback(
+    (tx: number, ty: number) => {
+      if (profile?.role !== 'admin') return;
+      setLayout((prev) => {
+        const next = cloneLayout(prev);
+
+        if (adminTool.kind === 'place_tile') {
+          if (next.tiles[ty]) {
+            next.tiles[ty][tx] = adminTool.tile;
+          }
+        } else if (adminTool.kind === 'place_furniture') {
+          const spec = FURNITURE_SPECS[adminTool.furniture];
+          const id = `${adminTool.furniture}-${Date.now().toString(36)}`;
+          next.furniture.push({
+            id,
+            type: adminTool.furniture,
+            x: tx,
+            y: ty,
+            w: spec.w,
+            h: spec.h,
+            dir: adminTool.furniture === 'chair' ? 'up' : 'down',
+            meta:
+              adminTool.furniture === 'desk_slot'
+                ? { deskLabel: `Desk ${next.furniture.filter((f) => f.type === 'desk_slot').length + 1}` }
+                : adminTool.furniture === 'chair'
+                ? { seatKind: 'lounge' }
+                : undefined,
+          });
+        } else if (adminTool.kind === 'delete') {
+          const idx = next.furniture.findIndex(
+            (f) => tx >= f.x && tx < f.x + f.w && ty >= f.y && ty < f.y + f.h
+          );
+          if (idx >= 0) {
+            next.furniture.splice(idx, 1);
+          } else {
+            const zIdx = next.zones.findIndex(
+              (z) => Math.abs(z.x - tx) <= 1 && Math.abs(z.y - ty) <= 1
+            );
+            if (zIdx >= 0) next.zones.splice(zIdx, 1);
+          }
+        } else if (adminTool.kind === 'move') {
+          if (!movingFurnitureId) {
+            const found = next.furniture.find(
+              (f) => tx >= f.x && tx < f.x + f.w && ty >= f.y && ty < f.y + f.h
+            );
+            if (found) {
+              setMovingFurnitureId(found.id);
+              showToast(`Selected ${FURNITURE_SPECS[found.type].label} — click destination`);
+            }
+            return prev;
+          } else {
+            const item = next.furniture.find((f) => f.id === movingFurnitureId);
+            if (item) {
+              item.x = Math.max(0, Math.min(next.width - item.w, tx));
+              item.y = Math.max(0, Math.min(next.height - item.h, ty));
+            }
+            setMovingFurnitureId(null);
+          }
+        } else if (adminTool.kind === 'zone') {
+          next.zones.push({
+            id: `zone-${Date.now().toString(36)}`,
+            label: adminTool.label,
+            x: tx,
+            y: ty,
+            color: adminTool.color,
+          });
+        }
+
+        setLayoutDirty(true);
+        return next;
+      });
+    },
+    [adminTool, movingFurnitureId, profile?.role, showToast]
+  );
+
+  const myClaimedDesk = useMemo(
+    () => deskAssignments.find((d) => d.userId === profile?.id) ?? null,
+    [deskAssignments, profile?.id]
+  );
+
+  const peerList = useMemo(() => {
+    const list = Object.values(peers);
+    if (localPresence && !list.some((p) => p.userId === localPresence.userId)) {
+      list.unshift(localPresence);
+    }
+    return list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }, [localPresence, peers]);
+
+  if (booting) {
+    return (
+      <div className="h-screen w-screen bg-[#0d1017] flex items-center justify-center font-pixel text-sm text-amber-300">
+        BOOTING VIRTUAL OFFICE...
+      </div>
+    );
+  }
+
+  if (!profile || !localPresence) {
+    return (
+      <AuthScreen
+        supabaseConfigured={supabaseAvailable}
+        onJoinDemo={async (displayName, roleTitle, avatar) => {
+          const demoBackend = createBackend(true);
+          const user = await demoBackend.signInDemo(displayName, roleTitle, avatar);
+          setBackend(demoBackend);
+          setProfile(user);
+        }}
+        onSignInSupabase={async (email, password) => {
+          const sb = createBackend(false);
+          const user = await sb.signInWithEmail(email, password);
+          setBackend(sb);
+          setProfile(user);
+        }}
+        onSignUpSupabase={async (args) => {
+          const sb = createBackend(false);
+          const user = await sb.signUpWithEmail(args);
+          setBackend(sb);
+          setProfile(user);
+        }}
+      />
+    );
+  }
+
+  const activeDeskItem = deskModalId
+    ? layout.furniture.find((f) => f.id === deskModalId)
+    : undefined;
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-[#0f121a] overflow-hidden">
+      <div className="flex-1 flex min-h-0 relative">
+        <OfficeCanvas
+          layout={layout}
+          localUserId={profile.id}
+          localPresence={localPresence}
+          peers={peers}
+          deskAssignments={deskAssignments}
+          deskCustomizations={deskCustomizations}
+          lighting={lighting}
+          jukeboxPlaying={jukeboxState.playing}
+          cameraRef={cameraRef}
+          onZoomChange={(nextIdx) => {
+            cameraRef.current.zoomIndex = nextIdx;
+            setZoomIndex(nextIdx);
+          }}
+          onBroadcastWalk={(payload) => backend.broadcastWalkTarget(payload)}
+          onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
+          onSyncLocalState={(patch) => updateLocalPresence(patch)}
+          onInteractFurniture={handleInteractFurniture}
+          onStandFromChair={() => {
+            updateLocalPresence({ sittingChairId: null });
+          }}
+          onLocalEmoteTriggered={(emote) => {
+            backend.broadcastEmote({
+              userId: profile.id,
+              emote,
+              sentAt: Date.now(),
+            });
+          }}
+          adminEditMode={adminEditMode && profile.role === 'admin'}
+          adminTool={adminTool}
+          onAdminCanvasClick={handleAdminCanvasClick}
+          handleRef={canvasHandleRef}
+        />
+
+        <RightSidebar
+          open={sidebarOpen}
+          onToggleOpen={() => setSidebarOpen((s) => !s)}
+          peers={peerList}
+          localUserId={profile.id}
+          chatMessages={chatMessages}
+          onSendChat={handleSendChat}
+          onFocusPlayer={(p) => {
+            canvasHandleRef.current?.focusAt(p.x, p.y);
+          }}
+          onSignOut={async () => {
+            soundEngine.stopJukebox();
+            await backend.signOut();
+            setProfile(null);
+            setLocalPresence(null);
+            setPeers({});
+          }}
+          mode={backend.mode}
+        />
+
+        {adminEditMode && profile.role === 'admin' && (
+          <AdminLayoutPanel
+            tool={adminTool}
+            onChangeTool={(t) => {
+              setMovingFurnitureId(null);
+              setAdminTool(t);
+            }}
+            movingId={movingFurnitureId}
+            dirty={layoutDirty}
+            saving={savingLayout}
+            onSave={async () => {
+              setSavingLayout(true);
+              try {
+                await backend.saveLayout(layout);
+                setLayoutDirty(false);
+                showToast('Office layout saved for all teammates!');
+              } catch (e) {
+                showToast(e instanceof Error ? e.message : 'Save failed');
+              } finally {
+                setSavingLayout(false);
+              }
+            }}
+            onReset={async () => {
+              const def = createDefaultOfficeLayout();
+              setSavingLayout(true);
+              try {
+                await backend.resetLayout(def);
+                setLayout(def);
+                setLayoutDirty(false);
+                showToast('Reset office to default layout');
+              } finally {
+                setSavingLayout(false);
+              }
+            }}
+            onClose={() => {
+              setAdminEditMode(false);
+              setMovingFurnitureId(null);
+            }}
+          />
+        )}
+
+        {toast && (
+          <div className="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-40 bg-[#161b26]/95 border border-amber-400/60 text-amber-200 px-4 py-2 rounded shadow-xl font-pixel text-xs">
+            {toast}
+          </div>
+        )}
+      </div>
+
+      <BottomToolbar
+        status={localPresence.status}
+        customStatus={localPresence.customStatus}
+        onChangeStatus={(st) => updateLocalPresence({ status: st })}
+        onChangeCustomStatus={(txt) => updateLocalPresence({ customStatus: txt })}
+        onTriggerEmote={handleTriggerEmote}
+        lighting={lighting}
+        onCycleLighting={() => {
+          setLighting((l) => (l === 'day' ? 'evening' : l === 'evening' ? 'night' : 'day'));
+          soundEngine.playSfx('uiClick');
+        }}
+        muted={muted}
+        onToggleMute={() => {
+          const next = !muted;
+          soundEngine.setMuted(next);
+          setMuted(next);
+        }}
+        jukeboxPlaying={jukeboxState.playing}
+        onOpenJukebox={() => setShowJukebox(true)}
+        onOpenAvatarEditor={() => setShowAvatarModal(true)}
+        hasClaimedDesk={Boolean(myClaimedDesk)}
+        onOpenDeskEditor={() => {
+          if (myClaimedDesk) setDeskModalId(myClaimedDesk.deskId);
+        }}
+        isAdmin={profile.role === 'admin'}
+        adminEditMode={adminEditMode}
+        onToggleAdminEditor={() => {
+          setAdminEditMode((e) => !e);
+          setMovingFurnitureId(null);
+        }}
+        demoMode={backend.mode === 'demo'}
+        onToggleDemoRole={
+          backend.setDemoRole
+            ? async () => {
+                const nextRole = profile.role === 'admin' ? 'member' : 'admin';
+                const updated = await backend.setDemoRole!(nextRole);
+                setProfile(updated);
+                if (nextRole === 'member') setAdminEditMode(false);
+                showToast(`Demo role switched to ${nextRole.toUpperCase()}`);
+              }
+            : undefined
+        }
+        zoomIndex={zoomIndex}
+        onZoomChange={(nextIdx) => {
+          cameraRef.current.zoomIndex = nextIdx;
+          setZoomIndex(nextIdx);
+        }}
+        onRecenter={() => canvasHandleRef.current?.recenter()}
+      />
+
+      {/* Modals */}
+      {showAvatarModal && (
+        <AvatarEditorModal
+          profile={profile}
+          onSave={async (patch: {
+            displayName: string;
+            roleTitle: string;
+            avatar: AvatarConfig;
+          }) => {
+            const updated = await backend.updateProfile(patch);
+            setProfile(updated);
+            updateLocalPresence({
+              displayName: updated.displayName,
+              roleTitle: updated.roleTitle,
+              avatar: updated.avatar,
+            });
+            showToast('Avatar updated!');
+          }}
+          onClose={() => setShowAvatarModal(false)}
+        />
+      )}
+
+      {deskModalId && (
+        <DeskEditorModal
+          deskId={deskModalId}
+          deskLabel={activeDeskItem?.meta?.deskLabel ?? deskModalId}
+          userId={profile.id}
+          userName={profile.displayName}
+          assignment={deskAssignments.find((a) => a.deskId === deskModalId)}
+          initialCustomization={deskCustomizations[deskModalId]}
+          onClaim={async (did) => {
+            const next = await backend.claimDesk(did, profile.id, profile.displayName);
+            setDeskAssignments(next);
+            updateLocalPresence({ status: 'working' });
+            showToast('Desk claimed! Welcome to your workstation.');
+          }}
+          onUnclaim={async (did) => {
+            const next = await backend.unclaimDesk(did);
+            setDeskAssignments(next);
+            showToast('Desk released');
+          }}
+          onSaveCustomization={async (cfg) => {
+            const saved = await backend.saveDeskCustomization(cfg);
+            setDeskCustomizations((prev) => ({ ...prev, [saved.deskId]: saved }));
+            showToast('Personal desk zone saved!');
+          }}
+          onClose={() => setDeskModalId(null)}
+        />
+      )}
+
+      {showWhiteboard && (
+        <WhiteboardModal
+          userId={profile.id}
+          userName={profile.displayName}
+          strokes={whiteboardStrokes}
+          stickies={whiteboardStickies}
+          liveStrokes={liveStrokes}
+          onBroadcastBatch={(batch) => backend.broadcastWhiteboardBatch(batch)}
+          onSaveStroke={async (stroke) => {
+            await backend.saveWhiteboardStroke(stroke);
+          }}
+          onClearBoard={async () => {
+            await backend.clearWhiteboard();
+          }}
+          onUpsertSticky={async (sticky) => {
+            await backend.upsertWhiteboardSticky(sticky);
+          }}
+          onDeleteSticky={async (id) => {
+            await backend.deleteWhiteboardSticky(id);
+          }}
+          onClose={() => setShowWhiteboard(false)}
+        />
+      )}
+
+      {showJukebox && (
+        <JukeboxModal
+          playing={jukeboxState.playing}
+          trackIndex={jukeboxState.trackIndex}
+          onTogglePlay={(playing, trackIndex) => {
+            if (playing) {
+              soundEngine.startJukebox(trackIndex);
+            } else {
+              soundEngine.stopJukebox();
+            }
+            setJukeboxState({ playing, trackIndex });
+            backend.broadcastJukeboxState({
+              playing,
+              trackIndex,
+              updatedBy: profile.displayName,
+            });
+          }}
+          onClose={() => setShowJukebox(false)}
+        />
+      )}
+
+      {showPingPong && <PingPongModal onClose={() => setShowPingPong(false)} />}
+
+      {showDartboard && (
+        <DartboardModal
+          playerName={profile.displayName}
+          scores={dartScores}
+          onSubmitScore={async (score, playerName) => {
+            const next = await backend.submitDartScore(score, playerName);
+            setDartScores(next);
+          }}
+          onClose={() => setShowDartboard(false)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default App;

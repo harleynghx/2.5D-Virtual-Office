@@ -1,0 +1,329 @@
+import React, { useState } from 'react';
+import {
+  DEFAULT_DESK_CUSTOMIZATION,
+  type DeskAssignment,
+  type DeskCustomization,
+  type DeskPlantStyle,
+  type LampStyle,
+  type MonitorStyle,
+  type MugStyle,
+  type PlushieStyle,
+} from '../types/office';
+
+interface DeskEditorModalProps {
+  deskId: string;
+  deskLabel: string;
+  userId: string;
+  userName: string;
+  assignment: DeskAssignment | undefined;
+  initialCustomization: DeskCustomization | undefined;
+  onClaim: (deskId: string) => Promise<void>;
+  onUnclaim: (deskId: string) => Promise<void>;
+  onSaveCustomization: (cfg: DeskCustomization) => Promise<void>;
+  onClose: () => void;
+}
+
+const CHAIR_COLORS = ['#3b82f6', '#475569', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+const RUG_COLORS = [
+  { id: 'none', label: 'None' },
+  { id: '#1d4ed8', label: 'Blue' },
+  { id: '#b45309', label: 'Amber' },
+  { id: '#047857', label: 'Sage' },
+  { id: '#7e22ce', label: 'Plum' },
+];
+
+export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
+  deskId,
+  deskLabel,
+  userId,
+  assignment,
+  initialCustomization,
+  onClaim,
+  onUnclaim,
+  onSaveCustomization,
+  onClose,
+}) => {
+  const isOwner = assignment?.userId === userId;
+  const isClaimedByOther = Boolean(assignment && assignment.userId !== userId);
+
+  const [cfg, setCfg] = useState<DeskCustomization>(
+    initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId)
+  );
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const handleClaim = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await onClaim(deskId);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to claim desk');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnclaim = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await onUnclaim(deskId);
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to release desk');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try {
+      await onSaveCustomization(cfg);
+      onClose();
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to save desk zone');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div className="w-full max-w-lg bg-[#161b26] border-2 border-slate-700 rounded-lg shadow-2xl overflow-hidden">
+        <div className="px-5 py-3 bg-[#1d2434] border-b border-slate-700 flex items-center justify-between">
+          <div>
+            <h2 className="font-pixel text-sm font-bold text-amber-300">
+              PERSONAL DESK ZONE — {deskLabel}
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              {isOwner
+                ? 'Claimed by you • Customize your setup'
+                : assignment
+                ? `Claimed by ${assignment.ownerName}`
+                : 'Open desk • Claim to make it yours'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
+          >
+            CLOSE
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {err && (
+            <div className="bg-red-500/15 border border-red-500/40 text-red-200 text-xs px-3 py-2 rounded">
+              {err}
+            </div>
+          )}
+
+          {!isOwner ? (
+            <div className="bg-[#11151f] border border-slate-800 rounded p-4 text-center space-y-3">
+              {isClaimedByOther ? (
+                <p className="text-xs text-slate-300">
+                  This desk belongs to <strong className="text-amber-300">{assignment?.ownerName}</strong>.
+                  Pick any open desk to claim and decorate it!
+                </p>
+              ) : (
+                <>
+                  <p className="text-xs text-slate-300">
+                    Claiming this desk sets your nameplate, turns on your monitors, and lets you
+                    decorate your personal desk zone.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleClaim}
+                    className="px-4 py-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
+                  >
+                    {busy ? 'CLAIMING...' : 'CLAIM THIS DESK'}
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleSave} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    MONITOR SETUP
+                  </label>
+                  <select
+                    value={cfg.monitorStyle}
+                    onChange={(e) =>
+                      setCfg({ ...cfg, monitorStyle: e.target.value as MonitorStyle })
+                    }
+                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="single">Single Display</option>
+                    <option value="dual">Dual Monitors</option>
+                    <option value="ultrawide">Ultrawide Curved</option>
+                    <option value="retro">Retro CRT Terminal</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    DESK LAMP
+                  </label>
+                  <select
+                    value={cfg.lampStyle}
+                    onChange={(e) => setCfg({ ...cfg, lampStyle: e.target.value as LampStyle })}
+                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="none">None</option>
+                    <option value="warm">Warm Studio Lamp</option>
+                    <option value="green">Banker Green Lamp</option>
+                    <option value="neon">Neon Pink Lamp</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    DESK PLANT
+                  </label>
+                  <select
+                    value={cfg.plantStyle}
+                    onChange={(e) =>
+                      setCfg({ ...cfg, plantStyle: e.target.value as DeskPlantStyle })
+                    }
+                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="none">None</option>
+                    <option value="succulent">Succulent</option>
+                    <option value="bonsai">Mini Bonsai</option>
+                    <option value="cactus">Cactus</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    MUG
+                  </label>
+                  <select
+                    value={cfg.mugStyle}
+                    onChange={(e) => setCfg({ ...cfg, mugStyle: e.target.value as MugStyle })}
+                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="none">None</option>
+                    <option value="coffee">Coffee Mug</option>
+                    <option value="tea">Tea Cup</option>
+                    <option value="matcha">Matcha Cup</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    DESK PLUSHIE
+                  </label>
+                  <select
+                    value={cfg.plushieStyle}
+                    onChange={(e) =>
+                      setCfg({ ...cfg, plushieStyle: e.target.value as PlushieStyle })
+                    }
+                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="none">None</option>
+                    <option value="duck">Rubber Duck</option>
+                    <option value="cat">Pixel Cat</option>
+                    <option value="sprout">Sprout Buddy</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    STICKY NOTE
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={28}
+                    value={cfg.stickyText}
+                    onChange={(e) => setCfg({ ...cfg, stickyText: e.target.value })}
+                    placeholder="e.g. Ship v1!"
+                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <div>
+                  <span className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    CHAIR COLOR
+                  </span>
+                  <div className="flex gap-1.5">
+                    {CHAIR_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setCfg({ ...cfg, chairColor: c })}
+                        className={`w-6 h-6 rounded border-2 cursor-pointer ${
+                          cfg.chairColor === c ? 'border-white scale-110' : 'border-slate-700'
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    DESK RUG
+                  </span>
+                  <div className="flex gap-1">
+                    {RUG_COLORS.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setCfg({ ...cfg, rugColor: r.id })}
+                        className={`px-2 py-1 rounded text-[10px] border cursor-pointer ${
+                          cfg.rugColor === r.id
+                            ? 'border-white bg-slate-700 text-white'
+                            : 'border-slate-700 bg-[#10141d] text-slate-300'
+                        }`}
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleUnclaim}
+                  className="px-3 py-1.5 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 text-xs font-pixel cursor-pointer"
+                >
+                  RELEASE DESK
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3 py-1.5 rounded bg-slate-800 text-xs font-pixel text-slate-200 cursor-pointer"
+                  >
+                    CANCEL
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="px-4 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-pixel font-bold cursor-pointer"
+                  >
+                    {busy ? 'SAVING...' : 'SAVE DESK'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

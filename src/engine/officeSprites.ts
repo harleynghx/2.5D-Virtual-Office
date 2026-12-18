@@ -1,0 +1,1007 @@
+import {
+  compilePixelGrid,
+  createSurface,
+  get2DContext,
+  shadeHex,
+  type SpriteSurface,
+} from './spriteCompiler';
+import type {
+  DeskPlantStyle,
+  LampStyle,
+  MonitorStyle,
+  MugStyle,
+  PlushieStyle,
+  TileType,
+} from '../types/office';
+import type { Direction, HeldItem } from '../types/avatar';
+
+export interface OfficeSpriteAtlas {
+  tiles: Record<TileType, SpriteSurface>;
+  chairSeat: Map<string, SpriteSurface>;
+  chairBack: Map<string, SpriteSurface>;
+  furniture: Record<string, SpriteSurface>;
+  monitors: Record<string, SpriteSurface>;
+  lamps: Record<LampStyle, SpriteSurface | null>;
+  deskPlants: Record<DeskPlantStyle, SpriteSurface | null>;
+  mugs: Record<MugStyle, SpriteSurface | null>;
+  plushies: Record<PlushieStyle, SpriteSurface | null>;
+  heldItems: Record<Exclude<HeldItem, 'none'>, SpriteSurface>;
+}
+
+let cachedAtlas: OfficeSpriteAtlas | null = null;
+
+function makeTile(drawFn: (ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D) => void): SpriteSurface {
+  const s = createSurface(32, 32);
+  const ctx = get2DContext(s);
+  drawFn(ctx);
+  return s;
+}
+
+function buildTiles(): Record<TileType, SpriteSurface> {
+  return {
+    floor_check: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#c5cad4';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillRect(16, 16, 16, 16);
+      ctx.fillStyle = '#dde1e8';
+      ctx.fillRect(0, 0, 16, 1);
+      ctx.fillRect(16, 16, 16, 1);
+    }),
+
+    floor_wood: makeTile((ctx) => {
+      ctx.fillStyle = '#9c6e46';
+      ctx.fillRect(0, 0, 32, 32);
+      // Warm planks
+      ctx.fillStyle = '#a8784e';
+      ctx.fillRect(0, 1, 32, 6);
+      ctx.fillRect(0, 17, 32, 6);
+      ctx.fillStyle = '#8b5f3a';
+      ctx.fillRect(0, 7, 32, 1);
+      ctx.fillRect(0, 15, 32, 1);
+      ctx.fillRect(0, 23, 32, 1);
+      ctx.fillRect(0, 31, 32, 1);
+      // Plank seams
+      ctx.fillRect(10, 0, 1, 8);
+      ctx.fillRect(24, 8, 1, 8);
+      ctx.fillRect(6, 16, 1, 8);
+      ctx.fillRect(20, 24, 1, 8);
+    }),
+
+    floor_carpet_blue: makeTile((ctx) => {
+      ctx.fillStyle = '#334e7a';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#3a5788';
+      for (let y = 0; y < 32; y += 4) {
+        for (let x = (y % 8 === 0 ? 0 : 2); x < 32; x += 4) {
+          ctx.fillRect(x, y, 2, 2);
+        }
+      }
+    }),
+
+    floor_carpet_amber: makeTile((ctx) => {
+      ctx.fillStyle = '#7b5333';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#8a5f3b';
+      for (let y = 0; y < 32; y += 4) {
+        for (let x = (y % 8 === 0 ? 0 : 2); x < 32; x += 4) {
+          ctx.fillRect(x, y, 2, 2);
+        }
+      }
+    }),
+
+    floor_kitchen: makeTile((ctx) => {
+      ctx.fillStyle = '#e8e4da';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#cfd6de';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillRect(16, 16, 16, 16);
+      ctx.fillStyle = '#b9c2cc';
+      ctx.fillRect(0, 15, 32, 1);
+      ctx.fillRect(15, 0, 1, 32);
+    }),
+
+    floor_lounge: makeTile((ctx) => {
+      ctx.fillStyle = '#8c603e';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#9b6d49';
+      ctx.fillRect(1, 1, 30, 14);
+      ctx.fillRect(1, 17, 30, 14);
+      ctx.fillStyle = '#7a5233';
+      ctx.fillRect(0, 15, 32, 2);
+      ctx.fillRect(0, 31, 32, 1);
+      ctx.fillRect(15, 0, 1, 16);
+      ctx.fillRect(28, 16, 1, 16);
+    }),
+
+    wall_top: makeTile((ctx) => {
+      ctx.fillStyle = '#1f2636';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#2d374e';
+      ctx.fillRect(1, 1, 30, 26);
+      ctx.fillStyle = '#3c4863';
+      ctx.fillRect(1, 1, 30, 3);
+      ctx.fillStyle = '#171c28';
+      ctx.fillRect(0, 27, 32, 5);
+    }),
+
+    wall_front: makeTile((ctx) => {
+      ctx.fillStyle = '#d4d9e2';
+      ctx.fillRect(0, 0, 32, 32);
+      // Warm cream/slate paneling
+      ctx.fillStyle = '#e5e9f0';
+      ctx.fillRect(0, 0, 32, 20);
+      ctx.fillStyle = '#b7c0cf';
+      ctx.fillRect(0, 20, 32, 2);
+      // Wainscoting
+      ctx.fillStyle = '#9ba7ba';
+      ctx.fillRect(0, 22, 32, 8);
+      // Baseboard
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(0, 29, 32, 3);
+    }),
+
+    window: makeTile((ctx) => {
+      ctx.fillStyle = '#e5e9f0';
+      ctx.fillRect(0, 0, 32, 22);
+      ctx.fillStyle = '#9ba7ba';
+      ctx.fillRect(0, 22, 32, 8);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(0, 29, 32, 3);
+      // Window frame
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(3, 2, 26, 20);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(5, 4, 10, 7);
+      ctx.fillRect(17, 4, 10, 7);
+      ctx.fillRect(5, 13, 10, 7);
+      ctx.fillRect(17, 13, 10, 7);
+      // Sky gleam
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(6, 5, 4, 2);
+      ctx.fillRect(18, 5, 4, 2);
+      // Sill
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(2, 21, 28, 3);
+    }),
+
+    divider_blue: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      // Shadow
+      ctx.fillStyle = 'rgba(15,23,42,0.22)';
+      ctx.fillRect(0, 22, 32, 5);
+      // Partition wall
+      ctx.fillStyle = '#1e40af';
+      ctx.fillRect(0, 8, 32, 16);
+      ctx.fillStyle = '#3b82f6';
+      ctx.fillRect(0, 6, 32, 5);
+      ctx.fillStyle = '#60a5fa';
+      ctx.fillRect(0, 6, 32, 2);
+      ctx.fillStyle = '#172554';
+      ctx.fillRect(0, 22, 32, 2);
+    }),
+
+    divider_amber: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = 'rgba(15,23,42,0.22)';
+      ctx.fillRect(0, 22, 32, 5);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(0, 8, 32, 16);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(0, 6, 32, 5);
+      ctx.fillStyle = '#fcd34d';
+      ctx.fillRect(0, 6, 32, 2);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(0, 22, 32, 2);
+    }),
+  };
+}
+
+function buildChairLayers(): {
+  seats: Map<string, SpriteSurface>;
+  backs: Map<string, SpriteSurface>;
+} {
+  const seats = new Map<string, SpriteSurface>();
+  const backs = new Map<string, SpriteSurface>();
+  const colors = ['#3b82f6', '#475569', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+  const dirs: Direction[] = ['up', 'down', 'left', 'right'];
+
+  for (const color of colors) {
+    const dark = shadeHex(color, 0.72);
+    const light = shadeHex(color, 1.18);
+
+    for (const dir of dirs) {
+      const key = `${color}_${dir}`;
+
+      // Seat cushion + base wheels
+      const seat = createSurface(32, 32);
+      const sctx = get2DContext(seat);
+      sctx.fillStyle = 'rgba(15,23,42,0.24)';
+      sctx.fillRect(8, 22, 16, 5);
+      // Base post/legs
+      sctx.fillStyle = '#1e293b';
+      sctx.fillRect(14, 21, 4, 4);
+      sctx.fillRect(9, 24, 14, 2);
+      // Cushion
+      sctx.fillStyle = dark;
+      sctx.fillRect(7, 14, 18, 9);
+      sctx.fillStyle = color;
+      sctx.fillRect(8, 14, 16, 7);
+      sctx.fillStyle = light;
+      sctx.fillRect(9, 14, 14, 2);
+      // Armrests for up/down
+      if (dir === 'up' || dir === 'down') {
+        sctx.fillStyle = '#334155';
+        sctx.fillRect(6, 13, 2, 7);
+        sctx.fillRect(24, 13, 2, 7);
+      }
+      seats.set(key, seat);
+
+      // Backrest (rendered above avatar when facing up, behind when facing down)
+      const back = createSurface(32, 32);
+      const bctx = get2DContext(back);
+      if (dir === 'up') {
+        bctx.fillStyle = dark;
+        bctx.fillRect(8, 14, 16, 9);
+        bctx.fillStyle = color;
+        bctx.fillRect(9, 15, 14, 6);
+        bctx.fillStyle = light;
+        bctx.fillRect(9, 14, 14, 2);
+      } else if (dir === 'down') {
+        bctx.fillStyle = dark;
+        bctx.fillRect(8, 4, 16, 11);
+        bctx.fillStyle = color;
+        bctx.fillRect(9, 5, 14, 9);
+        bctx.fillStyle = light;
+        bctx.fillRect(9, 5, 14, 2);
+      } else if (dir === 'left') {
+        bctx.fillStyle = dark;
+        bctx.fillRect(21, 5, 5, 15);
+        bctx.fillStyle = color;
+        bctx.fillRect(22, 6, 3, 13);
+      } else {
+        bctx.fillStyle = dark;
+        bctx.fillRect(6, 5, 5, 15);
+        bctx.fillStyle = color;
+        bctx.fillRect(7, 6, 3, 13);
+      }
+      backs.set(key, back);
+    }
+  }
+
+  return { seats, backs };
+}
+
+export function getChairSpritePair(
+  atlas: OfficeSpriteAtlas,
+  color: string,
+  dir: Direction
+): { seat: SpriteSurface; back: SpriteSurface } {
+  const key = `${color}_${dir}`;
+  if (atlas.chairSeat.has(key) && atlas.chairBack.has(key)) {
+    return {
+      seat: atlas.chairSeat.get(key)!,
+      back: atlas.chairBack.get(key)!,
+    };
+  }
+  // Dynamically bake custom chair color once and cache
+  const dark = shadeHex(color, 0.72);
+  const light = shadeHex(color, 1.18);
+  const seat = createSurface(32, 32);
+  const sctx = get2DContext(seat);
+  sctx.fillStyle = 'rgba(15,23,42,0.24)';
+  sctx.fillRect(8, 22, 16, 5);
+  sctx.fillStyle = '#1e293b';
+  sctx.fillRect(14, 21, 4, 4);
+  sctx.fillRect(9, 24, 14, 2);
+  sctx.fillStyle = dark;
+  sctx.fillRect(7, 14, 18, 9);
+  sctx.fillStyle = color;
+  sctx.fillRect(8, 14, 16, 7);
+  sctx.fillStyle = light;
+  sctx.fillRect(9, 14, 14, 2);
+
+  const back = createSurface(32, 32);
+  const bctx = get2DContext(back);
+  if (dir === 'up') {
+    bctx.fillStyle = dark;
+    bctx.fillRect(8, 14, 16, 9);
+    bctx.fillStyle = color;
+    bctx.fillRect(9, 15, 14, 6);
+  } else if (dir === 'down') {
+    bctx.fillStyle = dark;
+    bctx.fillRect(8, 4, 16, 11);
+    bctx.fillStyle = color;
+    bctx.fillRect(9, 5, 14, 9);
+  } else if (dir === 'left') {
+    bctx.fillStyle = dark;
+    bctx.fillRect(21, 5, 5, 15);
+    bctx.fillStyle = color;
+    bctx.fillRect(22, 6, 3, 13);
+  } else {
+    bctx.fillStyle = dark;
+    bctx.fillRect(6, 5, 5, 15);
+    bctx.fillStyle = color;
+    bctx.fillRect(7, 6, 3, 13);
+  }
+
+  atlas.chairSeat.set(key, seat);
+  atlas.chairBack.set(key, back);
+  return { seat, back };
+}
+
+function buildFurniture(): Record<string, SpriteSurface> {
+  const map: Record<string, SpriteSurface> = {};
+
+  // Desk (64x36, top overhangs slightly)
+  map.desk_slot = makeDeskSprite();
+
+  // Conference table (128x64)
+  map.conf_table = (() => {
+    const s = createSurface(128, 64);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.24)';
+    ctx.fillRect(6, 54, 116, 8);
+    // Legs
+    ctx.fillStyle = '#3f2a1d';
+    ctx.fillRect(14, 42, 8, 16);
+    ctx.fillRect(106, 42, 8, 16);
+    // Table edge
+    ctx.fillStyle = '#5c3c28';
+    ctx.fillRect(4, 34, 120, 10);
+    // Table surface
+    ctx.fillStyle = '#8b5e3c';
+    ctx.fillRect(4, 8, 120, 28);
+    ctx.fillStyle = '#a4714a';
+    ctx.fillRect(6, 10, 116, 24);
+    // Center cable tray + notepad + laptop
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(44, 19, 40, 6);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(20, 15, 12, 9);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(92, 14, 16, 10);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(94, 16, 12, 6);
+    return s;
+  })();
+
+  // Coffee Machine (32x42)
+  map.coffee_machine = compilePixelGrid({
+    scale: 2,
+    palette: {
+      S: 'rgba(15,23,42,0.25)',
+      D: '#1e293b',
+      M: '#475569',
+      L: '#94a3b8',
+      W: '#f8fafc',
+      C: '#6b4226',
+      R: '#ef4444',
+      G: '#22c55e',
+      B: '#78350f',
+    },
+    grid: [
+      '................',
+      '..DDDDDDDDDDDD..',
+      '.DLLLLLLLLLLLLD.',
+      '.DLWWWWWWWWWWLD.',
+      '.DLWCCCCCCCCWLD.',
+      '.DLWCCCCCCCCWLD.',
+      '.DMMMMMMMMMMMMD.',
+      '.DMDDDDDDDDDDMD.',
+      '.DMD..L..L..DMD.',
+      '.DMD..WWWW..DMD.',
+      '.DMD..WCCW..DMD.',
+      '.DMR..WWWW..GMD.',
+      '.DDDDDDDDDDDDDD.',
+      '.DBBBBBBBBBBBBD.',
+      '.DBBBBBBBBBBBBD.',
+      '.DBBBBBBBBBBBBD.',
+      '.DBBBBBBBBBBBBD.',
+      '..SSSSSSSSSSSS..',
+    ],
+  });
+
+  // Vending Machine (32x48)
+  map.vending_machine = compilePixelGrid({
+    scale: 2,
+    palette: {
+      S: 'rgba(15,23,42,0.28)',
+      R: '#b91c1c',
+      r: '#ef4444',
+      H: '#fca5a5',
+      D: '#1e293b',
+      G: '#bae6fd',
+      Y: '#facc15',
+      B: '#3b82f6',
+      W: '#f8fafc',
+      M: '#475569',
+    },
+    grid: [
+      '..RRRRRRRRRRRR..',
+      '.RrrrrrrrrrrrrR.',
+      '.RrHHHHHHHHHHrR.',
+      '.RrGGGGGGGGMMrR.',
+      '.RrGYYGBBGWMMrR.',
+      '.RrGGGGGGGGMMrR.',
+      '.RrGrrGYYGBMMrR.',
+      '.RrGGGGGGGGMMrR.',
+      '.RrGBBGrrGYMMrR.',
+      '.RrGGGGGGGGMMrR.',
+      '.RrGGGGGGGGMMrR.',
+      '.RrDDDDDDDDMMrR.',
+      '.RrDMMMMMMMDMrR.',
+      '.RrDDDDDDDDDDrR.',
+      '.RRRRRRRRRRRRRR.',
+      '..DDDD....DDDD..',
+      '..SSSSSSSSSSSS..',
+    ],
+  });
+
+  // Water Cooler (32x44)
+  map.water_cooler = compilePixelGrid({
+    scale: 2,
+    palette: {
+      S: 'rgba(15,23,42,0.24)',
+      B: '#38bdf8',
+      b: '#7dd3fc',
+      L: '#e0f2fe',
+      W: '#f1f5f9',
+      G: '#cbd5e1',
+      D: '#64748b',
+      R: '#ef4444',
+      C: '#0284c7',
+    },
+    grid: [
+      '.....BBBBBB.....',
+      '....BbbLLbbB....',
+      '....BbbbbbbB....',
+      '....BbbLLbbB....',
+      '....BbbbbbbB....',
+      '.....BBBBBB.....',
+      '....WWWWWWWW....',
+      '....WGGGGGGW....',
+      '....WGCRWWGW....',
+      '....WWWWWWWW....',
+      '....WGGGGGGW....',
+      '....WGGGGGGW....',
+      '....WGGGGGGW....',
+      '....DDDDDDDD....',
+      '....SSSSSSSS....',
+    ],
+  });
+
+  // Kitchen Counter (64x36)
+  map.kitchen_counter = (() => {
+    const s = createSurface(64, 36);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.22)';
+    ctx.fillRect(2, 30, 60, 5);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(2, 4, 60, 14);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(4, 5, 56, 11);
+    // Sink basin
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(10, 7, 16, 7);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(17, 4, 2, 4);
+    // Cabinet front
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(2, 18, 60, 14);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(4, 20, 26, 10);
+    ctx.fillRect(34, 20, 26, 10);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(15, 24, 4, 2);
+    ctx.fillRect(45, 24, 4, 2);
+    return s;
+  })();
+
+  // Sofa (96x38)
+  map.sofa = (() => {
+    const s = createSurface(96, 38);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.26)';
+    ctx.fillRect(4, 31, 88, 6);
+    // Backrest
+    ctx.fillStyle = '#312e81';
+    ctx.fillRect(4, 4, 88, 14);
+    ctx.fillStyle = '#4338ca';
+    ctx.fillRect(8, 6, 80, 10);
+    // Cushions
+    ctx.fillStyle = '#4f46e5';
+    ctx.fillRect(8, 16, 26, 14);
+    ctx.fillRect(35, 16, 26, 14);
+    ctx.fillRect(62, 16, 26, 14);
+    ctx.fillStyle = '#6366f1';
+    ctx.fillRect(10, 17, 22, 10);
+    ctx.fillRect(37, 17, 22, 10);
+    ctx.fillRect(64, 17, 22, 10);
+    // Armrests
+    ctx.fillStyle = '#3730a3';
+    ctx.fillRect(2, 10, 7, 22);
+    ctx.fillRect(87, 10, 7, 22);
+    // Front base
+    ctx.fillStyle = '#1e1b4b';
+    ctx.fillRect(4, 29, 88, 4);
+    return s;
+  })();
+
+  // Bookshelf (64x48)
+  map.bookshelf = (() => {
+    const s = createSurface(64, 48);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.28)';
+    ctx.fillRect(4, 42, 56, 5);
+    ctx.fillStyle = '#5c3a21';
+    ctx.fillRect(4, 2, 56, 42);
+    ctx.fillStyle = '#7c4d2b';
+    ctx.fillRect(6, 4, 52, 36);
+    // Shelves
+    const shelfY = [13, 24, 35];
+    const bookColors = ['#ef4444', '#3b82f6', '#fbbf24', '#10b981', '#a855f7', '#f97316'];
+    for (let row = 0; row < shelfY.length; row++) {
+      const sy = shelfY[row];
+      ctx.fillStyle = '#472c18';
+      ctx.fillRect(6, sy - 8, 52, 8);
+      for (let bx = 8, i = row; bx < 54; bx += 5, i++) {
+        ctx.fillStyle = bookColors[i % bookColors.length];
+        const bh = 6 + ((i + row) % 2);
+        ctx.fillRect(bx, sy - bh, 4, bh);
+      }
+      ctx.fillStyle = '#8b5a2b';
+      ctx.fillRect(6, sy, 52, 2);
+    }
+    return s;
+  })();
+
+  // Potted Plant (32x42)
+  map.plant = compilePixelGrid({
+    scale: 2,
+    palette: {
+      S: 'rgba(15,23,42,0.24)',
+      g: '#15803d',
+      G: '#22c55e',
+      L: '#86efac',
+      P: '#b45309',
+      p: '#d97706',
+      D: '#78350f',
+    },
+    grid: [
+      '......gggg......',
+      '....ggGGGgg.....',
+      '...gGGLGGLGg....',
+      '..gGGGGGgGGGg...',
+      '..gGLGGgGGGLg...',
+      '...ggGGGGGgg....',
+      '....gGGGGGg.....',
+      '.....ggGgg......',
+      '......gDg.......',
+      '....pppppppp....',
+      '....PPPPPPPP....',
+      '.....PPPPPP.....',
+      '.....PPPPPP.....',
+      '.....DDDDDD.....',
+      '....SSSSSSSS....',
+    ],
+  });
+
+  // Whiteboard (64x44)
+  map.whiteboard = (() => {
+    const s = createSurface(64, 44);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.2)';
+    ctx.fillRect(4, 38, 56, 4);
+    // Stand legs
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(10, 30, 4, 10);
+    ctx.fillRect(50, 30, 4, 10);
+    // Frame
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(4, 4, 56, 28);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(7, 7, 50, 22);
+    // Sketch lines & sticky notes
+    ctx.fillStyle = '#3b82f6';
+    ctx.fillRect(11, 11, 18, 2);
+    ctx.fillRect(11, 15, 12, 2);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(34, 12, 10, 8);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(47, 10, 7, 7);
+    ctx.fillStyle = '#a7f3d0';
+    ctx.fillRect(47, 19, 7, 7);
+    // Marker tray
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(14, 30, 36, 3);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(18, 29, 4, 2);
+    ctx.fillStyle = '#2563eb';
+    ctx.fillRect(24, 29, 4, 2);
+    return s;
+  })();
+
+  // Jukebox (32x46)
+  map.jukebox = compilePixelGrid({
+    scale: 2,
+    palette: {
+      S: 'rgba(15,23,42,0.28)',
+      W: '#7c2d12',
+      w: '#b45309',
+      G: '#facc15',
+      N: '#38bdf8',
+      P: '#f472b6',
+      D: '#1e293b',
+      M: '#94a3b8',
+    },
+    grid: [
+      '....GGGGGGGG....',
+      '..GGNNNNNNNNGG..',
+      '.GNNPPPPPPPPNNG.',
+      '.GNPWwwwwwwWPNG.',
+      '.GNPWDDDDDDWPNG.',
+      '.GNPWDNNNNDWPNG.',
+      '.GNPWDPPPPDWPNG.',
+      '.GNPWDDDDDDWPNG.',
+      '.GwwWMMMMMMWwwG.',
+      '.GwwWDDDDDDWwwG.',
+      '.GwwWGWGWGWWwwG.',
+      '.GwwWDDDDDDWwwG.',
+      '.GwwwwwwwwwwwwG.',
+      '..WWWWWWWWWWWW..',
+      '..SSSSSSSSSSSS..',
+    ],
+  });
+
+  // Ping-Pong Table (96x64)
+  map.ping_pong = (() => {
+    const s = createSurface(96, 64);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.26)';
+    ctx.fillRect(6, 54, 84, 8);
+    // Legs
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(12, 42, 6, 14);
+    ctx.fillRect(78, 42, 6, 14);
+    // Frame
+    ctx.fillStyle = '#064e3b';
+    ctx.fillRect(4, 34, 88, 10);
+    // Table surface
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(4, 8, 88, 28);
+    ctx.fillStyle = '#047857';
+    ctx.fillRect(6, 10, 84, 24);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(6, 21, 84, 2);
+    // Center net
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(46, 6, 4, 30);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(47, 6, 2, 30);
+    // Paddles
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(16, 15, 6, 6);
+    ctx.fillStyle = '#3b82f6';
+    ctx.fillRect(74, 24, 6, 6);
+    return s;
+  })();
+
+  // Dartboard on stand (32x44)
+  map.dartboard = compilePixelGrid({
+    scale: 2,
+    palette: {
+      S: 'rgba(15,23,42,0.25)',
+      D: '#1e293b',
+      W: '#f8fafc',
+      R: '#ef4444',
+      G: '#22c55e',
+      B: '#0f172a',
+      M: '#64748b',
+    },
+    grid: [
+      '....MMMMMMMM....',
+      '...MDDDDDDDDM...',
+      '..MDWWWWWWWWD...',
+      '..MDWRRRRRRWD...',
+      '..MDWRGGGGWRD...',
+      '..MDWRGRRGWRD...',
+      '..MDWRGGGGWRD...',
+      '..MDWRRRRRRWD...',
+      '..MDWWWWWWWWD...',
+      '...MDDDDDDDDM...',
+      '.......MM.......',
+      '......MMMM......',
+      '.....MM..MM.....',
+      '....MM....MM....',
+      '....SS....SS....',
+    ],
+  });
+
+  // Reception Desk (96x38)
+  map.reception_desk = (() => {
+    const s = createSurface(96, 38);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.26)';
+    ctx.fillRect(2, 32, 92, 5);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(2, 12, 92, 22);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(4, 14, 88, 18);
+    // Accent bar
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(10, 20, 76, 3);
+    // Top counter
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(2, 4, 92, 10);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(4, 5, 88, 7);
+    // Front monitor + bell
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(40, 2, 16, 10);
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillRect(42, 4, 12, 6);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(68, 7, 5, 4);
+    return s;
+  })();
+
+  // Lounge Rug (128x96)
+  map.rug_lounge = (() => {
+    const s = createSurface(128, 96);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = '#1e3a5f';
+    ctx.fillRect(4, 4, 120, 88);
+    ctx.fillStyle = '#2b507f';
+    ctx.fillRect(10, 10, 108, 76);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(14, 14, 100, 2);
+    ctx.fillRect(14, 80, 100, 2);
+    ctx.fillRect(14, 14, 2, 68);
+    ctx.fillRect(112, 14, 2, 68);
+    return s;
+  })();
+
+  // Entry Rug (96x64)
+  map.rug_entry = (() => {
+    const s = createSurface(96, 64);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = '#7c2d12';
+    ctx.fillRect(4, 4, 88, 56);
+    ctx.fillStyle = '#9a3412';
+    ctx.fillRect(9, 9, 78, 46);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(12, 12, 72, 2);
+    ctx.fillRect(12, 50, 72, 2);
+    return s;
+  })();
+
+  // Cafe Table (32x34)
+  map.cafe_table = (() => {
+    const s = createSurface(32, 34);
+    const ctx = get2DContext(s);
+    ctx.fillStyle = 'rgba(15,23,42,0.22)';
+    ctx.fillRect(6, 26, 20, 5);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(14, 16, 4, 12);
+    ctx.fillRect(10, 26, 12, 3);
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(4, 6, 24, 12);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(5, 7, 22, 9);
+    return s;
+  })();
+
+  return map;
+}
+
+function makeDeskSprite(): SpriteSurface {
+  const s = createSurface(64, 38);
+  const ctx = get2DContext(s);
+  ctx.fillStyle = 'rgba(15,23,42,0.25)';
+  ctx.fillRect(2, 31, 60, 6);
+  // Legs
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(5, 22, 4, 12);
+  ctx.fillRect(55, 22, 4, 12);
+  // Front lip
+  ctx.fillStyle = '#6b4423';
+  ctx.fillRect(2, 20, 60, 5);
+  // Desktop surface
+  ctx.fillStyle = '#9c6635';
+  ctx.fillRect(2, 4, 60, 17);
+  ctx.fillStyle = '#b37942';
+  ctx.fillRect(4, 6, 56, 13);
+  // Desk mat + keyboard
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(18, 13, 24, 6);
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(21, 14, 14, 3);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(37, 14, 3, 3);
+  return s;
+}
+
+function buildMonitors(): Record<string, SpriteSurface> {
+  const styles: MonitorStyle[] = ['single', 'dual', 'ultrawide', 'retro'];
+  const map: Record<string, SpriteSurface> = {};
+
+  for (const style of styles) {
+    for (const lit of [false, true]) {
+      const s = createSurface(36, 20);
+      const ctx = get2DContext(s);
+      const screenBg = lit ? '#0f172a' : '#1e293b';
+      const glow = lit ? '#38bdf8' : '#334155';
+
+      if (style === 'single') {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(15, 13, 6, 4);
+        ctx.fillRect(12, 16, 12, 2);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(8, 2, 20, 12);
+        ctx.fillStyle = screenBg;
+        ctx.fillRect(10, 4, 16, 8);
+        if (lit) {
+          ctx.fillStyle = glow;
+          ctx.fillRect(11, 5, 10, 2);
+          ctx.fillStyle = '#34d399';
+          ctx.fillRect(11, 8, 7, 2);
+        }
+      } else if (style === 'dual') {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(8, 13, 4, 4);
+        ctx.fillRect(24, 13, 4, 4);
+        ctx.fillRect(6, 16, 24, 2);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(2, 2, 15, 12);
+        ctx.fillRect(19, 2, 15, 12);
+        ctx.fillStyle = screenBg;
+        ctx.fillRect(4, 4, 11, 8);
+        ctx.fillRect(21, 4, 11, 8);
+        if (lit) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(5, 5, 8, 2);
+          ctx.fillStyle = '#a78bfa';
+          ctx.fillRect(5, 8, 6, 2);
+          ctx.fillStyle = '#34d399';
+          ctx.fillRect(22, 5, 8, 2);
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(22, 8, 5, 2);
+        }
+      } else if (style === 'ultrawide') {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(15, 13, 6, 4);
+        ctx.fillRect(10, 16, 16, 2);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(2, 3, 32, 11);
+        ctx.fillStyle = screenBg;
+        ctx.fillRect(4, 5, 28, 7);
+        if (lit) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(6, 6, 12, 2);
+          ctx.fillStyle = '#f472b6';
+          ctx.fillRect(20, 6, 10, 2);
+          ctx.fillStyle = '#34d399';
+          ctx.fillRect(6, 9, 18, 2);
+        }
+      } else {
+        // retro CRT
+        ctx.fillStyle = '#d6d3d1';
+        ctx.fillRect(8, 1, 20, 15);
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillRect(11, 15, 14, 3);
+        ctx.fillStyle = lit ? '#052e16' : '#1c1917';
+        ctx.fillRect(10, 3, 16, 10);
+        if (lit) {
+          ctx.fillStyle = '#4ade80';
+          ctx.fillRect(12, 5, 9, 2);
+          ctx.fillRect(12, 8, 6, 2);
+        }
+      }
+      map[`${style}_${lit ? 'on' : 'off'}`] = s;
+    }
+  }
+
+  return map;
+}
+
+function buildDeskProps() {
+  const lamps: Record<LampStyle, SpriteSurface | null> = {
+    none: null,
+    warm: compilePixelGrid({
+      palette: { D: '#475569', Y: '#fbbf24', L: '#fef08a' },
+      grid: ['..YYYY..', '.YLLLLy.'.replace('y', 'Y'), '.YYYYYY.', '....D...', '....D...', '..DDDD..'],
+    }),
+    green: compilePixelGrid({
+      palette: { D: '#78350f', G: '#16a34a', L: '#86efac' },
+      grid: ['..GGGG..', '.GLLLLG.', '.GGGGGG.', '....D...', '....D...', '..DDDD..'],
+    }),
+    neon: compilePixelGrid({
+      palette: { D: '#334155', N: '#ec4899', L: '#fbcfe8' },
+      grid: ['..NNNN..', '.NLLLLN.', '..NNNN..', '....D...', '....D...', '..DDDD..'],
+    }),
+  };
+
+  const deskPlants: Record<DeskPlantStyle, SpriteSurface | null> = {
+    none: null,
+    succulent: compilePixelGrid({
+      palette: { G: '#10b981', L: '#6ee7b7', P: '#d97706', D: '#92400e' },
+      grid: ['..LGGL..', '.GLLLLG.', '.GGGGGG.', '..PPPP..', '..DDDD..'],
+    }),
+    bonsai: compilePixelGrid({
+      palette: { G: '#15803d', L: '#4ade80', T: '#78350f', P: '#334155' },
+      grid: ['.GGGLLL.', 'GGGGGGGG', '..TT....', '...TT...', '.PPPPPP.'],
+    }),
+    cactus: compilePixelGrid({
+      palette: { G: '#22c55e', L: '#bbf7d0', P: '#b45309' },
+      grid: ['...GG...', '.G.GL.G.', '.GGGGGG.', '..GGGG..', '..PPPP..'],
+    }),
+  };
+
+  const mugs: Record<MugStyle, SpriteSurface | null> = {
+    none: null,
+    coffee: compilePixelGrid({
+      palette: { W: '#f8fafc', C: '#6b4226' },
+      grid: ['.CCCC.', '.WWWW.', '.WWWWW', '.WWWW.'],
+    }),
+    tea: compilePixelGrid({
+      palette: { W: '#fca5a5', C: '#b45309' },
+      grid: ['.CCCC.', '.WWWW.', '.WWWWW', '.WWWW.'],
+    }),
+    matcha: compilePixelGrid({
+      palette: { W: '#e2e8f0', C: '#4ade80' },
+      grid: ['.CCCC.', '.WWWW.', '.WWWWW', '.WWWW.'],
+    }),
+  };
+
+  const plushies: Record<PlushieStyle, SpriteSurface | null> = {
+    none: null,
+    duck: compilePixelGrid({
+      palette: { Y: '#facc15', O: '#f97316', B: '#0f172a' },
+      grid: ['..YYY..', '.YBYYO.', '.YYYY..', 'YYYYYY.', '.YYYY..'],
+    }),
+    cat: compilePixelGrid({
+      palette: { W: '#f8fafc', P: '#f472b6', B: '#0f172a' },
+      grid: ['.W...W.', '.WWWWW.', '.WBWBW.', '.WWPWW.', '.WWWWW.'],
+    }),
+    sprout: compilePixelGrid({
+      palette: { G: '#22c55e', L: '#86efac', B: '#0f172a' },
+      grid: ['.LL.LL.', '...G...', '.GGGGG.', 'GGBGBGG', '.GGGGG.'],
+    }),
+  };
+
+  const heldItems: Record<Exclude<HeldItem, 'none'>, SpriteSurface> = {
+    coffee: compilePixelGrid({
+      palette: { W: '#f8fafc', L: '#cbd5e1', C: '#92400e' },
+      grid: ['.LLL.', '.CCC.', '.WWW.', '.WWW.'],
+    }),
+    soda: compilePixelGrid({
+      palette: { R: '#ef4444', W: '#f8fafc', S: '#94a3b8' },
+      grid: ['.SSS.', '.RRR.', '.RWR.', '.RRR.'],
+    }),
+    water: compilePixelGrid({
+      palette: { B: '#38bdf8', L: '#e0f2fe' },
+      grid: ['.LLL.', '.BLB.', '.BBB.', '.BBB.'],
+    }),
+  };
+
+  return { lamps, deskPlants, mugs, plushies, heldItems };
+}
+
+export function getOfficeSpriteAtlas(): OfficeSpriteAtlas {
+  if (cachedAtlas) return cachedAtlas;
+  const chairs = buildChairLayers();
+  const props = buildDeskProps();
+  cachedAtlas = {
+    tiles: buildTiles(),
+    chairSeat: chairs.seats,
+    chairBack: chairs.backs,
+    furniture: buildFurniture(),
+    monitors: buildMonitors(),
+    ...props,
+  };
+  return cachedAtlas;
+}

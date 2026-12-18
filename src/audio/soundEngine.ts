@@ -1,0 +1,333 @@
+export type SfxName =
+  | 'footstep'
+  | 'chatPop'
+  | 'sit'
+  | 'stand'
+  | 'coffeePour'
+  | 'emoteChime'
+  | 'pingPongHit'
+  | 'dartThud'
+  | 'uiClick';
+
+export interface JukeboxTrack {
+  id: number;
+  title: string;
+  bpm: number;
+  chords: number[][];
+}
+
+export const JUKEBOX_TRACKS: JukeboxTrack[] = [
+  {
+    id: 0,
+    title: 'Midnight Desk Rain',
+    bpm: 74,
+    chords: [
+      [261.63, 329.63, 392.0, 493.88], // Cmaj7
+      [220.0, 261.63, 329.63, 392.0], // Am7
+      [174.61, 220.0, 261.63, 329.63], // Fmaj7
+      [196.0, 246.94, 293.66, 349.23], // G7
+    ],
+  },
+  {
+    id: 1,
+    title: 'Matcha Break',
+    bpm: 82,
+    chords: [
+      [293.66, 349.23, 440.0, 523.25], // Dm7
+      [196.0, 246.94, 293.66, 349.23], // G7
+      [261.63, 329.63, 392.0, 493.88], // Cmaj7
+      [220.0, 261.63, 329.63, 440.0], // Am7
+    ],
+  },
+  {
+    id: 2,
+    title: 'Neon Overtime',
+    bpm: 68,
+    chords: [
+      [246.94, 293.66, 369.99, 440.0], // Bm7
+      [329.63, 392.0, 493.88, 587.33], // Em7
+      [220.0, 277.18, 329.63, 392.0], // A7
+      [293.66, 369.99, 440.0, 554.37], // Dmaj7
+    ],
+  },
+];
+
+const MUTE_KEY = 'virtual-office:muted:v1';
+
+class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private muted: boolean = localStorage.getItem(MUTE_KEY) === 'true';
+  private unlockBound = false;
+
+  // Jukebox state
+  private jukeboxTimer: number | null = null;
+  private jukeboxPlaying = false;
+  private jukeboxTrack = 0;
+  private jukeboxStep = 0;
+  private jukeboxGain: GainNode | null = null;
+  private jukeboxVolume = 0.25;
+
+  constructor() {
+    this.bindGestureUnlock();
+  }
+
+  private bindGestureUnlock(): void {
+    if (this.unlockBound || typeof window === 'undefined') return;
+    this.unlockBound = true;
+    const unlock = () => {
+      const ctx = this.ensureContext();
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  setMuted(mute: boolean): void {
+    this.muted = mute;
+    localStorage.setItem(MUTE_KEY, String(mute));
+    if (this.jukeboxGain && this.ctx) {
+      this.jukeboxGain.gain.setTargetAtTime(
+        mute ? 0 : this.jukeboxVolume,
+        this.ctx.currentTime,
+        0.05
+      );
+    }
+  }
+
+  playSfx(name: SfxName): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+
+    switch (name) {
+      case 'footstep': {
+        this.tone(ctx, now, 110 + Math.random() * 25, 65, 0.045, 'triangle', 0.04);
+        break;
+      }
+      case 'chatPop': {
+        this.tone(ctx, now, 520, 760, 0.08, 'sine', 0.07);
+        break;
+      }
+      case 'sit': {
+        this.tone(ctx, now, 280, 190, 0.09, 'triangle', 0.07);
+        break;
+      }
+      case 'stand': {
+        this.tone(ctx, now, 210, 330, 0.08, 'triangle', 0.06);
+        break;
+      }
+      case 'coffeePour': {
+        // Gentle percolate/pour
+        for (let i = 0; i < 4; i++) {
+          this.tone(ctx, now + i * 0.07, 420 + i * 90, 480 + i * 90, 0.06, 'sine', 0.05);
+        }
+        break;
+      }
+      case 'emoteChime': {
+        this.tone(ctx, now, 523.25, 523.25, 0.09, 'triangle', 0.06);
+        this.tone(ctx, now + 0.07, 659.25, 659.25, 0.12, 'triangle', 0.06);
+        break;
+      }
+      case 'pingPongHit': {
+        this.tone(ctx, now, 720, 440, 0.05, 'square', 0.05);
+        break;
+      }
+      case 'dartThud': {
+        this.tone(ctx, now, 180, 70, 0.07, 'triangle', 0.09);
+        break;
+      }
+      case 'uiClick': {
+        this.tone(ctx, now, 620, 520, 0.035, 'sine', 0.04);
+        break;
+      }
+    }
+  }
+
+  private tone(
+    ctx: AudioContext,
+    startTime: number,
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    type: OscillatorType,
+    volume: number
+  ): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, startTime);
+    if (freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), startTime + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(volume, startTime + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.01);
+  }
+
+  startJukebox(trackIndex: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.stopJukebox();
+    this.jukeboxTrack = ((trackIndex % JUKEBOX_TRACKS.length) + JUKEBOX_TRACKS.length) % JUKEBOX_TRACKS.length;
+    this.jukeboxPlaying = true;
+    this.jukeboxStep = 0;
+
+    if (!this.jukeboxGain) {
+      this.jukeboxGain = ctx.createGain();
+      this.jukeboxGain.connect(ctx.destination);
+    }
+    this.jukeboxGain.gain.setValueAtTime(this.muted ? 0 : this.jukeboxVolume, ctx.currentTime);
+
+    const track = JUKEBOX_TRACKS[this.jukeboxTrack];
+    const stepMs = (60 / track.bpm / 2) * 1000; // eighth-note steps
+
+    const tick = () => {
+      if (!this.jukeboxPlaying || !this.ctx || !this.jukeboxGain) return;
+      const now = this.ctx.currentTime;
+      const stepInBar = this.jukeboxStep % 8;
+      const chordIdx = Math.floor(this.jukeboxStep / 8) % track.chords.length;
+      const chord = track.chords[chordIdx];
+
+      // Warm electric piano chord on beat 0
+      if (stepInBar === 0) {
+        for (const freq of chord) {
+          const osc = this.ctx.createOscillator();
+          const filter = this.ctx.createBiquadFilter();
+          const g = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, now);
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(900, now);
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(0.08, now + 0.04);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + (stepMs * 7.5) / 1000);
+          osc.connect(filter);
+          filter.connect(g);
+          g.connect(this.jukeboxGain);
+          osc.start(now);
+          osc.stop(now + (stepMs * 8) / 1000);
+        }
+      }
+
+      // Soft lo-fi kick on 0, 3, 4
+      if (stepInBar === 0 || stepInBar === 3 || stepInBar === 4) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(115, now);
+        osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+        g.gain.setValueAtTime(0.16, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+        osc.connect(g);
+        g.connect(this.jukeboxGain);
+        osc.start(now);
+        osc.stop(now + 0.14);
+      }
+
+      // Gentle snare/brush on 2 and 6
+      if (stepInBar === 2 || stepInBar === 6) {
+        this.playNoiseBurst(this.ctx, this.jukeboxGain, now, 0.06, 0.05, 1800);
+      }
+
+      // Soft hi-hat on odd steps
+      if (stepInBar % 2 === 1) {
+        this.playNoiseBurst(this.ctx, this.jukeboxGain, now, 0.025, 0.025, 5200);
+      }
+
+      this.jukeboxStep++;
+    };
+
+    tick();
+    this.jukeboxTimer = window.setInterval(tick, stepMs);
+  }
+
+  private playNoiseBurst(
+    ctx: AudioContext,
+    dest: AudioNode,
+    startTime: number,
+    duration: number,
+    volume: number,
+    cutoffHz: number
+  ): void {
+    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(cutoffHz, startTime);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(volume, startTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(dest);
+    src.start(startTime);
+  }
+
+  stopJukebox(): void {
+    this.jukeboxPlaying = false;
+    if (this.jukeboxTimer !== null) {
+      window.clearInterval(this.jukeboxTimer);
+      this.jukeboxTimer = null;
+    }
+  }
+
+  setJukeboxVolume(v: number): void {
+    this.jukeboxVolume = Math.max(0, Math.min(1, v));
+    if (this.jukeboxGain && this.ctx && !this.muted) {
+      this.jukeboxGain.gain.setTargetAtTime(this.jukeboxVolume, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  getJukeboxVolume(): number {
+    return this.jukeboxVolume;
+  }
+
+  isJukeboxPlaying(): boolean {
+    return this.jukeboxPlaying;
+  }
+
+  getJukeboxTrack(): number {
+    return this.jukeboxTrack;
+  }
+}
+
+export const soundEngine = new SoundEngine();

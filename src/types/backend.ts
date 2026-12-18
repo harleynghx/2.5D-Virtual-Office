@@ -1,0 +1,101 @@
+import type { AvatarConfig } from './avatar';
+import type {
+  DeskAssignment,
+  DeskCustomization,
+  OfficeLayout,
+} from './office';
+import type {
+  ChatMessage,
+  DartScore,
+  EmotePayload,
+  PresenceState,
+  VelocityPayload,
+  WalkTargetPayload,
+  WhiteboardBatchPayload,
+  WhiteboardSticky,
+  WhiteboardStroke,
+} from './realtime';
+
+export interface UserProfile {
+  id: string;
+  displayName: string;
+  roleTitle: string;
+  role: 'admin' | 'member';
+  avatar: AvatarConfig;
+}
+
+export interface AuthCredentials {
+  email: string;
+  password: string;
+  displayName?: string;
+  roleTitle?: string;
+  inviteCode?: string;
+  avatar?: AvatarConfig;
+}
+
+export interface OfficeSnapshot {
+  layout: OfficeLayout;
+  deskAssignments: DeskAssignment[];
+  deskCustomizations: Record<string, DeskCustomization>;
+  chatMessages: ChatMessage[];
+  whiteboardStrokes: WhiteboardStroke[];
+  whiteboardStickies: WhiteboardSticky[];
+  dartScores: DartScore[];
+}
+
+export interface OfficeEventHandlers {
+  onPresenceSync?: (peers: Record<string, PresenceState>) => void;
+  onWalkTarget?: (payload: WalkTargetPayload) => void;
+  onVelocityUpdate?: (payload: VelocityPayload) => void;
+  onEmote?: (payload: EmotePayload) => void;
+  onWhiteboardBatch?: (payload: WhiteboardBatchPayload) => void;
+  onWhiteboardCleared?: () => void;
+  onLayoutUpdated?: (layout: OfficeLayout) => void;
+  onDeskAssignmentsUpdated?: (assignments: DeskAssignment[]) => void;
+  onDeskCustomizationUpdated?: (customization: DeskCustomization) => void;
+  onChatMessage?: (message: ChatMessage) => void;
+  onWhiteboardStrokeSaved?: (stroke: WhiteboardStroke) => void;
+  onWhiteboardStickiesUpdated?: (stickies: WhiteboardSticky[]) => void;
+  onDartScoresUpdated?: (scores: DartScore[]) => void;
+  onJukeboxState?: (state: { playing: boolean; trackIndex: number; updatedBy: string }) => void;
+}
+
+export interface OfficeBackend {
+  readonly mode: 'demo' | 'supabase';
+
+  // Auth & Profile
+  restoreSession(): Promise<UserProfile | null>;
+  signInDemo(displayName: string, roleTitle: string, avatar: AvatarConfig): Promise<UserProfile>;
+  signInWithEmail(email: string, password: string): Promise<UserProfile>;
+  signUpWithEmail(creds: AuthCredentials): Promise<UserProfile>;
+  signOut(): Promise<void>;
+  updateProfile(patch: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'avatar'>>): Promise<UserProfile>;
+  setDemoRole?(role: 'admin' | 'member'): Promise<UserProfile>;
+
+  // Room Connection & Snapshot
+  connect(profile: UserProfile, initialPresence: PresenceState, handlers: OfficeEventHandlers): Promise<OfficeSnapshot>;
+  disconnect(): Promise<void>;
+
+  // Path 1: Ephemeral Presence
+  updatePresence(state: PresenceState): Promise<void>;
+
+  // Path 2: Throttled Broadcast Hot Path
+  broadcastWalkTarget(payload: WalkTargetPayload): void;
+  broadcastVelocity(payload: VelocityPayload): void;
+  broadcastEmote(payload: EmotePayload): void;
+  broadcastWhiteboardBatch(payload: WhiteboardBatchPayload): void;
+  broadcastJukeboxState(state: { playing: boolean; trackIndex: number; updatedBy: string }): void;
+
+  // Path 3: Persistent Cold Path
+  saveLayout(layout: OfficeLayout): Promise<void>;
+  resetLayout(defaultLayout: OfficeLayout): Promise<void>;
+  claimDesk(deskId: string, userId: string, ownerName: string): Promise<DeskAssignment[]>;
+  unclaimDesk(deskId: string): Promise<DeskAssignment[]>;
+  saveDeskCustomization(customization: DeskCustomization): Promise<DeskCustomization>;
+  sendChatMessage(msg: Omit<ChatMessage, 'id' | 'createdAt'>): Promise<ChatMessage>;
+  saveWhiteboardStroke(stroke: Omit<WhiteboardStroke, 'createdAt'>): Promise<void>;
+  clearWhiteboard(): Promise<void>;
+  upsertWhiteboardSticky(sticky: Omit<WhiteboardSticky, 'updatedAt'>): Promise<WhiteboardSticky[]>;
+  deleteWhiteboardSticky(stickyId: string): Promise<WhiteboardSticky[]>;
+  submitDartScore(score: number, playerName: string): Promise<DartScore[]>;
+}

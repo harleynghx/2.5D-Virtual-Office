@@ -1,0 +1,123 @@
+import type { Direction } from './avatar';
+
+export const TILE_SIZE = 32;
+
+export type TileType =
+  | 'floor_check'
+  | 'floor_wood'
+  | 'floor_carpet_blue'
+  | 'floor_carpet_amber'
+  | 'floor_kitchen'
+  | 'floor_lounge'
+  | 'wall_top'
+  | 'wall_front'
+  | 'window'
+  | 'divider_blue'
+  | 'divider_amber';
+
+export type FurnitureType =
+  | 'desk_slot'
+  | 'chair'
+  | 'conf_table'
+  | 'coffee_machine'
+  | 'vending_machine'
+  | 'water_cooler'
+  | 'kitchen_counter'
+  | 'sofa'
+  | 'bookshelf'
+  | 'plant'
+  | 'whiteboard'
+  | 'jukebox'
+  | 'ping_pong'
+  | 'dartboard'
+  | 'reception_desk'
+  | 'rug_lounge'
+  | 'rug_entry'
+  | 'cafe_table';
+
+export interface FurnitureItem {
+  id: string;
+  type: FurnitureType;
+  /** Grid tile X (top-left of base footprint) */
+  x: number;
+  /** Grid tile Y (top-left of base footprint) */
+  y: number;
+  /** Base collision footprint width in tiles */
+  w: number;
+  /** Base collision footprint height in tiles */
+  h: number;
+  /** Optional facing direction (chairs, sofas, desks) */
+  dir?: Direction;
+  /** Optional metadata e.g. desk label or chair seat role */
+  meta?: {
+    deskLabel?: string;
+    seatKind?: 'desk' | 'meeting' | 'lounge';
+    pairedDeskId?: string;
+    variant?: string;
+  };
+}
+
+export interface ZoneLabel {
+  id: string;
+  label: string;
+  x: number; // tile x
+  y: number; // tile y
+  color: string;
+}
+
+export interface OfficeLayout {
+  width: number;
+  height: number;
+  tiles: TileType[][];
+  furniture: FurnitureItem[];
+  zones: ZoneLabel[];
+  spawn: { x: number; y: number };
+}
+
+export type MonitorStyle = 'single' | 'dual' | 'ultrawide' | 'retro';
+export type LampStyle = 'none' | 'warm' | 'green' | 'neon';
+export type DeskPlantStyle = 'none' | 'succulent' | 'bonsai' | 'cactus';
+export type MugStyle = 'none' | 'coffee' | 'tea' | 'matcha';
+export type PlushieStyle = 'none' | 'duck' | 'cat' | 'sprout';
+
+export interface DeskCustomization {
+  deskId: string;
+  ownerId: string;
+  monitorStyle: MonitorStyle;
+  lampStyle: LampStyle;
+  plantStyle: DeskPlantStyle;
+  mugStyle: MugStyle;
+  plushieStyle: PlushieStyle;
+  chairColor: string;
+  rugColor: string;
+  stickyText: string;
+  stickyColor: string;
+  updatedAt: string;
+}
+
+export interface DeskAssignment {
+  deskId: string;
+  userId: string;
+  ownerName: string;
+  claimedAt: string;
+}
+
+export type LightingMode = 'day' | 'evening' | 'night';
+
+export const DEFAULT_DESK_CUSTOMIZATION = (
+  deskId: string,
+  ownerId: string
+): DeskCustomization => ({
+  deskId,
+  ownerId,
+  monitorStyle: 'dual',
+  lampStyle: 'warm',
+  plantStyle: 'succulent',
+  mugStyle: 'coffee',
+  plushieStyle: 'none',
+  chairColor: '#3b82f6',
+  rugColor: 'none',
+  stickyText: '',
+  stickyColor: '#fef08a',
+  updatedAt: new Date().toISOString(),
+});

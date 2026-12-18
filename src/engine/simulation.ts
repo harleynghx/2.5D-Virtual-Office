@@ -1,0 +1,372 @@
+import type {
+  AvatarConfig,
+  Direction,
+  EmoteId,
+  HeldItem,
+  UserStatus,
+} from '../types/avatar';
+import { TILE_SIZE, type FurnitureItem, type OfficeLayout } from '../types/office';
+import type {
+  PresenceState,
+  VelocityPayload,
+  WalkTargetPayload,
+} from '../types/realtime';
+import { findPath, getChairAtTile, isTileSolid, type TilePoint } from './pathfinding';
+
+export interface SimPlayer {
+  userId: string;
+  displayName: string;
+  roleTitle: string;
+  role: 'admin' | 'member';
+  avatar: AvatarConfig;
+  status: UserStatus;
+  customStatus: string;
+  heldItem: HeldItem;
+  x: number; // world px (center of foot anchor)
+  y: number; // world px (foot anchor)
+  vx: number;
+  vy: number;
+  dir: Direction;
+  sittingChairId: string | null;
+  activeEmote: EmoteId | null;
+  emoteExpiresAt: number | null;
+  walkAnimTime: number;
+  isMoving: boolean;
+  path: TilePoint[];
+  targetX: number | null;
+  targetY: number | null;
+  lastSeq: number;
+  speechText: string | null;
+  speechExpiresAt: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  kind: 'confetti' | 'steam' | 'note';
+  label?: string;
+}
+
+export const PLAYER_SPEED = 128; // px / sec (4 tiles/sec)
+
+export function tileCenterPx(tx: number, ty: number): { x: number; y: number } {
+  return {
+    x: tx * TILE_SIZE + TILE_SIZE / 2,
+    y: ty * TILE_SIZE + TILE_SIZE * 0.72,
+  };
+}
+
+export function pxToTile(x: number, y: number): { tx: number; ty: number } {
+  return {
+    tx: Math.floor(x / TILE_SIZE),
+    ty: Math.floor(y / TILE_SIZE),
+  };
+}
+
+export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
+  return {
+    userId: p.userId,
+    displayName: p.displayName,
+    roleTitle: p.roleTitle,
+    role: p.role,
+    avatar: p.avatar,
+    status: p.status,
+    customStatus: p.customStatus,
+    heldItem: p.heldItem,
+    x: p.x,
+    y: p.y,
+    vx: 0,
+    vy: 0,
+    dir: p.dir,
+    sittingChairId: p.sittingChairId,
+    activeEmote: p.activeEmote,
+    emoteExpiresAt: null,
+    walkAnimTime: 0,
+    isMoving: false,
+    path: [],
+    targetX: null,
+    targetY: null,
+    lastSeq: 0,
+    speechText: null,
+    speechExpiresAt: 0,
+  };
+}
+
+function canOccupyPoint(layout: OfficeLayout, px: number, py: number): boolean {
+  const halfW = 7;
+  const footTop = -6;
+  const footBottom = 2;
+  const corners = [
+    [px - halfW, py + footTop],
+    [px + halfW, py + footTop],
+    [px - halfW, py + footBottom],
+    [px + halfW, py + footBottom],
+  ];
+  for (const [cx, cy] of corners) {
+    const tx = Math.floor(cx / TILE_SIZE);
+    const ty = Math.floor(cy / TILE_SIZE);
+    if (isTileSolid(layout, tx, ty, { allowChairTiles: true })) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function stepLocalPlayer(
+  player: SimPlayer,
+  layout: OfficeLayout,
+  inputVx: number,
+  inputVy: number,
+  dt: number,
+  now: number
+): {
+  moved: boolean;
+  stoodUp: boolean;
+  arrivedTile: TilePoint | null;
+} {
+  let stoodUp = false;
+  let arrivedTile: TilePoint | null = null;
+
+  if (player.emoteExpiresAt && now >= player.emoteExpiresAt) {
+    player.activeEmote = null;
+    player.emoteExpiresAt = null;
+  }
+
+  let vx = inputVx;
+  let vy = inputVy;
+
+  // Keyboard overrides click-to-walk path
+  if (vx !== 0 || vy !== 0) {
+    player.path = [];
+    if (player.sittingChairId) {
+      player.sittingChairId = null;
+      stoodUp = true;
+    }
+    if (player.activeEmote === 'dance') {
+      player.activeEmote = null;
+      player.emoteExpiresAt = null;
+    }
+    const len = Math.hypot(vx, vy);
+    vx = (vx / len) * PLAYER_SPEED;
+    vy = (vy / len) * PLAYER_SPEED;
+  } else if (player.path.length > 0) {
+    if (player.sittingChairId) {
+      player.sittingChairId = null;
+      stoodUp = true;
+    }
+    if (player.activeEmote === 'dance') {
+      player.activeEmote = null;
+      player.emoteExpiresAt = null;
+    }
+    const next = player.path[0];
+    const dest = tileCenterPx(next.x, next.y);
+    const dx = dest.x - player.x;
+    const dy = dest.y - player.y;
+    const dist = Math.hypot(dx, dy);
+    const stepDist = PLAYER_SPEED * dt;
+
+    if (dist <= stepDist) {
+      player.x = dest.x;
+      player.y = dest.y;
+      player.path.shift();
+      if (player.path.length === 0) {
+        arrivedTile = next;
+      }
+      vx = 0;
+      vy = 0;
+    } else {
+      vx = (dx / dist) * PLAYER_SPEED;
+      vy = (dy / dist) * PLAYER_SPEED;
+    }
+  }
+
+  player.vx = vx;
+  player.vy = vy;
+
+  const isMoving = vx !== 0 || vy !== 0 || player.path.length > 0;
+  player.isMoving = isMoving;
+
+  if (vx !== 0 || vy !== 0) {
+    if (Math.abs(vx) > Math.abs(vy)) {
+      player.dir = vx < 0 ? 'left' : 'right';
+    } else {
+      player.dir = vy < 0 ? 'up' : 'down';
+    }
+
+    const nextX = player.x + vx * dt;
+    if (canOccupyPoint(layout, nextX, player.y)) {
+      player.x = nextX;
+    }
+    const nextY = player.y + vy * dt;
+    if (canOccupyPoint(layout, player.x, nextY)) {
+      player.y = nextY;
+    }
+    player.walkAnimTime += dt;
+  }
+
+  if (player.speechText && now >= player.speechExpiresAt) {
+    player.speechText = null;
+  }
+
+  return { moved: isMoving, stoodUp, arrivedTile };
+}
+
+export function applyRemoteWalkTarget(
+  remote: SimPlayer,
+  layout: OfficeLayout,
+  payload: WalkTargetPayload
+): void {
+  remote.x = payload.fromX;
+  remote.y = payload.fromY;
+  remote.vx = 0;
+  remote.vy = 0;
+  remote.targetX = null;
+  remote.targetY = null;
+  remote.sittingChairId = null;
+  if (remote.activeEmote === 'dance') {
+    remote.activeEmote = null;
+  }
+  const start = pxToTile(payload.fromX, payload.fromY);
+  remote.path = findPath(layout, start.tx, start.ty, payload.toTileX, payload.toTileY);
+}
+
+export function applyRemoteVelocity(
+  remote: SimPlayer,
+  payload: VelocityPayload
+): void {
+  if (payload.seq < remote.lastSeq) return;
+  remote.lastSeq = payload.seq;
+  remote.path = [];
+  remote.vx = payload.vx;
+  remote.vy = payload.vy;
+  remote.dir = payload.dir;
+  remote.sittingChairId = payload.sittingChairId;
+  remote.targetX = payload.x;
+  remote.targetY = payload.y;
+  if (payload.vx !== 0 || payload.vy !== 0) {
+    if (remote.activeEmote === 'dance') remote.activeEmote = null;
+  }
+}
+
+export function stepRemotePlayer(
+  remote: SimPlayer,
+  layout: OfficeLayout,
+  dt: number,
+  now: number
+): void {
+  if (remote.emoteExpiresAt && now >= remote.emoteExpiresAt) {
+    remote.activeEmote = null;
+    remote.emoteExpiresAt = null;
+  }
+  if (remote.speechText && now >= remote.speechExpiresAt) {
+    remote.speechText = null;
+  }
+
+  if (remote.path.length > 0) {
+    const next = remote.path[0];
+    const dest = tileCenterPx(next.x, next.y);
+    const dx = dest.x - remote.x;
+    const dy = dest.y - remote.y;
+    const dist = Math.hypot(dx, dy);
+    const stepDist = PLAYER_SPEED * dt;
+
+    if (Math.abs(dx) > Math.abs(dy)) {
+      remote.dir = dx < 0 ? 'left' : 'right';
+    } else if (dy !== 0) {
+      remote.dir = dy < 0 ? 'up' : 'down';
+    }
+
+    if (dist <= stepDist) {
+      remote.x = dest.x;
+      remote.y = dest.y;
+      remote.path.shift();
+      if (remote.path.length === 0) {
+        const chair = getChairAtTile(layout, next.x, next.y);
+        if (chair) {
+          remote.sittingChairId = chair.id;
+          remote.dir = chair.dir ?? 'up';
+        }
+      }
+    } else {
+      remote.x += (dx / dist) * stepDist;
+      remote.y += (dy / dist) * stepDist;
+    }
+    remote.isMoving = true;
+    remote.walkAnimTime += dt;
+    return;
+  }
+
+  const movingByVel = remote.vx !== 0 || remote.vy !== 0;
+  if (movingByVel) {
+    const nx = remote.x + remote.vx * dt;
+    if (canOccupyPoint(layout, nx, remote.y)) remote.x = nx;
+    const ny = remote.y + remote.vy * dt;
+    if (canOccupyPoint(layout, remote.x, ny)) remote.y = ny;
+    remote.walkAnimTime += dt;
+  }
+
+  // Smooth exponential correction toward 2Hz heartbeat position
+  if (remote.targetX !== null && remote.targetY !== null) {
+    const dx = remote.targetX - remote.x;
+    const dy = remote.targetY - remote.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 96) {
+      remote.x = remote.targetX;
+      remote.y = remote.targetY;
+      remote.targetX = null;
+      remote.targetY = null;
+    } else if (dist > 1) {
+      const alpha = 1 - Math.exp(-10 * dt);
+      remote.x += dx * alpha;
+      remote.y += dy * alpha;
+    } else {
+      remote.x = remote.targetX;
+      remote.y = remote.targetY;
+      remote.targetX = null;
+      remote.targetY = null;
+    }
+  }
+
+  remote.isMoving = movingByVel;
+}
+
+export function findNearestInteractiveFurniture(
+  layout: OfficeLayout,
+  px: number,
+  py: number,
+  maxDistTiles = 1.65
+): FurnitureItem | null {
+  const { tx, ty } = pxToTile(px, py);
+  const interactiveTypes = new Set([
+    'chair',
+    'desk_slot',
+    'coffee_machine',
+    'vending_machine',
+    'water_cooler',
+    'whiteboard',
+    'jukebox',
+    'ping_pong',
+    'dartboard',
+    'sofa',
+  ]);
+
+  let best: FurnitureItem | null = null;
+  let bestDist = Infinity;
+
+  for (const item of layout.furniture) {
+    if (!interactiveTypes.has(item.type)) continue;
+    const cx = Math.max(item.x, Math.min(tx, item.x + item.w - 1));
+    const cy = Math.max(item.y, Math.min(ty, item.y + item.h - 1));
+    const dist = Math.hypot(tx - cx, ty - cy);
+    if (dist <= maxDistTiles && dist < bestDist) {
+      bestDist = dist;
+      best = item;
+    }
+  }
+  return best;
+}

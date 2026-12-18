@@ -1,0 +1,226 @@
+import React from 'react';
+import { FURNITURE_SPECS } from '../data/defaultOffice';
+import type { FurnitureType, TileType } from '../types/office';
+
+export type AdminToolMode =
+  | { kind: 'place_tile'; tile: TileType }
+  | { kind: 'place_furniture'; furniture: FurnitureType }
+  | { kind: 'move' }
+  | { kind: 'delete' }
+  | { kind: 'zone'; label: string; color: string };
+
+interface AdminLayoutPanelProps {
+  tool: AdminToolMode;
+  onChangeTool: (tool: AdminToolMode) => void;
+  movingId: string | null;
+  dirty: boolean;
+  saving: boolean;
+  onSave: () => void;
+  onReset: () => void;
+  onClose: () => void;
+}
+
+const TILE_CHOICES: { id: TileType; label: string }[] = [
+  { id: 'floor_check', label: 'Check Floor' },
+  { id: 'floor_wood', label: 'Wood Planks' },
+  { id: 'floor_lounge', label: 'Lounge Parquet' },
+  { id: 'floor_kitchen', label: 'Kitchen Tile' },
+  { id: 'floor_carpet_blue', label: 'Blue Carpet' },
+  { id: 'floor_carpet_amber', label: 'Amber Carpet' },
+  { id: 'divider_blue', label: 'Blue Divider' },
+  { id: 'divider_amber', label: 'Amber Divider' },
+  { id: 'wall_front', label: 'Wall Front' },
+  { id: 'window', label: 'Window' },
+  { id: 'wall_top', label: 'Wall Block' },
+];
+
+const FURNITURE_CHOICES: FurnitureType[] = [
+  'desk_slot',
+  'chair',
+  'conf_table',
+  'sofa',
+  'bookshelf',
+  'plant',
+  'coffee_machine',
+  'vending_machine',
+  'water_cooler',
+  'kitchen_counter',
+  'cafe_table',
+  'whiteboard',
+  'jukebox',
+  'ping_pong',
+  'dartboard',
+  'reception_desk',
+  'rug_lounge',
+  'rug_entry',
+];
+
+export const AdminLayoutPanel: React.FC<AdminLayoutPanelProps> = ({
+  tool,
+  onChangeTool,
+  movingId,
+  dirty,
+  saving,
+  onSave,
+  onReset,
+  onClose,
+}) => {
+  const [zoneName, setZoneName] = React.useState('QUIET ZONE');
+  const [zoneColor, setZoneColor] = React.useState('#38bdf8');
+
+  return (
+    <div className="fixed top-3 left-3 z-30 w-72 bg-[#161b26]/95 border-2 border-amber-500/60 rounded-lg shadow-2xl overflow-hidden">
+      <div className="px-3.5 py-2.5 bg-[#1e2536] border-b border-slate-700 flex items-center justify-between">
+        <div>
+          <div className="font-pixel text-xs font-bold text-amber-300">
+            ADMIN OFFICE EDITOR
+          </div>
+          <div className="text-[10px] text-slate-400">
+            Click canvas to apply tool
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-[10px] font-pixel px-2 py-1 rounded bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+        >
+          DONE
+        </button>
+      </div>
+
+      <div className="p-3 space-y-3 max-h-[70vh] overflow-y-auto">
+        {/* Action Mode */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChangeTool({ kind: 'move' })}
+            className={`py-1.5 rounded text-xs font-pixel border cursor-pointer ${
+              tool.kind === 'move'
+                ? 'bg-sky-500 text-slate-950 border-sky-400 font-bold'
+                : 'bg-[#11151f] border-slate-700 text-slate-200'
+            }`}
+          >
+            {movingId ? 'CLICK TARGET...' : 'MOVE ITEM'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTool({ kind: 'delete' })}
+            className={`py-1.5 rounded text-xs font-pixel border cursor-pointer ${
+              tool.kind === 'delete'
+                ? 'bg-red-500 text-white border-red-400 font-bold'
+                : 'bg-[#11151f] border-slate-700 text-red-300'
+            }`}
+          >
+            DELETE ITEM
+          </button>
+        </div>
+
+        {/* Floors & Walls */}
+        <div>
+          <div className="text-[10px] font-pixel text-slate-400 mb-1.5">
+            PLACE FLOOR / WALL / DIVIDER
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {TILE_CHOICES.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onChangeTool({ kind: 'place_tile', tile: t.id })}
+                className={`px-2 py-1 rounded text-[11px] text-left border cursor-pointer ${
+                  tool.kind === 'place_tile' && tool.tile === t.id
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                    : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Furniture & Desk Slots */}
+        <div>
+          <div className="text-[10px] font-pixel text-slate-400 mb-1.5">
+            PLACE FURNITURE & DESK SLOTS
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {FURNITURE_CHOICES.map((ft) => (
+              <button
+                key={ft}
+                type="button"
+                onClick={() => onChangeTool({ kind: 'place_furniture', furniture: ft })}
+                className={`px-2 py-1 rounded text-[11px] text-left border truncate cursor-pointer ${
+                  tool.kind === 'place_furniture' && tool.furniture === ft
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                    : 'bg-[#11151f] border-slate-800 text-slate-300 hover:bg-slate-800'
+                }`}
+                title={FURNITURE_SPECS[ft].label}
+              >
+                {FURNITURE_SPECS[ft].label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Zone Labels */}
+        <div className="pt-2 border-t border-slate-800 space-y-1.5">
+          <div className="text-[10px] font-pixel text-slate-400">
+            PLACE ZONE SIGN
+          </div>
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              maxLength={18}
+              value={zoneName}
+              onChange={(e) => setZoneName(e.target.value.toUpperCase())}
+              className="flex-1 bg-[#11151f] border border-slate-700 rounded px-2 py-1 text-xs text-white"
+            />
+            <input
+              type="color"
+              value={zoneColor}
+              onChange={(e) => setZoneColor(e.target.value)}
+              className="w-8 h-7 bg-transparent border border-slate-700 rounded cursor-pointer"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onChangeTool({ kind: 'zone', label: zoneName || 'ZONE', color: zoneColor })
+            }
+            className={`w-full py-1 rounded text-[11px] font-pixel border cursor-pointer ${
+              tool.kind === 'zone'
+                ? 'bg-purple-500/25 border-purple-400 text-purple-200'
+                : 'bg-[#11151f] border-slate-700 text-slate-300'
+            }`}
+          >
+            CLICK MAP TO PLACE ZONE
+          </button>
+        </div>
+      </div>
+
+      {/* Save / Reset Footer */}
+      <div className="px-3 py-2.5 bg-[#121620] border-t border-slate-800 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onReset}
+          className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-pixel text-slate-300 cursor-pointer"
+        >
+          RESET DEFAULT
+        </button>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onSave}
+          className={`px-3.5 py-1.5 rounded text-[11px] font-pixel font-bold cursor-pointer ${
+            dirty
+              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+          }`}
+        >
+          {saving ? 'SAVING...' : dirty ? 'SAVE LAYOUT*' : 'SAVED'}
+        </button>
+      </div>
+    </div>
+  );
+};
