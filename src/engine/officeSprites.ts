@@ -721,6 +721,41 @@ function buildFurniture(): Record<string, SpriteSurface> {
     return s;
   })();
 
+  // Low wooden 2-door storage Cabinet / credenza (64x38)
+  map.cabinet = (() => {
+    const s = createSurface(64, 38);
+    const ctx = get2DContext(s);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15,23,42,0.24)';
+    ctx.fillRect(4, 33, 56, 4);
+    // Short dark-wood legs
+    ctx.fillStyle = '#3f2512';
+    ctx.fillRect(6, 31, 4, 4);
+    ctx.fillRect(54, 31, 4, 4);
+    // Main wooden body
+    ctx.fillStyle = '#854d27';
+    ctx.fillRect(4, 10, 56, 22);
+    // Light-oak beveled top
+    ctx.fillStyle = '#c89158';
+    ctx.fillRect(3, 6, 58, 6);
+    ctx.fillStyle = '#dfb27e';
+    ctx.fillRect(4, 6, 56, 2);
+    // Two recessed doors + center seam
+    ctx.fillStyle = '#a66b3a';
+    ctx.fillRect(7, 13, 24, 17);
+    ctx.fillRect(33, 13, 24, 17);
+    ctx.fillStyle = '#5c3317';
+    ctx.fillRect(31, 13, 2, 17);
+    // Two handles with warm highlight
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(28, 19, 2, 5);
+    ctx.fillRect(34, 19, 2, 5);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(28, 20, 1, 3);
+    ctx.fillRect(35, 20, 1, 3);
+    return s;
+  })();
+
   // Potted Plant (32x42)
   map.plant = compilePixelGrid({
     scale: 2,

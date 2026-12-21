@@ -620,6 +620,27 @@ export function getFurnitureStack(
         }
         return m;
       });
+    case 'cabinet':
+      return getOrBake('furn:cabinet', () => {
+        const m = new VoxelModel(60, 24, 22);
+        // 4 short dark legs
+        m.box(4, 4, 0, 3, 3, 3, '#3f2512');
+        m.box(53, 4, 0, 3, 3, 3, '#3f2512');
+        m.box(4, 17, 0, 3, 3, 3, '#3f2512');
+        m.box(53, 17, 0, 3, 3, 3, '#3f2512');
+        // Main wooden body
+        m.box(3, 3, 3, 54, 18, 16, '#854d27');
+        // Light-oak overhanging top slab
+        m.box(2, 2, 19, 56, 20, 2, '#c89158');
+        m.box(3, 3, 21, 54, 18, 1, '#dfb27e');
+        // Two front doors + center seam + handles
+        m.box(5, 20, 5, 24, 2, 12, '#a66b3a');
+        m.box(31, 20, 5, 24, 2, 12, '#a66b3a');
+        m.box(29, 20, 5, 2, 2, 12, '#5c3317');
+        m.box(26, 21, 9, 2, 2, 5, '#334155');
+        m.box(32, 21, 9, 2, 2, 5, '#334155');
+        return m;
+      });
     case 'plant':
       return getOrBake('furn:plant', () => {
         const m = new VoxelModel(24, 24, 34);

@@ -137,6 +137,7 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
     case 'sofa':
     case 'reception_desk':
     case 'coffee_machine':
+    case 'cabinet':
       return -4;
     case 'bookshelf':
       return -16;

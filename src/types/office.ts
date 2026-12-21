@@ -32,6 +32,7 @@ export type FurnitureType =
   | 'sofa'
   | 'bookshelf'
   | 'shelf'
+  | 'cabinet'
   | 'plant'
   | 'whiteboard'
   | 'jukebox'
