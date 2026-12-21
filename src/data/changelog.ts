@@ -12,9 +12,20 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.14.0';
+export const CURRENT_VERSION = 'v1.14.1';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.14.1',
+    date: '2026-12-21',
+    title: 'Visual Superhero Skin Previews',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Replaced text-only Hero Skin buttons and dropdowns with crisp pixel-art character preview cards in both Pixel Avatar Studio and Roles & Access Control.',
+      },
+    ],
+  },
   {
     version: 'v1.14.0',
     date: '2026-12-21',

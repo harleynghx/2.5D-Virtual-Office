@@ -1,5 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { AVATAR_SKIN_META, type AvatarSkin } from '../types/avatar';
+import React, { useEffect, useMemo, useState } from 'react';
+import { getAvatarPreviewUrl } from '../engine/avatarSprites';
+import {
+  AVATAR_SKIN_META,
+  DEFAULT_AVATAR_CONFIG,
+  type AvatarSkin,
+} from '../types/avatar';
 import { isOwnerRole, type UserProfile, type UserRole } from '../types/backend';
 
 interface RoleManagerModalProps {
@@ -38,6 +43,18 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
 
   const canManageRoles = isOwnerRole(currentUser.role);
+
+  const heroSkinThumbs = useMemo(() => {
+    const ids: Exclude<AvatarSkin, 'none'>[] = [
+      'captain_america',
+      'spider_man',
+      'hulk',
+      'batman',
+    ];
+    return Object.fromEntries(
+      ids.map((sid) => [sid, getAvatarPreviewUrl({ ...DEFAULT_AVATAR_CONFIG, skin: sid })])
+    ) as Record<Exclude<AvatarSkin, 'none'>, string>;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -224,6 +241,15 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                           }`}
                           title={isOnline ? 'Online' : 'Offline'}
                         />
+                        <div className="w-8 h-10 rounded bg-[#1a2030] border border-slate-700/80 flex items-center justify-center shrink-0 overflow-hidden">
+                          <img
+                            src={getAvatarPreviewUrl(p.avatar)}
+                            alt={p.displayName}
+                            draggable={false}
+                            className="w-7 h-9 object-contain pointer-events-none"
+                            style={{ imageRendering: 'pixelated' }}
+                          />
+                        </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-semibold text-white truncate">
@@ -257,21 +283,42 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
 
                       <div className="flex items-center gap-2 shrink-0">
                         {canManageRoles && (
-                          <select
-                            aria-label={`Skin for ${p.displayName}`}
-                            disabled={updatingId === p.id}
-                            value={p.avatar.skin ?? 'none'}
-                            onChange={(e) =>
-                              handleSkinChange(p.id, e.target.value as AvatarSkin)
-                            }
-                            className="bg-[#1a2030] border border-slate-700 rounded px-2 py-1 text-[11px] font-pixel text-amber-200 focus:outline-none focus:border-amber-400 cursor-pointer disabled:opacity-50"
-                          >
-                            {(Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).map((sid) => (
-                              <option key={sid} value={sid}>
-                                {sid === 'none' ? 'NO SKIN' : AVATAR_SKIN_META[sid].label.toUpperCase()}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="flex items-center gap-1">
+                            {(Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).map((sid) => {
+                              const currentSkin = p.avatar.skin ?? 'none';
+                              const active = currentSkin === sid;
+                              const src =
+                                sid === 'none'
+                                  ? getAvatarPreviewUrl({ ...p.avatar, skin: 'none' })
+                                  : heroSkinThumbs[sid];
+                              return (
+                                <button
+                                  key={sid}
+                                  type="button"
+                                  disabled={updatingId === p.id}
+                                  onClick={() => handleSkinChange(p.id, sid)}
+                                  title={
+                                    sid === 'none'
+                                      ? 'Default Avatar'
+                                      : `Assign ${AVATAR_SKIN_META[sid].label}`
+                                  }
+                                  className={`w-8 h-9 rounded border flex items-center justify-center cursor-pointer transition disabled:opacity-40 ${
+                                    active
+                                      ? 'border-amber-400 bg-amber-500/20 ring-1 ring-amber-400/50'
+                                      : 'border-slate-700 bg-[#1a2030] hover:border-amber-400/60'
+                                  }`}
+                                >
+                                  <img
+                                    src={src}
+                                    alt={AVATAR_SKIN_META[sid].label}
+                                    draggable={false}
+                                    className="w-6 h-8 object-contain pointer-events-none"
+                                    style={{ imageRendering: 'pixelated' }}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
 
                         {canManageRoles && !rowIsOwner && !isSelf ? (

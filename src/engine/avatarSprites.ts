@@ -766,3 +766,29 @@ export function getAvatarSpriteSet(cfg: AvatarConfig): AvatarSpriteSet {
   avatarCache.set(key, set);
   return set;
 }
+
+const previewUrlCache = new Map<string, string>();
+
+export function getAvatarPreviewUrl(cfg: AvatarConfig, dir: Direction = 'down'): string {
+  const key = `${hashAvatar(cfg)}:${dir}`;
+  const hit = previewUrlCache.get(key);
+  if (hit) return hit;
+
+  const set = getAvatarSpriteSet(cfg);
+  const frame = set.frames[`${dir}_idle`];
+  const c = document.createElement('canvas');
+  c.width = 48;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(frame as CanvasImageSource, 0, 0, 48, 64);
+  }
+  const url = c.toDataURL();
+  if (previewUrlCache.size > 120) {
+    const first = previewUrlCache.keys().next().value;
+    if (first) previewUrlCache.delete(first);
+  }
+  previewUrlCache.set(key, url);
+  return url;
+}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getAvatarSpriteSet } from '../engine/avatarSprites';
+import { getAvatarPreviewUrl, getAvatarSpriteSet } from '../engine/avatarSprites';
 import {
   AVATAR_SKIN_META,
   HAIR_COLORS,
@@ -181,25 +181,36 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
               </div>
 
               {isOwnerRole(profile.role) && (
-                <div className="bg-[#11151f] border border-amber-500/35 rounded p-2.5 space-y-1.5">
+                <div className="bg-[#11151f] border border-amber-500/35 rounded p-2.5 space-y-2">
                   <span className="block text-[10px] font-pixel text-amber-300">
                     HERO SKINS (OWNER ONLY)
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-5 gap-1.5">
                     {(Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).map((sid) => {
                       const active = (avatar.skin ?? 'none') === sid;
+                      const previewSrc = getAvatarPreviewUrl({ ...avatar, skin: sid });
                       return (
                         <button
                           key={sid}
                           type="button"
                           onClick={() => setAvatar((a) => ({ ...a, skin: sid }))}
-                          className={`px-2.5 py-1 rounded text-[11px] font-pixel cursor-pointer border ${
+                          title={AVATAR_SKIN_META[sid].label}
+                          className={`flex flex-col items-center gap-1 p-1.5 rounded border cursor-pointer transition ${
                             active
-                              ? 'bg-amber-400 border-amber-200 text-slate-950 font-bold'
-                              : 'bg-[#1a2030] border-slate-700 text-slate-200 hover:border-amber-400/60'
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-200 ring-1 ring-amber-400/50'
+                              : 'bg-[#1a2030] border-slate-700 text-slate-300 hover:border-amber-400/60'
                           }`}
                         >
-                          {AVATAR_SKIN_META[sid].label}
+                          <img
+                            src={previewSrc}
+                            alt={AVATAR_SKIN_META[sid].label}
+                            draggable={false}
+                            className="w-10 h-13 object-contain pointer-events-none"
+                            style={{ imageRendering: 'pixelated' }}
+                          />
+                          <span className="text-[9px] font-pixel leading-tight truncate w-full text-center">
+                            {sid === 'none' ? 'Default' : AVATAR_SKIN_META[sid].shortLabel}
+                          </span>
                         </button>
                       );
                     })}
