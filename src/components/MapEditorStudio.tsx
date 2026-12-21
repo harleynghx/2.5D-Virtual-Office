@@ -10,6 +10,7 @@ import {
 import {
   computeFitScale,
   fitCameraToOffice,
+  projectWorld,
   rotateCamera,
   screenDeltaToWorld,
   stepCamera,
@@ -89,7 +90,7 @@ const MODE_BUTTONS: { id: StudioMode; label: string; keyHint: string }[] = [
   { id: 'rect_fill', label: 'RECT FILL', keyHint: 'G' },
   { id: 'wall_box', label: 'WALL BOX', keyHint: 'W' },
   { id: 'rotate', label: 'ROTATE', keyHint: 'R' },
-  { id: 'delete', label: 'DELETE', keyHint: 'DEL' },
+  { id: 'delete', label: 'DELETE', keyHint: 'X' },
   { id: 'spawn', label: 'SPAWN', keyHint: '' },
   { id: 'zone', label: 'ZONE', keyHint: '' },
 ];
@@ -150,6 +151,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   // Live refs for 60fps canvas loop & event handlers
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const floatingBarRef = useRef<HTMLDivElement | null>(null);
   const draftRef = useRef<OfficeLayout>(draft);
   draftRef.current = draft;
   const undoRef = useRef<OfficeLayout[]>(undoStack);
@@ -211,6 +213,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     | null
     | { kind: 'pan'; lastX: number; lastY: number }
     | {
+        kind: 'right_pan_or_delete';
+        startX: number;
+        startY: number;
+        lastX: number;
+        lastY: number;
+        panned: boolean;
+      }
+    | {
         kind: 'move_furniture';
         id: string;
         offX: number;
@@ -219,8 +229,40 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         moved: boolean;
       }
     | { kind: 'brush'; before: OfficeLayout; changed: boolean }
+    | { kind: 'erase'; before: OfficeLayout; erasedCount: number; lastLabel: string }
     | { kind: 'rect'; x0: number; y0: number; rectKind: 'fill' | 'box' }
   >(null);
+
+  const eraseTopAt = useCallback(
+    (
+      layout: OfficeLayout,
+      fx: number,
+      fy: number,
+      tx: number,
+      ty: number
+    ): { next: OfficeLayout; removedLabel: string; removedId?: string } | null => {
+      const hit = findTopFurnitureAt(layout, fx, fy);
+      if (hit) {
+        const next = cloneLayout(layout);
+        next.furniture = next.furniture.filter((f) => f.id !== hit.id);
+        return {
+          next,
+          removedLabel: FURNITURE_SPECS[hit.type].label,
+          removedId: hit.id,
+        };
+      }
+      const zIdx = layout.zones.findIndex(
+        (z) => Math.abs(z.x - tx) <= 1 && Math.abs(z.y - ty) <= 1
+      );
+      if (zIdx >= 0) {
+        const next = cloneLayout(layout);
+        const [removed] = next.zones.splice(zIdx, 1);
+        return { next, removedLabel: `zone "${removed.label}"` };
+      }
+      return null;
+    },
+    []
+  );
 
   const flashStatus = useCallback((msg: string) => {
     setStatusMsg(msg);
@@ -470,6 +512,22 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     flashStatus(`Resized map to ${width}×${height}`);
   }, [commitLayout, fitView, flashStatus, heightInput, widthInput]);
 
+  const handleClearObjects = useCallback(() => {
+    if (draftRef.current.furniture.length === 0) return;
+    if (
+      !window.confirm(
+        'Remove all placed objects? Floor and walls stay intact. (Undoable with Ctrl+Z)'
+      )
+    ) {
+      return;
+    }
+    const next = { ...cloneLayout(draftRef.current), furniture: [] };
+    commitLayout(next);
+    setSelectedId(null);
+    soundEngine.playSfx('uiClick');
+    flashStatus('Cleared all objects');
+  }, [commitLayout, flashStatus]);
+
   const handleEmptyRoom = useCallback(() => {
     if (!window.confirm('Replace the current draft with an empty room shell? (Undoable with Ctrl+Z)')) {
       return;
@@ -613,6 +671,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 showSpawn: true,
                 rectPreview: rectPreviewRef.current,
                 selectedId: selectedIdRef.current,
+                dangerHoverId:
+                  curMode === 'delete'
+                    ? findTopFurnitureAt(draftRef.current, hover.fx, hover.fy)?.id ?? null
+                    : null,
                 hoverTileX: hover.tx,
                 hoverTileY: hover.ty,
                 w: 1,
@@ -643,6 +705,31 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             particles: [],
             editorPreview,
           });
+
+          const bar = floatingBarRef.current;
+          if (bar) {
+            const selId = selectedIdRef.current;
+            const sel =
+              selId && !preview25DRef.current
+                ? draftRef.current.furniture.find((f) => f.id === selId) ?? null
+                : null;
+            if (sel) {
+              const p = projectWorld(
+                (sel.x + sel.w / 2) * TILE_SIZE,
+                sel.y * TILE_SIZE,
+                0,
+                cameraRef.current,
+                rect.width,
+                rect.height
+              );
+              const cx = Math.max(76, Math.min(rect.width - 76, p.sx));
+              const cy = Math.max(44, Math.min(rect.height - 12, p.sy));
+              bar.style.display = 'flex';
+              bar.style.transform = `translate3d(${Math.round(cx)}px, ${Math.round(cy - 8)}px, 0) translate(-50%, -100%)`;
+            } else {
+              bar.style.display = 'none';
+            }
+          }
         }
       }
 
@@ -747,6 +834,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           if (!activeTileRef.current.startsWith('wall_') && !activeTileRef.current.startsWith('divider_') && activeTileRef.current !== 'window') {
             setActiveTile('wall_top');
           }
+        } else if (key === '5' || key === 'x') {
+          setMode('delete');
         }
       }
     };
@@ -815,7 +904,23 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       target.setPointerCapture(e.pointerId);
       const pt = updateHover(e.clientX, e.clientY);
 
-      if (e.button === 1 || e.button === 2 || spaceHeldRef.current || preview25DRef.current) {
+      if (e.button === 2 && !preview25DRef.current) {
+        dragStateRef.current = {
+          kind: 'right_pan_or_delete',
+          startX: e.clientX,
+          startY: e.clientY,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          panned: false,
+        };
+        return;
+      }
+      if (
+        e.button === 1 ||
+        (e.button === 2 && preview25DRef.current) ||
+        spaceHeldRef.current ||
+        preview25DRef.current
+      ) {
         dragStateRef.current = { kind: 'pan', lastX: e.clientX, lastY: e.clientY };
         return;
       }
@@ -890,26 +995,21 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (curMode === 'delete') {
-        const hit = findTopFurnitureAt(cur, pt.fx, pt.fy);
-        if (hit) {
-          const next = cloneLayout(cur);
-          next.furniture = next.furniture.filter((f) => f.id !== hit.id);
-          commitLayout(next);
-          if (selectedIdRef.current === hit.id) setSelectedId(null);
-          soundEngine.playSfx('uiClick');
-          flashStatus(`Deleted ${FURNITURE_SPECS[hit.type].label}`);
-          return;
+        const before = cloneLayout(cur);
+        const res = eraseTopAt(cur, pt.fx, pt.fy, pt.tx, pt.ty);
+        if (res) {
+          draftRef.current = res.next;
+          setDraft(res.next);
+          if (res.removedId && selectedIdRef.current === res.removedId) {
+            setSelectedId(null);
+          }
         }
-        const zIdx = cur.zones.findIndex(
-          (z) => Math.abs(z.x - pt.tx) <= 1 && Math.abs(z.y - pt.ty) <= 1
-        );
-        if (zIdx >= 0) {
-          const next = cloneLayout(cur);
-          const [removed] = next.zones.splice(zIdx, 1);
-          commitLayout(next);
-          soundEngine.playSfx('uiClick');
-          flashStatus(`Removed zone "${removed.label}"`);
-        }
+        dragStateRef.current = {
+          kind: 'erase',
+          before,
+          erasedCount: res ? 1 : 0,
+          lastLabel: res?.removedLabel ?? '',
+        };
         return;
       }
 
@@ -949,6 +1049,36 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       const drag = dragStateRef.current;
       const pt = updateHover(e.clientX, e.clientY);
       if (!drag) return;
+
+      if (drag.kind === 'right_pan_or_delete') {
+        if (!drag.panned && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) >= 5) {
+          drag.panned = true;
+        }
+        const dx = e.clientX - drag.lastX;
+        const dy = e.clientY - drag.lastY;
+        drag.lastX = e.clientX;
+        drag.lastY = e.clientY;
+        if (drag.panned) {
+          const { dwx, dwy } = screenDeltaToWorld(dx, dy, cameraRef.current);
+          cameraRef.current.x -= dwx;
+          cameraRef.current.y -= dwy;
+        }
+        return;
+      }
+
+      if (drag.kind === 'erase') {
+        const res = eraseTopAt(draftRef.current, pt.fx, pt.fy, pt.tx, pt.ty);
+        if (res) {
+          draftRef.current = res.next;
+          setDraft(res.next);
+          if (res.removedId && selectedIdRef.current === res.removedId) {
+            setSelectedId(null);
+          }
+          drag.erasedCount += 1;
+          drag.lastLabel = res.removedLabel;
+        }
+        return;
+      }
 
       if (drag.kind === 'pan') {
         const dx = e.clientX - drag.lastX;
@@ -1011,7 +1141,26 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       dragStateRef.current = null;
       if (!drag) return;
 
-      if (drag.kind === 'move_furniture' && drag.moved) {
+      if (drag.kind === 'right_pan_or_delete' && !drag.panned) {
+        const pt = getWorldFromPointer(e.clientX, e.clientY);
+        const res = eraseTopAt(draftRef.current, pt.fx, pt.fy, pt.tx, pt.ty);
+        if (res) {
+          commitLayout(res.next);
+          if (res.removedId && selectedIdRef.current === res.removedId) {
+            setSelectedId(null);
+          }
+          soundEngine.playSfx('uiClick');
+          flashStatus(`Deleted ${res.removedLabel}`);
+        }
+      } else if (drag.kind === 'erase' && drag.erasedCount > 0) {
+        pushUndoSnapshot(drag.before);
+        soundEngine.playSfx('uiClick');
+        flashStatus(
+          drag.erasedCount === 1
+            ? `Deleted ${drag.lastLabel}`
+            : `Deleted ${drag.erasedCount} objects`
+        );
+      } else if (drag.kind === 'move_furniture' && drag.moved) {
         pushUndoSnapshot(drag.before);
       } else if (drag.kind === 'brush' && drag.changed) {
         pushUndoSnapshot(drag.before);
@@ -1167,6 +1316,15 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             title="Start from a blank room shell"
           >
             EMPTY ROOM
+          </button>
+          <button
+            type="button"
+            onClick={handleClearObjects}
+            disabled={draft.furniture.length === 0}
+            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-200 hover:text-red-200 cursor-pointer disabled:opacity-35"
+            title="Remove all placed objects (keep floor & walls)"
+          >
+            CLEAR OBJECTS
           </button>
           <button
             type="button"
@@ -1510,8 +1668,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                   : mode === 'rotate'
                   ? 'Click any furniture item on the map to rotate it 90°.'
                   : mode === 'delete'
-                  ? 'Click furniture or a zone label to remove it.'
-                  : 'Click an object to highlight & drag it, drag empty floor to pan, or drag items out of the catalog below.'}
+                  ? 'Click or drag across objects to erase them. Tip: Right-click any object in any tool to instant-delete!'
+                  : 'Click an object to drag/rotate/delete it, right-click any object to instant-delete, or drag items out of the catalog.'}
               </div>
             )}
           </div>
@@ -1667,6 +1825,39 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         >
           <canvas ref={canvasRef} className="w-full h-full block" />
 
+          {/* Floating On-Canvas Quick-Action Bar */}
+          <div
+            ref={floatingBarRef}
+            style={{ display: 'none' }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute top-0 left-0 z-20 flex items-center gap-1 bg-[#101829]/95 border border-sky-400/70 rounded-md px-1.5 py-1 shadow-xl"
+          >
+            <button
+              type="button"
+              onClick={() => handleRotateAction()}
+              title="Rotate (R)"
+              className="w-6 h-6 rounded bg-amber-500/20 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 text-xs flex items-center justify-center cursor-pointer"
+            >
+              ↻
+            </button>
+            <button
+              type="button"
+              onClick={handleDuplicateSelected}
+              title="Clone (Ctrl+D)"
+              className="w-6 h-6 rounded bg-sky-500/20 hover:bg-sky-500/40 border border-sky-400/50 text-sky-200 text-xs flex items-center justify-center cursor-pointer"
+            >
+              ⧉
+            </button>
+            <button
+              type="button"
+              onClick={handleDeleteSelected}
+              title="Delete (Del)"
+              className="w-6 h-6 rounded bg-red-500/25 hover:bg-red-500/50 border border-red-400/60 text-red-200 text-xs flex items-center justify-center cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+
           {preview25D && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-indigo-950/90 border border-indigo-400/60 font-pixel text-[10px] text-indigo-200 shadow-lg">
               2.5D PREVIEW ONLY — Switch back to 2D to edit
@@ -1702,7 +1893,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <span>B Brush</span>
           <span>G Fill</span>
           <span>W Wall Box</span>
+          <span>X Erase</span>
           <span>R Rotate</span>
+          <span>Right-Click Delete</span>
           <span>Ctrl+Z/Y Undo/Redo</span>
           <span>Ctrl+S Publish</span>
           <span>Space+Drag Pan</span>

@@ -45,6 +45,7 @@ export interface EditorPreview {
   h?: number;
   dir?: Direction;
   selectedId?: string | null;
+  dangerHoverId?: string | null;
   valid?: boolean;
   showGrid?: boolean;
   showSpawn?: boolean;
@@ -1028,6 +1029,31 @@ function renderClassic2D(
       ctx.fillRect(sx + sw - hs + 1, sy - 1, hs, hs);
       ctx.fillRect(sx - 1, sy + sh - hs + 1, hs, hs);
       ctx.fillRect(sx + sw - hs + 1, sy + sh - hs + 1, hs, hs);
+      ctx.restore();
+    }
+  }
+
+  if (editorPreview?.active && editorPreview.dangerHoverId) {
+    const target = layout.furniture.find((f) => f.id === editorPreview.dangerHoverId);
+    if (target) {
+      const dx = Math.round(target.x * TILE_SIZE);
+      const dy = Math.round(target.y * TILE_SIZE);
+      const dw = Math.round(target.w * TILE_SIZE);
+      const dh = Math.round(target.h * TILE_SIZE);
+      ctx.save();
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+      ctx.fillRect(dx, dy, dw, dh);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+      ctx.strokeStyle = 'rgba(254, 202, 202, 0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(dx + 3, dy + 3);
+      ctx.lineTo(dx + dw - 3, dy + dh - 3);
+      ctx.moveTo(dx + dw - 3, dy + 3);
+      ctx.lineTo(dx + 3, dy + dh - 3);
+      ctx.stroke();
       ctx.restore();
     }
   }

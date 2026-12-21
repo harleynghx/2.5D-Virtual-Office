@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.11.0';
+export const CURRENT_VERSION = 'v1.11.1';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.11.1',
+    date: '2026-12-21',
+    title: 'Faster Object Deletion in Map Editor',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Right-click tap any object or zone in any 2D tool to delete it instantly (right-drag still pans).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Drag-to-erase brush in Delete mode (X hotkey) with red hover target highlight and single-step Undo.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Floating on-canvas Rotate / Clone / Delete pill right above any selected object + one-click CLEAR OBJECTS button.',
+      },
+    ],
+  },
   {
     version: 'v1.11.0',
     date: '2026-12-21',
