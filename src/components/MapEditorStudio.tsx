@@ -27,8 +27,10 @@ import {
   createPlacedFurniture,
   findFurnitureInBox,
   findTopFurnitureAt,
+  hasOldOfficeOnLeft,
   MAX_MAP_HEIGHT,
   MAX_MAP_WIDTH,
+  mergeSideBySideLayout,
   MIN_MAP_HEIGHT,
   MIN_MAP_WIDTH,
   resizeOfficeLayout,
@@ -577,18 +579,63 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     flashStatus('Aligned to tile grid');
   }, [commitLayout, flashStatus]);
 
-  const handleSave = useCallback(async () => {
-    if (saving) return;
-    setSaving(true);
-    try {
-      await onSave(cloneLayout(draftRef.current));
-      setDirty(false);
-    } catch (e) {
-      flashStatus(e instanceof Error ? e.message : 'Save failed');
-    } finally {
-      setSaving(false);
+  const isSideBySide = useMemo(() => hasOldOfficeOnLeft(draft), [draft]);
+
+  const handleBuildSideBySide = useCallback(() => {
+    if (!hasOldOfficeOnLeft(draftRef.current)) {
+      const merged = mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current);
+      commitLayout(merged);
+      setSelection([]);
+      setWidthInput(String(merged.width));
+      setHeightInput(String(merged.height));
+      fitView(merged);
+      soundEngine.playSfx('uiClick');
+      flashStatus('Placed Old Office on left + your New Map on right (Spawn in Old Office)');
+    } else {
+      if (
+        !window.confirm(
+          'Reset the right-side New Map wing to a fresh empty room? (Old Office on the left stays untouched; Undoable with Ctrl+Z)'
+        )
+      ) {
+        return;
+      }
+      const merged = mergeSideBySideLayout(
+        createDefaultOfficeLayout(),
+        createBlankOfficeShell(24, 19, 'floor_check')
+      );
+      commitLayout(merged);
+      setSelection([]);
+      setWidthInput(String(merged.width));
+      setHeightInput(String(merged.height));
+      fitView(merged);
+      soundEngine.playSfx('uiClick');
+      flashStatus('Created fresh New Map wing on right');
     }
-  }, [flashStatus, onSave, saving]);
+  }, [commitLayout, fitView, flashStatus, setSelection]);
+
+  const handleSave = useCallback(
+    async (mode: 'auto' | 'override' = 'auto') => {
+      if (saving) return;
+      const toSave =
+        mode === 'auto' && !hasOldOfficeOnLeft(draftRef.current)
+          ? mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current)
+          : cloneLayout(draftRef.current);
+      setSaving(true);
+      try {
+        await onSave(toSave);
+        draftRef.current = toSave;
+        setDraft(toSave);
+        setWidthInput(String(toSave.width));
+        setHeightInput(String(toSave.height));
+        setDirty(false);
+      } catch (e) {
+        flashStatus(e instanceof Error ? e.message : 'Save failed');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [flashStatus, onSave, saving]
+  );
 
   const handleCancel = useCallback(() => {
     if (saving) return;
@@ -888,7 +935,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
       if (mod && key === 's') {
         e.preventDefault();
-        void handleSave();
+        void handleSave('auto');
         return;
       }
       if (mod && key === 'd') {
@@ -1548,6 +1595,18 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           </button>
           <button
             type="button"
+            onClick={handleBuildSideBySide}
+            className="px-2 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/50 text-[10px] font-pixel text-emerald-200 cursor-pointer"
+            title={
+              isSideBySide
+                ? 'Keep Old Office on left and start a fresh New Map wing on right'
+                : 'Keep Old Office on left (spawn there) and place your New Map beside it on right'
+            }
+          >
+            {isSideBySide ? 'NEW SIDE WING' : 'OLD + NEW SIDE'}
+          </button>
+          <button
+            type="button"
             onClick={handleClearObjects}
             disabled={draft.furniture.length === 0}
             className="px-2 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-200 hover:text-red-200 cursor-pointer disabled:opacity-35"
@@ -1699,13 +1758,33 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           >
             CANCEL
           </button>
+          {!isSideBySide && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave('override')}
+              title="Override the old map completely with only this draft"
+              className="px-2.5 py-1.5 rounded bg-[#131c2c] hover:bg-red-950/60 border border-slate-600 hover:border-red-500/60 text-[10px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40"
+            >
+              REPLACE
+            </button>
+          )}
           <button
             type="button"
             disabled={saving}
-            onClick={() => void handleSave()}
+            onClick={() => void handleSave('auto')}
+            title={
+              isSideBySide
+                ? 'Publish side-by-side map (Old Office on left + New Map on right)'
+                : 'Keep Old Office on left (everyone spawns there) and publish this New Map on the right'
+            }
             className="px-3.5 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-pixel font-bold text-[11px] shadow cursor-pointer disabled:opacity-50"
           >
-            {saving ? 'PUBLISHING...' : 'SAVE & PUBLISH'}
+            {saving
+              ? 'PUBLISHING...'
+              : isSideBySide
+              ? 'SAVE & PUBLISH'
+              : 'PUBLISH BESIDE OLD MAP'}
           </button>
         </div>
       </header>

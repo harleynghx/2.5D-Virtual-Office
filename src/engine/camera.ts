@@ -88,7 +88,7 @@ export function computeFitScale(
   const availW = Math.max(200, viewW - 56);
   const availH = Math.max(180, viewH - 76);
   const raw = Math.min(availW / Math.max(1, boundW), availH / Math.max(1, boundH));
-  const clamped = Math.max(0.55, Math.min(2.5, raw));
+  const clamped = Math.max(0.3, Math.min(2.5, raw));
   return clamped >= 1 ? Math.floor(clamped * 4) / 4 : clamped;
 }
 

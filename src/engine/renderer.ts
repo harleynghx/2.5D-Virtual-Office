@@ -418,8 +418,9 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     return { sx: Math.round(p.sx), sy: Math.round(p.sy) };
   };
 
-  // Real-time analog wall clock centered on north wall
-  const clockPos = toScreen((layout.width / 2) * TILE_SIZE, 1.45 * TILE_SIZE, flat ? 0 : 28);
+  // Real-time analog wall clock centered on north wall (keep on Old Office in side-by-side layout)
+  const clockTileX = layout.width >= 38 ? 14 : layout.width / 2;
+  const clockPos = toScreen(clockTileX * TILE_SIZE, 1.45 * TILE_SIZE, flat ? 0 : 28);
   if (clockPos.sx > -30 && clockPos.sx < width + 30 && clockPos.sy > -30 && clockPos.sy < height + 30) {
     drawWallClockOverlay(ctx, clockPos.sx, clockPos.sy, zoom);
   }

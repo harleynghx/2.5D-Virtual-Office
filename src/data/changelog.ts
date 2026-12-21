@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.11.3';
+export const CURRENT_VERSION = 'v1.12.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.12.0',
+    date: '2026-12-21',
+    title: 'Side-by-Side New Map Wing',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Publishing a new map now keeps the Old Office on the left (everyone spawns there) and places your New Map right beside it on the right with a walkable doorway between them.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added OLD + NEW SIDE / NEW SIDE WING toolbar action to preview or start a side-by-side expansion directly in Map Editor Studio (raised max map size to 96×64).',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Expanded camera fit scale down to 30% so wide side-by-side offices view cleanly on any screen.',
+      },
+    ],
+  },
   {
     version: 'v1.11.3',
     date: '2026-12-21',

@@ -9,9 +9,9 @@ import {
 } from '../types/office';
 
 export const MIN_MAP_WIDTH = 14;
-export const MAX_MAP_WIDTH = 64;
+export const MAX_MAP_WIDTH = 96;
 export const MIN_MAP_HEIGHT = 10;
-export const MAX_MAP_HEIGHT = 48;
+export const MAX_MAP_HEIGHT = 64;
 
 export function snapTileCoord(tileVal: number, snapPx: number): number {
   const safeSnap = Math.max(1, snapPx);
@@ -260,4 +260,102 @@ export function findFurnitureInBox(
   return layout.furniture.filter(
     (f) => f.x < maxX && f.x + f.w > minX && f.y < maxY && f.y + f.h > minY
   );
+}
+
+export function hasOldOfficeOnLeft(layout: OfficeLayout): boolean {
+  return (
+    layout.width >= 36 &&
+    layout.furniture.some((f) => f.id === 'reception-1' && f.x <= 20) &&
+    layout.zones.some((z) => z.id === 'zone-lounge' && z.x <= 10)
+  );
+}
+
+export function mergeSideBySideLayout(
+  oldOffice: OfficeLayout,
+  newWing: OfficeLayout
+): OfficeLayout {
+  const seamX = oldOffice.width - 1;
+  const totalW = Math.min(MAX_MAP_WIDTH, oldOffice.width + newWing.width - 1);
+  const totalH = Math.min(MAX_MAP_HEIGHT, Math.max(oldOffice.height, newWing.height));
+
+  const doorEnd = Math.min(Math.min(oldOffice.height, newWing.height) - 2, 15);
+  const doorStart = Math.max(2, doorEnd - 2);
+
+  const tiles: TileType[][] = Array.from({ length: totalH }, (_, y) =>
+    Array.from({ length: totalW }, (_, x): TileType => {
+      if (x < seamX) {
+        return y < oldOffice.height ? oldOffice.tiles[y]?.[x] ?? 'wall_top' : 'wall_top';
+      }
+      if (x > seamX) {
+        const nx = x - seamX;
+        return y < newWing.height && nx < newWing.width
+          ? newWing.tiles[y]?.[nx] ?? 'wall_top'
+          : 'wall_top';
+      }
+      if (y === 0 || y === totalH - 1) return 'wall_top';
+      if (y === 1) return 'wall_front';
+      if (y >= doorStart && y <= doorEnd) return 'floor_check';
+      return 'wall_top';
+    })
+  );
+
+  const oldFurniture: FurnitureItem[] = oldOffice.furniture.map((f) => ({
+    ...f,
+    meta: f.meta ? { ...f.meta } : undefined,
+  }));
+  const usedIds = new Set(oldFurniture.map((f) => f.id));
+  const idMap = new Map<string, string>();
+  for (const f of newWing.furniture) {
+    const nextId = usedIds.has(f.id) ? `wing-${f.id}` : f.id;
+    idMap.set(f.id, nextId);
+    usedIds.add(nextId);
+  }
+
+  const wingFurniture: FurnitureItem[] = [];
+  for (const f of newWing.furniture) {
+    if (f.x + seamX >= totalW || f.w > totalW) continue;
+    const nextId = idMap.get(f.id) ?? f.id;
+    const nextMeta = f.meta ? { ...f.meta } : undefined;
+    if (nextMeta?.pairedDeskId) {
+      nextMeta.pairedDeskId = idMap.get(nextMeta.pairedDeskId) ?? nextMeta.pairedDeskId;
+    }
+    wingFurniture.push({
+      ...f,
+      id: nextId,
+      x: Math.max(seamX + 1, Math.min(totalW - f.w, f.x + seamX)),
+      y: Math.max(0, Math.min(totalH - f.h, f.y)),
+      meta: nextMeta,
+    });
+  }
+
+  const oldZones = oldOffice.zones.map((z) => ({ ...z }));
+  const usedZoneIds = new Set(oldZones.map((z) => z.id));
+  const wingZones = newWing.zones.map((z, idx) => {
+    const candidate = usedZoneIds.has(z.id) ? `wing-${z.id}-${idx}` : z.id;
+    usedZoneIds.add(candidate);
+    return {
+      ...z,
+      id: candidate,
+      x: Math.min(totalW - 2, z.x + seamX),
+      y: Math.min(totalH - 2, z.y),
+    };
+  });
+  if (wingZones.length === 0) {
+    wingZones.push({
+      id: `zone-new-wing-${Date.now().toString(36)}`,
+      label: 'NEW MAP',
+      x: Math.min(totalW - 2, seamX + Math.max(2, Math.floor((totalW - seamX) / 2))),
+      y: 2,
+      color: '#34d399',
+    });
+  }
+
+  return {
+    width: totalW,
+    height: totalH,
+    tiles,
+    furniture: [...oldFurniture, ...wingFurniture],
+    zones: [...oldZones, ...wingZones],
+    spawn: { x: oldOffice.spawn.x, y: oldOffice.spawn.y },
+  };
 }
