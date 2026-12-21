@@ -1077,27 +1077,25 @@ function buildMonitors(): Record<string, SpriteSurface> {
         x: number,
         y: number,
         w: number,
-        h: number,
-        accentA: string,
-        accentB: string
+        h: number
       ) => {
         ctx.fillStyle = '#475569';
         ctx.fillRect(x, y, w, h);
         ctx.fillStyle = screenBg;
         ctx.fillRect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, h - 2));
         if (lit) {
-          ctx.fillStyle = accentA;
+          ctx.fillStyle = '#38bdf8';
           ctx.fillRect(x + 2, y + 2, Math.max(1, w - 5), 2);
           if (h >= 9) {
-            ctx.fillStyle = accentB;
+            ctx.fillStyle = '#7dd3fc';
             ctx.fillRect(x + 2, y + 5, Math.max(1, w - 7), 2);
           }
           if (h >= 14) {
-            ctx.fillStyle = accentA;
+            ctx.fillStyle = '#38bdf8';
             ctx.fillRect(x + 2, y + 8, Math.max(1, w - 6), 2);
-            ctx.fillStyle = '#94a3b8';
+            ctx.fillStyle = '#7dd3fc';
             ctx.fillRect(x + 2, y + 11, Math.max(1, w - 5), 1);
-            ctx.fillStyle = accentB;
+            ctx.fillStyle = '#38bdf8';
             ctx.fillRect(x + 2, y + 13, Math.max(1, w - 8), 2);
           }
         }
@@ -1116,7 +1114,7 @@ function buildMonitors(): Record<string, SpriteSurface> {
         if (lit) {
           ctx.fillStyle = glow;
           ctx.fillRect(11, 5, 10, 2);
-          ctx.fillStyle = '#34d399';
+          ctx.fillStyle = '#7dd3fc';
           ctx.fillRect(11, 8, 7, 2);
         }
         ctx.restore();
@@ -1128,20 +1126,20 @@ function buildMonitors(): Record<string, SpriteSurface> {
         ctx.fillRect(24, 13, 4, 4);
         ctx.fillRect(6, 16, 24, 2);
         ctx.fillStyle = '#475569';
-        ctx.fillRect(2, 2, 15, 12);
-        ctx.fillRect(19, 2, 15, 12);
+        ctx.fillRect(2, 2, 16, 12);
+        ctx.fillRect(18, 2, 16, 12);
         ctx.fillStyle = screenBg;
-        ctx.fillRect(4, 4, 11, 8);
-        ctx.fillRect(21, 4, 11, 8);
+        ctx.fillRect(3, 3, 14, 10);
+        ctx.fillRect(19, 3, 14, 10);
         if (lit) {
           ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(5, 5, 8, 2);
-          ctx.fillStyle = '#a78bfa';
-          ctx.fillRect(5, 8, 6, 2);
-          ctx.fillStyle = '#34d399';
-          ctx.fillRect(22, 5, 8, 2);
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(22, 8, 5, 2);
+          ctx.fillRect(4, 5, 10, 2);
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillRect(4, 8, 7, 2);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(20, 5, 10, 2);
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillRect(20, 8, 7, 2);
         }
         ctx.restore();
       } else if (style === 'ultrawide') {
@@ -1156,11 +1154,9 @@ function buildMonitors(): Record<string, SpriteSurface> {
         ctx.fillRect(4, 5, 28, 7);
         if (lit) {
           ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(6, 6, 12, 2);
-          ctx.fillStyle = '#f472b6';
-          ctx.fillRect(20, 6, 10, 2);
-          ctx.fillStyle = '#34d399';
-          ctx.fillRect(6, 9, 18, 2);
+          ctx.fillRect(6, 6, 22, 2);
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillRect(6, 9, 16, 2);
         }
         ctx.restore();
       } else if (style === 'triple') {
@@ -1169,54 +1165,50 @@ function buildMonitors(): Record<string, SpriteSurface> {
         ctx.fillRect(10, 19, 28, 2);
         ctx.fillRect(22, 17, 4, 6);
         ctx.fillRect(15, 22, 18, 2);
-        // 3-screen curved wraparound
-        drawScreen(1, 10, 14, 10, '#38bdf8', '#22d3ee');
-        drawScreen(17, 8, 14, 11, '#a78bfa', '#f472b6');
-        drawScreen(33, 10, 14, 10, '#34d399', '#fbbf24');
+        // 3-screen flush bezel-to-bezel wraparound
+        drawScreen(2, 9, 14, 10);
+        drawScreen(16, 8, 16, 11);
+        drawScreen(32, 9, 14, 10);
       } else if (style === 'quad') {
         // Heavy central dual-pole stand
         ctx.fillStyle = '#334155';
         ctx.fillRect(17, 5, 2, 18);
         ctx.fillRect(29, 5, 2, 18);
         ctx.fillRect(12, 22, 24, 2);
-        // 2x2 stacked wall
-        drawScreen(7, 1, 16, 10, '#f472b6', '#a78bfa');
-        drawScreen(25, 1, 16, 10, '#fbbf24', '#f97316');
-        drawScreen(7, 12, 16, 10, '#38bdf8', '#22d3ee');
-        drawScreen(25, 12, 16, 10, '#34d399', '#4ade80');
+        // 2x2 flush bezel-to-bezel wall
+        drawScreen(8, 2, 16, 10);
+        drawScreen(24, 2, 16, 10);
+        drawScreen(8, 12, 16, 10);
+        drawScreen(24, 12, 16, 10);
       } else if (style === 'quad_wing') {
         // Wide wing arm + center mast
         ctx.fillStyle = '#334155';
         ctx.fillRect(6, 13, 36, 2);
         ctx.fillRect(22, 6, 4, 17);
         ctx.fillRect(14, 22, 20, 2);
-        // Tall vertical portrait wings + stacked center pair
-        drawScreen(2, 4, 9, 17, '#a78bfa', '#38bdf8');
-        drawScreen(13, 2, 22, 9, '#34d399', '#fbbf24');
-        drawScreen(13, 12, 22, 9, '#38bdf8', '#22d3ee');
-        drawScreen(37, 4, 9, 17, '#f472b6', '#fbbf24');
+        // Tall vertical portrait wings flush with stacked center pair
+        drawScreen(4, 4, 9, 17);
+        drawScreen(13, 3, 22, 9);
+        drawScreen(13, 12, 22, 9);
+        drawScreen(35, 4, 9, 17);
       } else if (style === 'hexa') {
-        // Heavy steel command rigging + RGB underglow bar
+        // Heavy steel command rigging + clean single-color bar
         ctx.fillStyle = '#334155';
         ctx.fillRect(10, 4, 3, 19);
         ctx.fillRect(35, 4, 3, 19);
         ctx.fillRect(4, 11, 40, 2);
         ctx.fillRect(8, 22, 32, 2);
         if (lit) {
-          ctx.fillStyle = '#ec4899';
-          ctx.fillRect(8, 23, 11, 1);
           ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(19, 23, 11, 1);
-          ctx.fillStyle = '#34d399';
-          ctx.fillRect(30, 23, 10, 1);
+          ctx.fillRect(8, 23, 32, 1);
         }
-        // Full 3x2 6-screen command wall
-        drawScreen(1, 2, 14, 9, '#fbbf24', '#f97316');
-        drawScreen(17, 1, 14, 10, '#a78bfa', '#f472b6');
-        drawScreen(33, 2, 14, 9, '#22d3ee', '#38bdf8');
-        drawScreen(1, 12, 14, 9, '#38bdf8', '#60a5fa');
-        drawScreen(17, 12, 14, 9, '#34d399', '#4ade80');
-        drawScreen(33, 12, 14, 9, '#f472b6', '#fb7185');
+        // Full 3x2 flush bezel-to-bezel 6-screen wall
+        drawScreen(2, 3, 14, 9);
+        drawScreen(16, 2, 16, 10);
+        drawScreen(32, 3, 14, 9);
+        drawScreen(2, 12, 14, 9);
+        drawScreen(16, 12, 16, 9);
+        drawScreen(32, 12, 14, 9);
       } else {
         // retro CRT
         ctx.save();

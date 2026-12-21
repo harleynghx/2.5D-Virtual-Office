@@ -443,7 +443,7 @@ export function getDeskStack(
   const plant = custom?.plantStyle ?? 'none';
   const mug = custom?.mugStyle ?? 'none';
   const plush = custom?.plushieStyle ?? 'none';
-  const key = `desk:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}`;
+  const key = `desk:v2:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}`;
 
   return getOrBake(key, () => {
     const stackH =
@@ -460,7 +460,7 @@ export function getDeskStack(
       m.box(18, 13, 18, 24, 10, 1, '#1e293b');
       m.box(21, 15, 19, 14, 5, 1, '#94a3b8');
 
-      // Monitor setup
+      // Monitor setup (uniform cyan for all modern displays, flush bezel-to-bezel)
       const offScr = '#1e293b';
       const scr = lit ? '#38bdf8' : offScr;
       if (mon === 'single') {
@@ -470,78 +470,73 @@ export function getDeskStack(
       } else if (mon === 'dual') {
         m.box(19, 6, 18, 4, 3, 4, '#334155');
         m.box(37, 6, 18, 4, 3, 4, '#334155');
-        m.box(13, 5, 21, 16, 3, 10, '#475569');
-        m.box(31, 5, 21, 16, 3, 10, '#475569');
-        m.box(14, 8, 22, 14, 1, 8, scr);
-        m.box(32, 8, 22, 14, 1, 8, lit ? '#34d399' : offScr);
+        m.box(14, 5, 21, 16, 3, 10, '#475569');
+        m.box(30, 5, 21, 16, 3, 10, '#475569');
+        m.box(15, 8, 22, 14, 1, 8, scr);
+        m.box(31, 8, 22, 14, 1, 8, scr);
       } else if (mon === 'ultrawide') {
         m.box(27, 6, 18, 6, 4, 4, '#334155');
         m.box(13, 5, 21, 34, 3, 10, '#475569');
-        m.box(14, 8, 22, 32, 1, 8, lit ? '#a78bfa' : offScr);
+        m.box(14, 8, 22, 32, 1, 8, scr);
       } else if (mon === 'triple') {
         // Wide triple mount
         m.box(27, 5, 18, 6, 3, 5, '#334155');
         m.box(11, 5, 22, 38, 2, 2, '#334155');
-        // Left angled, center, right angled cockpit
-        m.box(6, 6, 21, 13, 3, 10, '#475569');
-        m.box(7, 9, 22, 11, 1, 8, lit ? '#38bdf8' : offScr);
+        // Flush bezel-to-bezel 3-screen wraparound
+        m.box(7, 5, 21, 14, 3, 10, '#475569');
+        m.box(8, 8, 22, 12, 1, 8, scr);
         m.box(21, 4, 21, 18, 3, 10, '#475569');
-        m.box(22, 7, 22, 16, 1, 8, lit ? '#a78bfa' : offScr);
-        m.box(41, 6, 21, 13, 3, 10, '#475569');
-        m.box(42, 9, 22, 11, 1, 8, lit ? '#34d399' : offScr);
+        m.box(22, 7, 22, 16, 1, 8, scr);
+        m.box(39, 5, 21, 14, 3, 10, '#475569');
+        m.box(40, 8, 22, 12, 1, 8, scr);
       } else if (mon === 'quad') {
         // Twin steel poles
         m.box(20, 4, 18, 2, 2, 20, '#334155');
         m.box(38, 4, 18, 2, 2, 20, '#334155');
-        // Bottom row
-        m.box(12, 5, 20, 17, 3, 9, '#475569');
-        m.box(13, 8, 21, 15, 1, 7, lit ? '#38bdf8' : offScr);
-        m.box(31, 5, 20, 17, 3, 9, '#475569');
-        m.box(32, 8, 21, 15, 1, 7, lit ? '#34d399' : offScr);
-        // Top row
-        m.box(12, 5, 31, 17, 3, 9, '#475569');
-        m.box(13, 8, 32, 15, 1, 7, lit ? '#f472b6' : offScr);
-        m.box(31, 5, 31, 17, 3, 9, '#475569');
-        m.box(32, 8, 32, 15, 1, 7, lit ? '#fbbf24' : offScr);
+        // Flush 2x2 wall
+        m.box(13, 5, 20, 17, 3, 10, '#475569');
+        m.box(14, 8, 21, 15, 1, 8, scr);
+        m.box(30, 5, 20, 17, 3, 10, '#475569');
+        m.box(31, 8, 21, 15, 1, 8, scr);
+        m.box(13, 5, 30, 17, 3, 10, '#475569');
+        m.box(14, 8, 31, 15, 1, 8, scr);
+        m.box(30, 5, 30, 17, 3, 10, '#475569');
+        m.box(31, 8, 31, 15, 1, 8, scr);
       } else if (mon === 'quad_wing') {
         // Rigging bars
         m.box(28, 4, 18, 4, 2, 20, '#334155');
         m.box(10, 5, 27, 40, 2, 2, '#334155');
-        // Tall vertical portrait wings
-        m.box(6, 6, 20, 9, 3, 18, '#475569');
-        m.box(7, 9, 21, 7, 1, 16, lit ? '#a78bfa' : offScr);
-        m.box(45, 6, 20, 9, 3, 18, '#475569');
-        m.box(46, 9, 21, 7, 1, 16, lit ? '#f472b6' : offScr);
-        // Stacked center pair
+        // Tall vertical portrait wings flush with stacked center pair
+        m.box(8, 5, 20, 9, 3, 18, '#475569');
+        m.box(9, 8, 21, 7, 1, 16, scr);
+        m.box(43, 5, 20, 9, 3, 18, '#475569');
+        m.box(44, 8, 21, 7, 1, 16, scr);
         m.box(17, 4, 20, 26, 3, 9, '#475569');
-        m.box(18, 7, 21, 24, 1, 7, lit ? '#38bdf8' : offScr);
-        m.box(17, 4, 31, 26, 3, 9, '#475569');
-        m.box(18, 7, 32, 24, 1, 7, lit ? '#34d399' : offScr);
+        m.box(18, 7, 21, 24, 1, 7, scr);
+        m.box(17, 4, 29, 26, 3, 9, '#475569');
+        m.box(18, 7, 30, 24, 1, 7, scr);
       } else if (mon === 'hexa') {
         // Heavy steel rigging
         m.box(14, 4, 18, 2, 2, 21, '#334155');
         m.box(44, 4, 18, 2, 2, 21, '#334155');
         m.box(8, 5, 29, 44, 2, 2, '#334155');
-        // Neon RGB desk-edge strip
+        // Uniform cyan desk-edge accent strip
         if (lit) {
-          m.box(10, 3, 18, 13, 1, 1, '#ec4899');
-          m.box(23, 3, 18, 14, 1, 1, '#38bdf8');
-          m.box(37, 3, 18, 13, 1, 1, '#34d399');
+          m.box(10, 3, 18, 40, 1, 1, '#38bdf8');
         }
-        // Bottom row (3x)
-        m.box(5, 6, 20, 13, 3, 9, '#475569');
-        m.box(6, 9, 21, 11, 1, 7, lit ? '#38bdf8' : offScr);
-        m.box(20, 4, 20, 20, 3, 9, '#475569');
-        m.box(21, 7, 21, 18, 1, 7, lit ? '#34d399' : offScr);
-        m.box(42, 6, 20, 13, 3, 9, '#475569');
-        m.box(43, 9, 21, 11, 1, 7, lit ? '#f472b6' : offScr);
-        // Top row (3x)
-        m.box(5, 6, 31, 13, 3, 9, '#475569');
-        m.box(6, 9, 32, 11, 1, 7, lit ? '#fbbf24' : offScr);
-        m.box(20, 4, 31, 20, 3, 9, '#475569');
-        m.box(21, 7, 32, 18, 1, 7, lit ? '#a78bfa' : offScr);
-        m.box(42, 6, 31, 13, 3, 9, '#475569');
-        m.box(43, 9, 32, 11, 1, 7, lit ? '#22d3ee' : offScr);
+        // Flush 3x2 6-screen command wall
+        m.box(6, 5, 20, 14, 3, 10, '#475569');
+        m.box(7, 8, 21, 12, 1, 8, scr);
+        m.box(20, 4, 20, 20, 3, 10, '#475569');
+        m.box(21, 7, 21, 18, 1, 8, scr);
+        m.box(40, 5, 20, 14, 3, 10, '#475569');
+        m.box(41, 8, 21, 12, 1, 8, scr);
+        m.box(6, 5, 30, 14, 3, 10, '#475569');
+        m.box(7, 8, 31, 12, 1, 8, scr);
+        m.box(20, 4, 30, 20, 3, 10, '#475569');
+        m.box(21, 7, 31, 18, 1, 8, scr);
+        m.box(40, 5, 30, 14, 3, 10, '#475569');
+        m.box(41, 8, 31, 12, 1, 8, scr);
       } else {
         m.box(20, 4, 18, 20, 12, 12, '#d6d3d1');
         m.box(22, 16, 20, 16, 1, 8, lit ? '#4ade80' : '#1c1917');
