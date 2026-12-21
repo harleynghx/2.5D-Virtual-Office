@@ -166,6 +166,10 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                     <option value="single">Single Display</option>
                     <option value="dual">Dual Monitors</option>
                     <option value="ultrawide">Ultrawide Curved</option>
+                    <option value="triple">Triple Surround (3×)</option>
+                    <option value="quad">Quad Wall (2×2)</option>
+                    <option value="quad_wing">Quad Dev Rig (Vertical Wings)</option>
+                    <option value="hexa">6-Screen Command Center (3×2)</option>
                     <option value="retro">Retro CRT Terminal</option>
                   </select>
                 </div>

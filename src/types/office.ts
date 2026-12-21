@@ -84,7 +84,16 @@ export interface OfficeLayout {
   spawn: { x: number; y: number };
 }
 
-export type MonitorStyle = 'none' | 'single' | 'dual' | 'ultrawide' | 'retro';
+export type MonitorStyle =
+  | 'none'
+  | 'single'
+  | 'dual'
+  | 'ultrawide'
+  | 'triple'
+  | 'quad'
+  | 'quad_wing'
+  | 'hexa'
+  | 'retro';
 export type LampStyle = 'none' | 'warm' | 'green' | 'neon';
 export type DeskPlantStyle = 'none' | 'succulent' | 'bonsai' | 'cactus';
 export type MugStyle = 'none' | 'coffee' | 'tea' | 'matcha';

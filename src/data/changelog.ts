@@ -12,9 +12,20 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.14.6';
+export const CURRENT_VERSION = 'v1.15.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.15.0',
+    date: '2026-12-21',
+    title: 'Multi-Monitor Battlestation Setups',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added 4 new multi-monitor desk setups in the Desk Editor: Triple Surround (3×), Quad Wall (2×2), Quad Dev Rig (Vertical Wings), and 6-Screen Command Center (3×2) across 2D, 2.5D, and enhanced night-mode glow.',
+      },
+    ],
+  },
   {
     version: 'v1.14.6',
     date: '2026-12-21',

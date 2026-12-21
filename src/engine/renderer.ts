@@ -1010,7 +1010,7 @@ function renderClassic2D(
 
             const monitorLit = isOccupied || Boolean(assignment);
             const monSpr = atlas.monitors[`${monitorStyle}_${monitorLit ? 'on' : 'off'}`];
-            if (monSpr) c.drawImage(monSpr as CanvasImageSource, drawOriginX + 14, drawOriginY - 6);
+            if (monSpr) c.drawImage(monSpr as CanvasImageSource, drawOriginX + 8, drawOriginY - 12);
           }
 
           if (custom?.lampStyle && custom.lampStyle !== 'none') {
@@ -1233,12 +1233,18 @@ function renderClassic2D(
       if (item.type === 'desk_slot') {
         const custom = deskCustomizations[item.id];
         const isLit = deskOccupied.get(item.id) || assignmentByDesk.has(item.id);
-        if (isLit && (custom?.monitorStyle ?? 'none') !== 'none') {
+        const monStyle = custom?.monitorStyle ?? 'none';
+        if (isLit && monStyle !== 'none') {
+          const isBattlestation =
+            monStyle === 'triple' ||
+            monStyle === 'quad' ||
+            monStyle === 'quad_wing' ||
+            monStyle === 'hexa';
           drawGlow(
             (item.x + item.w / 2) * TILE_SIZE,
             (item.y + item.h / 2) * TILE_SIZE - 4,
-            48,
-            `rgba(56, 189, 248, ${intensity})`
+            isBattlestation ? 68 : 48,
+            `rgba(56, 189, 248, ${isBattlestation ? intensity * 1.35 : intensity})`
           );
         }
         if (custom?.lampStyle && custom.lampStyle !== 'none') {
