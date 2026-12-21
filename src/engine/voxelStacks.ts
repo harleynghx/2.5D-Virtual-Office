@@ -803,63 +803,105 @@ function paintAvatarHead(
   const cz = hz + 6.2;
 
   if (skin === 'captain_america') {
-    // Round blue helmet cowl + peach jaw + white 'A' + side wings
-    m.ellipsoid(cx, cy, cz, 7.1, 6.6, 6.4, (_vx, _vy, vz) =>
-      vz < hz + 2 ? '#1e3a8a' : '#1d4ed8'
-    );
-    m.box(ox + 3, oy + 10, hz + 1, 8, 3, 4, '#f2c19b');
-    m.box(ox + 3, oy + 11, hz + 4, 2, 2, 2, '#0f172a');
-    m.box(ox + 9, oy + 11, hz + 4, 2, 2, 2, '#0f172a');
-    m.set(ox + 3, oy + 12, hz + 5, '#ffffff');
-    m.set(ox + 9, oy + 12, hz + 5, '#ffffff');
-    // Forehead 'A' + wings
+    // Glossy round blue helmet cowl with seamless peach lower jaw inside the sphere
+    m.ellipsoid(cx, cy, cz, 7.1, 6.6, 6.4, (vx, vy, vz) => {
+      if (vy >= oy + 9 && vz <= hz + 4.5 && Math.abs(vx + 0.5 - cx) <= 4.5) {
+        return '#fed7aa';
+      }
+      if (vz >= hz + 10.8 && Math.abs(vx + 0.5 - cx) <= 3.5 && vy >= oy + 5) {
+        return '#60a5fa';
+      }
+      return vz < hz + 2 ? '#1d4ed8' : '#2563eb';
+    });
+    // Sparkly kawaii eyes + rosy cheeks + tiny cute smile
+    m.box(ox + 3, oy + 11, hz + 4, 2, 2, 3, '#0f172a');
+    m.box(ox + 9, oy + 11, hz + 4, 2, 2, 3, '#0f172a');
+    m.set(ox + 3, oy + 12, hz + 6, '#ffffff');
+    m.set(ox + 9, oy + 12, hz + 6, '#ffffff');
+    m.box(ox + 1, oy + 10, hz + 3, 2, 2, 2, '#f472b6');
+    m.box(ox + 11, oy + 10, hz + 3, 2, 2, 2, '#f472b6');
+    m.box(ox + 6, oy + 12, hz + 2, 2, 1, 1, '#7c2d12');
+    // Forehead 'A' + curved white side wings
     m.box(ox + 6, oy + 11, hz + 8, 2, 2, 3, '#f8fafc');
     m.box(ox - 1, oy + 5, hz + 6, 1, 3, 3, '#f8fafc');
+    m.box(ox - 2, oy + 4, hz + 8, 1, 2, 2, '#f8fafc');
     m.box(ox + 14, oy + 5, hz + 6, 1, 3, 3, '#f8fafc');
+    m.box(ox + 15, oy + 4, hz + 8, 1, 2, 2, '#f8fafc');
     return;
   }
 
   if (skin === 'spider_man') {
-    // Round crimson masked head + bold white eyes + web stripe
+    // Vibrant glossy crimson round head + subtle web line
     m.ellipsoid(cx, cy, cz, 7.1, 6.6, 6.4, (vx, vy, vz) => {
-      if (Math.abs(vx + 0.5 - cx) < 0.7 && vz >= hz + 10.5) return '#991b1b';
-      if (vy >= oy + 4 && vy <= oy + 5 && vz >= hz + 11) return '#991b1b';
-      return vz < hz + 2 ? '#b91c1c' : '#dc2626';
+      if (vz >= hz + 10.8 && Math.abs(vx + 0.5 - cx) <= 3.5 && vy >= oy + 5) {
+        return '#fca5a5';
+      }
+      if (Math.abs(vx + 0.5 - cx) < 0.7 && vz >= hz + 10.5) return '#b91c1c';
+      if (vy >= oy + 4 && vy <= oy + 5 && vz >= hz + 11) return '#b91c1c';
+      return vz < hz + 2 ? '#b91c1c' : '#ef4444';
     });
+    // Big adorable rounded black-outlined white Spidey eyes
     m.box(ox + 2, oy + 11, hz + 4, 4, 2, 4, '#0f172a');
     m.box(ox + 8, oy + 11, hz + 4, 4, 2, 4, '#0f172a');
     m.box(ox + 3, oy + 12, hz + 5, 2, 1, 2, '#ffffff');
     m.box(ox + 9, oy + 12, hz + 5, 2, 1, 2, '#ffffff');
+    m.set(ox + 2, oy + 12, hz + 6, '#ffffff');
+    m.set(ox + 11, oy + 12, hz + 6, '#ffffff');
+    // Subtle blush dots underneath
+    m.box(ox + 1, oy + 10, hz + 3, 2, 2, 1, '#fb7185');
+    m.box(ox + 11, oy + 10, hz + 3, 2, 2, 1, '#fb7185');
     return;
   }
 
   if (skin === 'hulk') {
-    // Round gamma-green head + domed ragged black hair + brows & sparkle eyes
-    m.ellipsoid(cx, cy, cz, 7.2, 6.7, 6.4, (_vx, _vy, vz) =>
-      vz < hz + 2 ? '#16a34a' : '#22c55e'
-    );
+    // Bright cute round gamma-green head with highlight
+    m.ellipsoid(cx, cy, cz, 7.2, 6.7, 6.4, (vx, vy, vz) => {
+      if (vz >= hz + 6.5 && vz <= hz + 8.5 && vy >= oy + 10 && Math.abs(vx + 0.5 - cx) <= 3.5) {
+        return '#4ade80';
+      }
+      return vz < hz + 2 ? '#16a34a' : '#22c55e';
+    });
+    // Fluffy domed dark hair cap
     m.ellipsoid(cx, cy - 0.3, cz + 0.4, 7.5, 7.0, 6.7, (_vx, vy, vz) => {
       if (vz >= hz + 8.8) return '#0f172a';
       if (vy <= oy + 4 && vz >= hz + 2.5) return '#0f172a';
       return null;
     });
-    m.box(ox + 2, oy + 11, hz + 7, 4, 2, 1, '#0f172a');
-    m.box(ox + 8, oy + 11, hz + 7, 4, 2, 1, '#0f172a');
+    // Cute tiny brows + sparkly kawaii eyes + rosy cheeks + small smile
+    m.box(ox + 2, oy + 11, hz + 7, 3, 2, 1, '#0f172a');
+    m.box(ox + 9, oy + 11, hz + 7, 3, 2, 1, '#0f172a');
     m.box(ox + 3, oy + 11, hz + 4, 2, 2, 3, '#0f172a');
     m.box(ox + 9, oy + 11, hz + 4, 2, 2, 3, '#0f172a');
     m.set(ox + 3, oy + 12, hz + 6, '#ffffff');
     m.set(ox + 9, oy + 12, hz + 6, '#ffffff');
+    m.box(ox + 1, oy + 10, hz + 3, 2, 2, 2, '#f472b6');
+    m.box(ox + 11, oy + 10, hz + 3, 2, 2, 2, '#f472b6');
+    m.box(ox + 5, oy + 12, hz + 2, 4, 1, 1, '#14532d');
     return;
   }
 
   if (skin === 'batman') {
-    // Round dark cowl + pointed bat ears + peach chin + white slit eyes
-    m.ellipsoid(cx, cy, cz, 7.1, 6.6, 6.4, '#0f172a');
-    m.box(ox + 1, oy + 2, hz + 10, 2, 3, 5, '#0f172a');
-    m.box(ox + 11, oy + 2, hz + 10, 2, 3, 5, '#0f172a');
-    m.box(ox + 3, oy + 10, hz + 1, 8, 3, 3, '#f2c19b');
+    // Smooth glossy round midnight cowl with seamless peach chin inside sphere
+    m.ellipsoid(cx, cy, cz, 7.1, 6.6, 6.4, (vx, vy, vz) => {
+      if (vy >= oy + 9.5 && vz <= hz + 3.8 && Math.abs(vx + 0.5 - cx) <= 4.2) {
+        return '#fed7aa';
+      }
+      if (vz >= hz + 10.8 && Math.abs(vx + 0.5 - cx) <= 3.5 && vy >= oy + 5) {
+        return '#334155';
+      }
+      return vz < hz + 2 ? '#0f172a' : '#1e293b';
+    });
+    // Tapered pointed chibi bat ears (2x2x3 base + 1x1x2 tip)
+    m.box(ox + 1, oy + 3, hz + 10, 2, 2, 3, '#0f172a');
+    m.box(ox + 1, oy + 3, hz + 13, 1, 1, 2, '#0f172a');
+    m.box(ox + 11, oy + 3, hz + 10, 2, 2, 3, '#0f172a');
+    m.box(ox + 12, oy + 3, hz + 13, 1, 1, 2, '#0f172a');
+    // Cute white cowl eyes + rosy cheeks + tiny smile
     m.box(ox + 3, oy + 11, hz + 5, 3, 2, 2, '#f8fafc');
     m.box(ox + 8, oy + 11, hz + 5, 3, 2, 2, '#f8fafc');
+    m.box(ox + 1, oy + 10, hz + 3, 2, 2, 1, '#f472b6');
+    m.box(ox + 11, oy + 10, hz + 3, 2, 2, 1, '#f472b6');
+    m.box(ox + 6, oy + 12, hz + 2, 2, 1, 1, '#7c2d12');
     return;
   }
 
@@ -935,7 +977,7 @@ export function getAvatarStack(
   held: HeldItem
 ): SpriteStack {
   const skin = cfg.skin ?? 'none';
-  const key = `av:round:${skin}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const key = `av:round2:${skin}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
     const m = new VoxelModel(20, 20, 34);
     const lOff = pose === 'walk1' ? -1 : pose === 'walk2' ? 1 : 0;
@@ -1072,7 +1114,7 @@ export function getSeatedAvatarInChairStack(
   held: HeldItem
 ): SpriteStack {
   const skin = cfg.skin ?? 'none';
-  const key = `sit:round:${skin}:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const key = `sit:round2:${skin}:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
     const m = new VoxelModel(26, 26, 37);
 

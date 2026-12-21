@@ -12,9 +12,20 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.15.1';
+export const CURRENT_VERSION = 'v1.15.2';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.15.2',
+    date: '2026-12-21',
+    title: 'Cute Kawaii Superhero Skins',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Redesigned Captain America, Spider-Man, Hulk, and Batman skins into glossy kawaii chibi style with sparkly eyes, rosy pink cheeks, tiny smiles, seamless round jaws, curved helmet wings, and tapered pointed bat ears across 2D previews and 2.5D.',
+      },
+    ],
+  },
   {
     version: 'v1.15.1',
     date: '2026-12-21',

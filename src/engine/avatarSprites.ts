@@ -96,39 +96,41 @@ function drawSuperheroSkinFrame(
     );
   }
 
-  // Helper: Captain America's round Vibranium shield
+  // Helper: Captain America's round Vibranium shield with tiny center star pixel
   const drawCapShield = (sx: number, sy: number) => {
     fillRoundedRect(ctx, sx + 1, sy, 6, 8, '#dc2626');
     fillRoundedRect(ctx, sx, sy + 1, 8, 6, '#dc2626');
     fillRoundedRect(ctx, sx + 1, sy + 1, 6, 6, '#f8fafc');
     fillRoundedRect(ctx, sx + 2, sy + 2, 4, 4, '#dc2626');
-    ctx.fillStyle = '#1d4ed8';
+    ctx.fillStyle = '#2563eb';
     ctx.fillRect(sx + 3, sy + 3, 2, 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(sx + 3, sy + 3, 1, 1);
   };
 
   if (skinId === 'captain_america') {
     if (dir === 'down' && !isSit) drawCapShield(14, ty - 1);
 
-    // Legs & red boots
+    // Legs & cute stubby rounded red boots
     if (isSit) {
-      ctx.fillStyle = '#1e3a8a';
+      ctx.fillStyle = '#1d4ed8';
       ctx.fillRect(8, 23, 8, 2);
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(8, 25, 3, 2);
-      ctx.fillRect(13, 25, 3, 2);
+      fillRoundedRect(ctx, 8, 25, 3, 2, '#dc2626');
+      fillRoundedRect(ctx, 13, 25, 3, 2, '#dc2626');
     } else {
-      ctx.fillStyle = '#1e3a8a';
+      ctx.fillStyle = '#2563eb';
       ctx.fillRect(8, leftLegY + Math.min(0, bobY), 3, leftH);
-      ctx.fillStyle = '#172554';
+      ctx.fillStyle = '#1d4ed8';
       ctx.fillRect(13, rightLegY + Math.min(0, bobY), 3, rightH);
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(8, leftLegY + leftH + Math.min(0, bobY), 3, 2);
-      ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 3, 2);
+      fillRoundedRect(ctx, 8, leftLegY + leftH + Math.min(0, bobY), 3, 2, '#dc2626');
+      fillRoundedRect(ctx, 13, rightLegY + rightH + Math.min(0, bobY), 3, 2, '#dc2626');
     }
 
-    // Rounded blue suit torso + red/white belly stripes + white star
-    fillRoundedRect(ctx, 7, ty, 10, 6, '#1e3a8a');
-    fillRoundedRect(ctx, 8, ty, 8, 5, '#1d4ed8');
+    // Plump rounded blue suit torso + crisp white star + red/white belly stripes
+    fillRoundedRect(ctx, 7, ty, 10, 6, '#1d4ed8');
+    fillRoundedRect(ctx, 8, ty, 8, 5, '#2563eb');
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillRect(9, ty + 1, 6, 1);
     ctx.fillStyle = '#dc2626';
     ctx.fillRect(9, ty + 4, 2, 2);
     ctx.fillRect(13, ty + 4, 2, 2);
@@ -139,112 +141,122 @@ function drawSuperheroSkinFrame(
       ctx.fillRect(11, ty + 1, 2, 2);
     }
 
-    // Arms & red gloves
+    // Rounded arms & cute red gloves
     if (isSit) {
-      ctx.fillStyle = '#1d4ed8';
       if (dir === 'up') {
-        ctx.fillRect(6, ty - 1 + lTap, 2, 4);
-        ctx.fillRect(16, ty - 1 + rTap, 2, 4);
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(6, ty - 2 + lTap, 2, 2);
-        ctx.fillRect(16, ty - 2 + rTap, 2, 2);
+        fillRoundedRect(ctx, 5, ty - 1 + lTap, 2, 4, '#2563eb');
+        fillRoundedRect(ctx, 17, ty - 1 + rTap, 2, 4, '#2563eb');
+        fillRoundedRect(ctx, 5, ty - 2 + lTap, 2, 2, '#dc2626');
+        fillRoundedRect(ctx, 17, ty - 2 + rTap, 2, 2, '#dc2626');
       } else if (dir === 'down') {
-        ctx.fillRect(6, ty + 1, 2, 4);
-        ctx.fillRect(16, ty + 1, 2, 4);
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(8, ty + 4 + lTap, 2, 2);
-        ctx.fillRect(14, ty + 4 + rTap, 2, 2);
+        fillRoundedRect(ctx, 5, ty + 1, 2, 4, '#2563eb');
+        fillRoundedRect(ctx, 17, ty + 1, 2, 4, '#2563eb');
+        fillRoundedRect(ctx, 8, ty + 4 + lTap, 2, 2, '#dc2626');
+        fillRoundedRect(ctx, 14, ty + 4 + rTap, 2, 2, '#dc2626');
       } else if (dir === 'left') {
-        ctx.fillRect(4, ty + 2 + lTap, 4, 2);
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(3, ty + 2 + lTap, 2, 2);
+        fillRoundedRect(ctx, 4, ty + 2 + lTap, 4, 2, '#2563eb');
+        fillRoundedRect(ctx, 3, ty + 2 + lTap, 2, 2, '#dc2626');
       } else {
-        ctx.fillRect(16, ty + 2 + rTap, 4, 2);
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(19, ty + 2 + rTap, 2, 2);
+        fillRoundedRect(ctx, 16, ty + 2 + rTap, 4, 2, '#2563eb');
+        fillRoundedRect(ctx, 19, ty + 2 + rTap, 2, 2, '#dc2626');
       }
     } else {
-      ctx.fillStyle = '#1d4ed8';
-      ctx.fillRect(6, leftArmY, 2, 4);
-      ctx.fillRect(16, rightArmY, 2, 4);
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(6, leftArmY + 3, 2, 2);
-      ctx.fillRect(16, rightArmY + 3, 2, 2);
+      fillRoundedRect(ctx, 5, leftArmY, 2, 4, '#2563eb');
+      fillRoundedRect(ctx, 17, rightArmY, 2, 4, '#2563eb');
+      fillRoundedRect(ctx, 5, leftArmY + 3, 2, 2, '#dc2626');
+      fillRoundedRect(ctx, 17, rightArmY + 3, 2, 2, '#dc2626');
     }
 
     if (dir === 'up' && !isSit) drawCapShield(8, ty - 1);
     if (dir === 'left' && !isSit) drawCapShield(11, ty - 1);
     if (dir === 'right' && !isSit) drawCapShield(5, ty - 1);
 
-    // Cute round chibi head with blue helmet cowl, peach jaw, white 'A' & side wings
-    fillCircleHead(ctx, 4, hy, 16, 14, '#1e3a8a');
-    fillCircleHead(ctx, 5, hy, 14, 13, '#1d4ed8');
+    // Glossy kawaii round blue helmet cowl + peach face + sparkly eyes + rosy cheeks + wings
+    fillCircleHead(ctx, 4, hy, 16, 14, '#1d4ed8');
+    fillCircleHead(ctx, 5, hy, 14, 13, '#2563eb');
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillRect(8, hy + 1, 8, 1);
+
     if (dir === 'down') {
-      fillRoundedRect(ctx, 7, hy + 8, 10, 5, '#f2c19b');
+      fillRoundedRect(ctx, 6, hy + 8, 12, 5, '#fed7aa');
+      // Sparkly kawaii eyes
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(7, hy + 6, 2, 3);
       ctx.fillRect(15, hy + 6, 2, 3);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(7, hy + 6, 1, 1);
       ctx.fillRect(15, hy + 6, 1, 1);
-      ctx.fillStyle = '#1d4ed8';
-      ctx.fillRect(11, hy + 7, 2, 2);
+      // Rosy pink cheeks + tiny cute smile
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.6)';
+      ctx.fillRect(5, hy + 9, 2, 2);
+      ctx.fillRect(17, hy + 9, 2, 2);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.fillRect(11, hy + 10, 2, 1);
       // Forehead 'A'
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(11, hy + 2, 2, 1);
-      ctx.fillRect(10, hy + 3, 1, 3);
-      ctx.fillRect(13, hy + 3, 1, 3);
+      ctx.fillRect(10, hy + 3, 1, 2);
+      ctx.fillRect(13, hy + 3, 1, 2);
       ctx.fillRect(11, hy + 4, 2, 1);
-      // Helmet wings
+      // Curved white side helmet wings
       ctx.fillRect(3, hy + 4, 2, 2);
+      ctx.fillRect(2, hy + 3, 1, 2);
       ctx.fillRect(19, hy + 4, 2, 2);
+      ctx.fillRect(21, hy + 3, 1, 2);
     } else if (dir === 'left') {
-      fillRoundedRect(ctx, 5, hy + 8, 6, 5, '#f2c19b');
+      fillRoundedRect(ctx, 5, hy + 8, 6, 5, '#fed7aa');
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(6, hy + 6, 2, 3);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(6, hy + 6, 1, 1);
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.6)';
+      ctx.fillRect(7, hy + 9, 2, 2);
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(12, hy + 4, 3, 2);
+      ctx.fillRect(14, hy + 3, 2, 1);
     } else if (dir === 'right') {
-      fillRoundedRect(ctx, 13, hy + 8, 6, 5, '#f2c19b');
+      fillRoundedRect(ctx, 13, hy + 8, 6, 5, '#fed7aa');
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(16, hy + 6, 2, 3);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(17, hy + 6, 1, 1);
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.6)';
+      ctx.fillRect(15, hy + 9, 2, 2);
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(9, hy + 4, 3, 2);
+      ctx.fillRect(8, hy + 3, 2, 1);
     } else {
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(3, hy + 4, 2, 2);
+      ctx.fillRect(2, hy + 3, 1, 2);
       ctx.fillRect(19, hy + 4, 2, 2);
+      ctx.fillRect(21, hy + 3, 1, 2);
     }
     return s;
   }
 
   if (skinId === 'spider_man') {
-    // Blue legs + crimson boots
+    // Blue legs + cute stubby rounded crimson boots
     if (isSit) {
-      ctx.fillStyle = '#1d4ed8';
+      ctx.fillStyle = '#2563eb';
       ctx.fillRect(8, 23, 8, 2);
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(8, 25, 3, 2);
-      ctx.fillRect(13, 25, 3, 2);
+      fillRoundedRect(ctx, 8, 25, 3, 2, '#ef4444');
+      fillRoundedRect(ctx, 13, 25, 3, 2, '#ef4444');
     } else {
-      ctx.fillStyle = '#1d4ed8';
+      ctx.fillStyle = '#2563eb';
       ctx.fillRect(8, leftLegY + Math.min(0, bobY), 3, leftH);
-      ctx.fillStyle = '#1e40af';
+      ctx.fillStyle = '#1d4ed8';
       ctx.fillRect(13, rightLegY + Math.min(0, bobY), 3, rightH);
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(8, leftLegY + leftH + Math.min(0, bobY), 3, 2);
-      ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 3, 2);
+      fillRoundedRect(ctx, 8, leftLegY + leftH + Math.min(0, bobY), 3, 2, '#ef4444');
+      fillRoundedRect(ctx, 13, rightLegY + rightH + Math.min(0, bobY), 3, 2, '#ef4444');
     }
 
-    // Rounded red chest/shoulders + blue sides + tiny black spider emblem
-    fillRoundedRect(ctx, 7, ty, 10, 6, '#1d4ed8');
-    fillRoundedRect(ctx, 8, ty, 8, 5, '#dc2626');
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(8, ty, 8, 2);
+    // Plump rounded red-and-blue onesie torso + tiny cute spider emblem
+    fillRoundedRect(ctx, 7, ty, 10, 6, '#2563eb');
+    fillRoundedRect(ctx, 8, ty, 8, 5, '#ef4444');
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillRect(9, ty + 1, 6, 1);
+    ctx.fillStyle = '#ef4444';
     ctx.fillRect(11, ty + 4, 2, 2);
     if (dir === 'down' || dir === 'up') {
       ctx.fillStyle = '#0f172a';
@@ -253,187 +265,201 @@ function drawSuperheroSkinFrame(
       ctx.fillRect(13, ty + 1, 1, 1);
     }
 
-    // Red arms/gloves
+    // Rounded arms & cute red gloves
     if (isSit) {
-      ctx.fillStyle = '#1d4ed8';
       if (dir === 'up') {
-        ctx.fillRect(6, ty - 1 + lTap, 2, 4);
-        ctx.fillRect(16, ty - 1 + rTap, 2, 4);
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(6, ty - 2 + lTap, 2, 2);
-        ctx.fillRect(16, ty - 2 + rTap, 2, 2);
+        fillRoundedRect(ctx, 5, ty - 1 + lTap, 2, 4, '#2563eb');
+        fillRoundedRect(ctx, 17, ty - 1 + rTap, 2, 4, '#2563eb');
+        fillRoundedRect(ctx, 5, ty - 2 + lTap, 2, 2, '#ef4444');
+        fillRoundedRect(ctx, 17, ty - 2 + rTap, 2, 2, '#ef4444');
       } else if (dir === 'down') {
-        ctx.fillRect(6, ty + 1, 2, 4);
-        ctx.fillRect(16, ty + 1, 2, 4);
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(8, ty + 4 + lTap, 2, 2);
-        ctx.fillRect(14, ty + 4 + rTap, 2, 2);
+        fillRoundedRect(ctx, 5, ty + 1, 2, 4, '#2563eb');
+        fillRoundedRect(ctx, 17, ty + 1, 2, 4, '#2563eb');
+        fillRoundedRect(ctx, 8, ty + 4 + lTap, 2, 2, '#ef4444');
+        fillRoundedRect(ctx, 14, ty + 4 + rTap, 2, 2, '#ef4444');
       } else if (dir === 'left') {
-        ctx.fillRect(4, ty + 2 + lTap, 4, 2);
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(3, ty + 2 + lTap, 2, 2);
+        fillRoundedRect(ctx, 4, ty + 2 + lTap, 4, 2, '#2563eb');
+        fillRoundedRect(ctx, 3, ty + 2 + lTap, 2, 2, '#ef4444');
       } else {
-        ctx.fillRect(16, ty + 2 + rTap, 4, 2);
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(19, ty + 2 + rTap, 2, 2);
+        fillRoundedRect(ctx, 16, ty + 2 + rTap, 4, 2, '#2563eb');
+        fillRoundedRect(ctx, 19, ty + 2 + rTap, 2, 2, '#ef4444');
       }
     } else {
-      ctx.fillStyle = '#1d4ed8';
-      ctx.fillRect(6, leftArmY, 2, 3);
-      ctx.fillRect(16, rightArmY, 2, 3);
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(6, leftArmY + 2, 2, 3);
-      ctx.fillRect(16, rightArmY + 2, 2, 3);
+      fillRoundedRect(ctx, 5, leftArmY, 2, 3, '#2563eb');
+      fillRoundedRect(ctx, 17, rightArmY, 2, 3, '#2563eb');
+      fillRoundedRect(ctx, 5, leftArmY + 2, 2, 3, '#ef4444');
+      fillRoundedRect(ctx, 17, rightArmY + 2, 2, 3, '#ef4444');
     }
 
-    // Cute round crimson masked head + web grid + bold white eyes
-    fillCircleHead(ctx, 4, hy, 16, 14, '#991b1b');
-    fillCircleHead(ctx, 5, hy, 14, 13, '#dc2626');
-    // Subtle dark web lines tucked inside circular head
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.3)';
+    // Vibrant glossy round crimson head + subtle web lines + big adorable Spidey eyes
+    fillCircleHead(ctx, 4, hy, 16, 14, '#b91c1c');
+    fillCircleHead(ctx, 5, hy, 14, 13, '#ef4444');
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillRect(8, hy + 1, 8, 1);
+    // Subtle dark web lines
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.22)';
     ctx.fillRect(11, hy, 1, 13);
     ctx.fillRect(5, hy + 5, 14, 1);
     ctx.fillRect(6, hy + 10, 12, 1);
 
     if (dir === 'down') {
-      // Bold black-outlined cute white Spidey eyes
-      fillRoundedRect(ctx, 6, hy + 5, 5, 5, '#0f172a');
-      fillRoundedRect(ctx, 13, hy + 5, 5, 5, '#0f172a');
+      // Big adorable rounded kawaii Spidey eyes
+      fillRoundedRect(ctx, 5, hy + 5, 6, 5, '#0f172a');
+      fillRoundedRect(ctx, 13, hy + 5, 6, 5, '#0f172a');
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(7, hy + 6, 3, 3);
-      ctx.fillRect(14, hy + 6, 3, 3);
-      ctx.fillRect(6, hy + 6, 1, 1);
-      ctx.fillRect(17, hy + 6, 1, 1);
+      ctx.fillRect(6, hy + 6, 4, 3);
+      ctx.fillRect(14, hy + 6, 4, 3);
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(6, hy + 8, 2, 1);
+      ctx.fillRect(16, hy + 8, 2, 1);
+      // Subtle cute blush dots under outer eyes
+      ctx.fillStyle = 'rgba(251, 113, 133, 0.5)';
+      ctx.fillRect(5, hy + 10, 2, 1);
+      ctx.fillRect(17, hy + 10, 2, 1);
     } else if (dir === 'left') {
-      fillRoundedRect(ctx, 5, hy + 5, 5, 5, '#0f172a');
+      fillRoundedRect(ctx, 5, hy + 5, 6, 5, '#0f172a');
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(6, hy + 6, 3, 3);
+      ctx.fillRect(6, hy + 6, 4, 3);
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(6, hy + 8, 2, 1);
     } else if (dir === 'right') {
-      fillRoundedRect(ctx, 14, hy + 5, 5, 5, '#0f172a');
+      fillRoundedRect(ctx, 13, hy + 5, 6, 5, '#0f172a');
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(15, hy + 6, 3, 3);
+      ctx.fillRect(14, hy + 6, 4, 3);
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(16, hy + 8, 2, 1);
     }
     return s;
   }
 
   if (skinId === 'hulk') {
-    // Purple tattered shorts + bare big green feet
+    // Bright violet-purple shorts + cute stubby rounded bare green feet
     if (isSit) {
-      ctx.fillStyle = '#7e22ce';
-      ctx.fillRect(7, 23, 10, 2);
-      ctx.fillStyle = '#16a34a';
-      ctx.fillRect(7, 25, 4, 2);
-      ctx.fillRect(13, 25, 4, 2);
-    } else {
-      ctx.fillStyle = '#7e22ce';
-      ctx.fillRect(7, leftLegY + Math.min(0, bobY), 4, leftH);
       ctx.fillStyle = '#9333ea';
+      ctx.fillRect(7, 23, 10, 2);
+      fillRoundedRect(ctx, 7, 25, 4, 2, '#16a34a');
+      fillRoundedRect(ctx, 13, 25, 4, 2, '#16a34a');
+    } else {
+      ctx.fillStyle = '#9333ea';
+      ctx.fillRect(7, leftLegY + Math.min(0, bobY), 4, leftH);
+      ctx.fillStyle = '#7e22ce';
       ctx.fillRect(13, rightLegY + Math.min(0, bobY), 4, rightH);
-      ctx.fillStyle = '#16a34a';
-      ctx.fillRect(7, leftLegY + leftH + Math.min(0, bobY), 4, 2);
-      ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 4, 2);
+      fillRoundedRect(ctx, 7, leftLegY + leftH + Math.min(0, bobY), 4, 2, '#16a34a');
+      fillRoundedRect(ctx, 13, rightLegY + rightH + Math.min(0, bobY), 4, 2, '#16a34a');
     }
 
-    // Broader rounded muscular gamma-green torso (12px plump bean)
+    // Chubby cute bright-green torso + purple shorts waistband
     fillRoundedRect(ctx, 6, ty, 12, 6, '#16a34a');
     fillRoundedRect(ctx, 7, ty, 10, 5, '#22c55e');
     ctx.fillStyle = '#4ade80';
-    ctx.fillRect(8, ty + 1, 3, 2);
-    ctx.fillRect(13, ty + 1, 3, 2);
-    // Purple shorts waistband
-    ctx.fillStyle = '#7e22ce';
+    ctx.fillRect(8, ty + 1, 8, 1);
+    ctx.fillStyle = '#9333ea';
     ctx.fillRect(7, ty + 5, 10, 2);
 
-    // Muscular green arms
+    // Chubby cute rounded green arms
     if (isSit) {
-      ctx.fillStyle = '#22c55e';
       if (dir === 'up') {
-        ctx.fillRect(4, ty - 1 + lTap, 3, 5);
-        ctx.fillRect(17, ty - 1 + rTap, 3, 5);
+        fillRoundedRect(ctx, 4, ty - 1 + lTap, 3, 5, '#22c55e');
+        fillRoundedRect(ctx, 17, ty - 1 + rTap, 3, 5, '#22c55e');
       } else if (dir === 'down') {
-        ctx.fillRect(4, ty + 1, 3, 5);
-        ctx.fillRect(17, ty + 1, 3, 5);
+        fillRoundedRect(ctx, 4, ty + 1, 3, 5, '#22c55e');
+        fillRoundedRect(ctx, 17, ty + 1, 3, 5, '#22c55e');
       } else if (dir === 'left') {
-        ctx.fillRect(3, ty + 2 + lTap, 5, 3);
+        fillRoundedRect(ctx, 3, ty + 2 + lTap, 5, 3, '#22c55e');
       } else {
-        ctx.fillRect(16, ty + 2 + rTap, 5, 3);
+        fillRoundedRect(ctx, 16, ty + 2 + rTap, 5, 3, '#22c55e');
       }
     } else {
-      ctx.fillStyle = '#16a34a';
-      ctx.fillRect(4, leftArmY, 3, 5);
-      ctx.fillRect(17, rightArmY, 3, 5);
+      fillRoundedRect(ctx, 4, leftArmY, 3, 5, '#16a34a');
+      fillRoundedRect(ctx, 17, rightArmY, 3, 5, '#16a34a');
       ctx.fillStyle = '#22c55e';
-      ctx.fillRect(5, leftArmY, 2, 4);
-      ctx.fillRect(17, rightArmY, 2, 4);
+      ctx.fillRect(5, leftArmY + 1, 2, 3);
+      ctx.fillRect(17, rightArmY + 1, 2, 3);
     }
 
-    // Cute round gamma-green chibi head + rounded black hair + furrowed brows & sparkle eyes
+    // Cute plump gamma-green round head + fluffy dark hair + sparkly eyes + rosy cheeks
     fillCircleHead(ctx, 4, hy, 16, 14, '#16a34a');
     fillCircleHead(ctx, 5, hy, 14, 13, '#22c55e');
+    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(8, hy + 4, 8, 1);
+    // Fluffy rounded dark hair cap + uneven bangs tufts
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(8, hy - 1, 8, 1);
     ctx.fillRect(6, hy, 12, 2);
     ctx.fillRect(4, hy + 2, 16, 2);
-    ctx.fillRect(5, hy + 4, 3, 1);
-    ctx.fillRect(11, hy + 4, 2, 1);
-    ctx.fillRect(16, hy + 4, 3, 1);
+    ctx.fillRect(5, hy + 3, 3, 1);
+    ctx.fillRect(11, hy + 3, 2, 1);
+    ctx.fillRect(16, hy + 3, 3, 1);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(8, hy, 8, 1);
+
     if (dir === 'up') {
       fillCircleHead(ctx, 4, hy, 16, 12, '#0f172a');
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(8, hy + 1, 8, 1);
     } else if (dir === 'down') {
-      // Furrowed cute brow + sparkly eyes + small grin
+      // Cute tiny determined brows + sparkly kawaii eyes + rosy cheeks + smile
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(6, hy + 6, 4, 1);
-      ctx.fillRect(14, hy + 6, 4, 1);
-      ctx.fillRect(7, hy + 7, 2, 3);
-      ctx.fillRect(15, hy + 7, 2, 3);
+      ctx.fillRect(6, hy + 5, 3, 1);
+      ctx.fillRect(15, hy + 5, 3, 1);
+      ctx.fillRect(7, hy + 6, 2, 3);
+      ctx.fillRect(15, hy + 6, 2, 3);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(7, hy + 7, 1, 1);
-      ctx.fillRect(15, hy + 7, 1, 1);
+      ctx.fillRect(7, hy + 6, 1, 1);
+      ctx.fillRect(15, hy + 6, 1, 1);
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.55)';
+      ctx.fillRect(5, hy + 9, 2, 2);
+      ctx.fillRect(17, hy + 9, 2, 2);
       ctx.fillStyle = '#14532d';
-      ctx.fillRect(10, hy + 11, 4, 1);
+      ctx.fillRect(10, hy + 10, 4, 1);
     } else if (dir === 'left') {
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(5, hy + 6, 4, 1);
-      ctx.fillRect(6, hy + 7, 2, 3);
+      ctx.fillRect(5, hy + 5, 3, 1);
+      ctx.fillRect(6, hy + 6, 2, 3);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(6, hy + 7, 1, 1);
+      ctx.fillRect(6, hy + 6, 1, 1);
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.55)';
+      ctx.fillRect(7, hy + 9, 2, 2);
     } else {
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(15, hy + 6, 4, 1);
-      ctx.fillRect(16, hy + 7, 2, 3);
+      ctx.fillRect(16, hy + 5, 3, 1);
+      ctx.fillRect(16, hy + 6, 2, 3);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(17, hy + 7, 1, 1);
+      ctx.fillRect(17, hy + 6, 1, 1);
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.55)';
+      ctx.fillRect(15, hy + 9, 2, 2);
     }
     return s;
   }
 
-  // Batman — flowing dark cape behind body
+  // Batman — cute scalloped dark mini-cape behind body
   if (dir === 'down' && !isSit) {
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(6, ty + 1, 12, 9);
+    fillRoundedRect(ctx, 5, ty + 1, 14, 9, '#0f172a');
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(6, ty + 2, 12, 6);
   }
 
-  // Dark pants + black boots
+  // Dark pants + cute stubby rounded black boots
   if (isSit) {
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(8, 23, 8, 2);
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(8, 25, 3, 2);
-    ctx.fillRect(13, 25, 3, 2);
+    fillRoundedRect(ctx, 8, 25, 3, 2, '#0f172a');
+    fillRoundedRect(ctx, 13, 25, 3, 2, '#0f172a');
   } else {
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(8, leftLegY + Math.min(0, bobY), 3, leftH);
     ctx.fillRect(13, rightLegY + Math.min(0, bobY), 3, rightH);
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(8, leftLegY + leftH + Math.min(0, bobY), 3, 2);
-    ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 3, 2);
+    fillRoundedRect(ctx, 8, leftLegY + leftH + Math.min(0, bobY), 3, 2, '#0f172a');
+    fillRoundedRect(ctx, 13, rightLegY + rightH + Math.min(0, bobY), 3, 2, '#0f172a');
   }
 
-  // Rounded slate-gray armored torso + yellow oval bat emblem + gold utility belt
+  // Plump rounded slate-gray suit + golden oval bat emblem + gold utility belt
   fillRoundedRect(ctx, 7, ty, 10, 6, '#334155');
   fillRoundedRect(ctx, 8, ty, 8, 5, '#475569');
   ctx.fillStyle = '#eab308';
   ctx.fillRect(8, ty + 4, 8, 1);
+  ctx.fillStyle = '#fde047';
+  ctx.fillRect(11, ty + 4, 2, 1);
   if (dir === 'down') {
     ctx.fillStyle = '#facc15';
     ctx.fillRect(10, ty + 1, 4, 2);
@@ -441,66 +467,81 @@ function drawSuperheroSkinFrame(
     ctx.fillRect(11, ty + 1, 2, 1);
   }
 
-  // Arms & black gloves
+  // Rounded arms & cute black gloves
   if (isSit) {
-    ctx.fillStyle = '#334155';
     if (dir === 'up') {
-      ctx.fillRect(6, ty - 1 + lTap, 2, 4);
-      ctx.fillRect(16, ty - 1 + rTap, 2, 4);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(6, ty - 2 + lTap, 2, 2);
-      ctx.fillRect(16, ty - 2 + rTap, 2, 2);
+      fillRoundedRect(ctx, 5, ty - 1 + lTap, 2, 4, '#334155');
+      fillRoundedRect(ctx, 17, ty - 1 + rTap, 2, 4, '#334155');
+      fillRoundedRect(ctx, 5, ty - 2 + lTap, 2, 2, '#0f172a');
+      fillRoundedRect(ctx, 17, ty - 2 + rTap, 2, 2, '#0f172a');
     } else if (dir === 'down') {
-      ctx.fillRect(6, ty + 1, 2, 4);
-      ctx.fillRect(16, ty + 1, 2, 4);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(8, ty + 4 + lTap, 2, 2);
-      ctx.fillRect(14, ty + 4 + rTap, 2, 2);
+      fillRoundedRect(ctx, 5, ty + 1, 2, 4, '#334155');
+      fillRoundedRect(ctx, 17, ty + 1, 2, 4, '#334155');
+      fillRoundedRect(ctx, 8, ty + 4 + lTap, 2, 2, '#0f172a');
+      fillRoundedRect(ctx, 14, ty + 4 + rTap, 2, 2, '#0f172a');
     } else if (dir === 'left') {
-      ctx.fillRect(4, ty + 2 + lTap, 4, 2);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(3, ty + 2 + lTap, 2, 2);
+      fillRoundedRect(ctx, 4, ty + 2 + lTap, 4, 2, '#334155');
+      fillRoundedRect(ctx, 3, ty + 2 + lTap, 2, 2, '#0f172a');
     } else {
-      ctx.fillRect(16, ty + 2 + rTap, 4, 2);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(19, ty + 2 + rTap, 2, 2);
+      fillRoundedRect(ctx, 16, ty + 2 + rTap, 4, 2, '#334155');
+      fillRoundedRect(ctx, 19, ty + 2 + rTap, 2, 2, '#0f172a');
     }
   } else {
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(6, leftArmY, 2, 4);
-    ctx.fillRect(16, rightArmY, 2, 4);
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(6, leftArmY + 3, 2, 2);
-    ctx.fillRect(16, rightArmY + 3, 2, 2);
+    fillRoundedRect(ctx, 5, leftArmY, 2, 4, '#334155');
+    fillRoundedRect(ctx, 17, rightArmY, 2, 4, '#334155');
+    fillRoundedRect(ctx, 5, leftArmY + 3, 2, 2, '#0f172a');
+    fillRoundedRect(ctx, 17, rightArmY + 3, 2, 2, '#0f172a');
   }
 
-  // Full draped back cape when facing up
+  // Cute scalloped draped back cape when facing up
   if (dir === 'up' && !isSit) {
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(5, ty, 14, 9);
+    fillRoundedRect(ctx, 5, ty, 14, 9, '#0f172a');
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(7, ty + 1, 10, 7);
   }
 
-  // Cute round dark cowl head with pointed bat ears + peach chin + white slit eyes
+  // Tapered pointed chibi bat ears
   ctx.fillStyle = '#0f172a';
-  ctx.fillRect(5, hy - 2, 2, 4);
-  ctx.fillRect(17, hy - 2, 2, 4);
+  ctx.fillRect(5, hy - 1, 2, 3);
+  ctx.fillRect(17, hy - 1, 2, 3);
+  ctx.fillRect(5, hy - 3, 1, 2);
+  ctx.fillRect(18, hy - 3, 1, 2);
+
+  // Cute round glossy midnight cowl head + peach chin + white eyes + blush + smile
   fillCircleHead(ctx, 4, hy, 16, 14, '#0f172a');
-  fillCircleHead(ctx, 5, hy + 1, 14, 12, '#1e293b');
+  fillCircleHead(ctx, 5, hy, 14, 13, '#1e293b');
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(8, hy + 1, 8, 1);
+
   if (dir === 'down') {
-    fillRoundedRect(ctx, 7, hy + 9, 10, 4, '#f2c19b');
+    fillRoundedRect(ctx, 7, hy + 9, 10, 4, '#fed7aa');
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(7, hy + 6, 3, 2);
     ctx.fillRect(14, hy + 6, 3, 2);
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(7, hy + 7, 1, 1);
+    ctx.fillRect(16, hy + 7, 1, 1);
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.5)';
+    ctx.fillRect(6, hy + 9, 2, 1);
+    ctx.fillRect(16, hy + 9, 2, 1);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.fillRect(11, hy + 11, 2, 1);
   } else if (dir === 'left') {
-    fillRoundedRect(ctx, 5, hy + 9, 5, 4, '#f2c19b');
+    fillRoundedRect(ctx, 5, hy + 9, 5, 4, '#fed7aa');
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(6, hy + 6, 3, 2);
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(6, hy + 7, 1, 1);
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.5)';
+    ctx.fillRect(7, hy + 9, 2, 1);
   } else if (dir === 'right') {
-    fillRoundedRect(ctx, 14, hy + 9, 5, 4, '#f2c19b');
+    fillRoundedRect(ctx, 14, hy + 9, 5, 4, '#fed7aa');
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(15, hy + 6, 3, 2);
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(17, hy + 7, 1, 1);
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.5)';
+    ctx.fillRect(15, hy + 9, 2, 1);
   }
   return s;
 }
