@@ -32,11 +32,9 @@ import { createSurface, get2DContext, type SpriteSurface } from './spriteCompile
 import {
   drawSpriteStack,
   getAutoWallStack,
-  getAvatarStack,
   getChairStack,
   getDeskStack,
   getFurnitureStack,
-  getSeatedAvatarInChairStack,
   getTileStack,
   getWallBridgeStack,
 } from './voxelStacks';
@@ -127,6 +125,52 @@ function dirToTurnRad(dir: Direction): number {
       return Math.PI;
     case 'right':
       return -Math.PI / 2;
+  }
+}
+
+function projectDirToScreen(dir: Direction, yaw: number): Direction {
+  const fx = dir === 'right' ? 1 : dir === 'left' ? -1 : 0;
+  const fy = dir === 'down' ? 1 : dir === 'up' ? -1 : 0;
+  const cs = Math.cos(yaw);
+  const sn = Math.sin(yaw);
+  const svx = fx * cs - fy * sn;
+  const svy = fx * sn + fy * cs;
+  if (Math.abs(svy) >= Math.abs(svx)) {
+    return svy >= 0 ? 'down' : 'up';
+  }
+  return svx >= 0 ? 'right' : 'left';
+}
+
+function drawAvatarBillboard(
+  ctx: CanvasRenderingContext2D,
+  sprite: SpriteSurface,
+  heldSpr: SpriteSurface | null,
+  screenDir: Direction,
+  wx: number,
+  wy: number,
+  wz: number,
+  isSit: boolean,
+  camera: CameraState,
+  viewW: number,
+  viewH: number
+): void {
+  const pos = projectWorld(wx, wy, wz, camera, viewW, viewH);
+  const spriteScale = getZoomScale(camera) * 1.1;
+  const drawW = Math.round(24 * spriteScale);
+  const drawH = Math.round(32 * spriteScale);
+  const dx = Math.round(pos.sx - drawW / 2);
+  const dy = Math.round(pos.sy - drawH + Math.round((isSit ? 5 : 3) * spriteScale));
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(sprite as CanvasImageSource, dx, dy, drawW, drawH);
+  if (heldSpr) {
+    const heldSz = Math.round(8 * spriteScale);
+    const hx =
+      screenDir === 'left'
+        ? dx + Math.round(1 * spriteScale)
+        : dx + Math.round(18 * spriteScale);
+    const hy = dy + Math.round(17 * spriteScale);
+    ctx.drawImage(heldSpr as CanvasImageSource, hx, hy, heldSz, heldSz);
   }
 }
 
@@ -1450,10 +1494,7 @@ function renderDiorama25D(
     }
   }
 
-  const occupiedChairIds = new Set<string>();
-  for (const p of players) {
-    if (p.sittingChairId) occupiedChairIds.add(p.sittingChairId);
-  }
+  const atlas = getOfficeSpriteAtlas();
 
   for (const item of layout.furniture) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
@@ -1462,10 +1503,6 @@ function renderDiorama25D(
     const wy = (item.y + item.h / 2) * TILE_SIZE;
 
     if (item.type === 'chair') {
-      if (occupiedChairIds.has(item.id)) {
-        // Rendered unified with the seated avatar below for clean 360-degree depth
-        continue;
-      }
       const dir = item.dir ?? 'up';
       const pairedDeskId = item.meta?.pairedDeskId;
       const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
@@ -1505,38 +1542,57 @@ function renderDiorama25D(
   }
 
   for (const p of players) {
+    const spriteSet = getAvatarSpriteSet(p.avatar);
     const pose = resolveAvatarPose(p, now);
+    const heldSpr = p.heldItem !== 'none' ? atlas.heldItems[p.heldItem] ?? null : null;
     if (p.sittingChairId) {
       const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
       if (chair) {
-        const pairedDeskId = chair.meta?.pairedDeskId;
-        const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
-        const chairColor = custom?.chairColor ?? '#3b82f6';
         const chairDir = chair.dir ?? 'up';
         const anchor = getChairSeatAnchor(chair, layout);
+        const screenDir = projectDirToScreen(chairDir, camera.yaw);
         const sitPose: 'sit1' | 'sit2' = pose === 'sit2' ? 'sit2' : 'sit1';
-        const stack = getSeatedAvatarInChairStack(
-          p.avatar,
-          chairColor,
-          sitPose,
-          p.heldItem
-        );
-        const turn = dirToTurnRad(chairDir);
+        const sprite = spriteSet.frames[`${screenDir}_${sitPose}`];
         stackItems.push({
-          depth: floorDepth(anchor.x, anchor.y),
+          depth: floorDepth(anchor.x, anchor.y) + 1,
           subLayer: 2,
           draw: () =>
-            drawSpriteStack(ctx, stack, anchor.x, anchor.y, 0, turn, camera, width, height),
+            drawAvatarBillboard(
+              ctx,
+              sprite,
+              heldSpr,
+              screenDir,
+              anchor.x,
+              anchor.y,
+              5,
+              true,
+              camera,
+              width,
+              height
+            ),
         });
         continue;
       }
     }
-    const stack = getAvatarStack(p.avatar, pose, p.heldItem);
-    const turn = dirToTurnRad(p.dir);
+    const screenDir = projectDirToScreen(p.dir, camera.yaw);
+    const sprite = spriteSet.frames[`${screenDir}_${pose}`];
     stackItems.push({
       depth: floorDepth(p.x, p.y) + 1,
       subLayer: 3,
-      draw: () => drawSpriteStack(ctx, stack, p.x, p.y, 0, turn, camera, width, height),
+      draw: () =>
+        drawAvatarBillboard(
+          ctx,
+          sprite,
+          heldSpr,
+          screenDir,
+          p.x,
+          p.y,
+          0,
+          false,
+          camera,
+          width,
+          height
+        ),
     });
   }
 
@@ -1583,13 +1639,19 @@ function renderDiorama25D(
       if (item.type === 'desk_slot') {
         const custom = deskCustomizations[item.id];
         const isLit = deskOccupied.get(item.id) || assignmentByDesk.has(item.id);
-        if (isLit) {
+        const monStyle = custom?.monitorStyle ?? 'none';
+        if (isLit && monStyle !== 'none') {
+          const isBattlestation =
+            monStyle === 'triple' ||
+            monStyle === 'quad' ||
+            monStyle === 'quad_wing' ||
+            monStyle === 'hexa';
           drawGlow3D(
             (item.x + item.w / 2) * TILE_SIZE,
             (item.y + item.h / 2) * TILE_SIZE - 4,
             24,
-            46,
-            `rgba(56, 189, 248, ${intensity})`
+            isBattlestation ? 66 : 46,
+            `rgba(56, 189, 248, ${isBattlestation ? intensity * 1.35 : intensity})`
           );
         }
         if (custom?.lampStyle && custom.lampStyle !== 'none') {

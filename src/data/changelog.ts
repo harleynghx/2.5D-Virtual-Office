@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.15.2';
+export const CURRENT_VERSION = 'v1.15.3';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.15.3',
+    date: '2026-12-21',
+    title: 'HD-2D Preview-Accurate Chibi Characters',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: '2.5D mode now renders the exact crisp, short, big-head chibi pixel sprites from the preview (billboarded with 360° camera-aware facing for both standard avatars and all superhero skins).',
+      },
+      {
+        tag: 'FIX',
+        text: 'Aligned 2.5D night-mode desk monitor glow to match 2D (no glow on empty tables, stronger glow on 3–6 monitor rigs).',
+      },
+    ],
+  },
   {
     version: 'v1.15.2',
     date: '2026-12-21',
