@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.11.1';
+export const CURRENT_VERSION = 'v1.11.2';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.11.2',
+    date: '2026-12-21',
+    title: 'Box Multi-Select to Move & Delete',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Drag a selection box on empty floor in Select mode (V) to highlight multiple objects at once (Shift to add/toggle, Ctrl+A to select all).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Drag any selected object (or press Arrow keys) to move the entire selected group together with bounds clamping and single-step Undo.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Delete (Del or floating ✕), Clone (Ctrl+D), or Rotate (R) all selected objects together in one action.',
+      },
+    ],
+  },
   {
     version: 'v1.11.1',
     date: '2026-12-21',

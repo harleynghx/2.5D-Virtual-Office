@@ -25,6 +25,7 @@ import {
   clampMapDimensions,
   createBlankOfficeShell,
   createPlacedFurniture,
+  findFurnitureInBox,
   findTopFurnitureAt,
   MAX_MAP_HEIGHT,
   MAX_MAP_WIDTH,
@@ -129,7 +130,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   const [activeTile, setActiveTile] = useState<TileType>('floor_wood');
   const [activeFurniture, setActiveFurniture] = useState<FurnitureType>('desk_slot');
   const [placeDir, setPlaceDir] = useState<Direction>('down');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [snapPx, setSnapPx] = useState<number>(1);
   const [catalogTab, setCatalogTab] = useState<'tiles' | 'furniture'>('furniture');
   const [showGrid, setShowGrid] = useState(true);
@@ -166,8 +167,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   activeFurnitureRef.current = activeFurniture;
   const placeDirRef = useRef<Direction>(placeDir);
   placeDirRef.current = placeDir;
-  const selectedIdRef = useRef<string | null>(selectedId);
-  selectedIdRef.current = selectedId;
+  const selectedIdsRef = useRef<string[]>(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const setSelection = useCallback((ids: string[]) => {
+    selectedIdsRef.current = ids;
+    setSelectedIds(ids);
+  }, []);
+  const marqueeRectRef = useRef<EditorPreview['marqueeRect']>(null);
   const snapPxRef = useRef<number>(snapPx);
   snapPxRef.current = snapPx;
   const showGridRef = useRef<boolean>(showGrid);
@@ -222,11 +228,21 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
     | {
         kind: 'move_furniture';
-        id: string;
-        offX: number;
-        offY: number;
+        ids: string[];
+        clickedId: string;
+        wasMulti: boolean;
+        startFx: number;
+        startFy: number;
+        origins: Array<{ id: string; x: number; y: number; w: number; h: number }>;
         before: OfficeLayout;
         moved: boolean;
+      }
+    | {
+        kind: 'marquee';
+        startFx: number;
+        startFy: number;
+        additive: boolean;
+        baseIds: string[];
       }
     | { kind: 'brush'; before: OfficeLayout; changed: boolean }
     | { kind: 'erase'; before: OfficeLayout; erasedCount: number; lastLabel: string }
@@ -362,13 +378,15 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     setDraft(previous);
     setWidthInput(String(previous.width));
     setHeightInput(String(previous.height));
-    if (selectedIdRef.current && !previous.furniture.some((f) => f.id === selectedIdRef.current)) {
-      setSelectedId(null);
+    const prevIds = selectedIdsRef.current;
+    if (prevIds.length > 0) {
+      const pruned = prevIds.filter((id) => previous.furniture.some((f) => f.id === id));
+      if (pruned.length !== prevIds.length) setSelection(pruned);
     }
     setDirty(true);
     soundEngine.playSfx('uiClick');
     flashStatus('Undo');
-  }, [flashStatus]);
+  }, [flashStatus, setSelection]);
 
   const handleRedo = useCallback(() => {
     const stack = redoRef.current;
@@ -398,80 +416,125 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         return;
       }
       const cur = draftRef.current;
-      const target = selectedIdRef.current
-        ? cur.furniture.find((f) => f.id === selectedIdRef.current) ?? null
-        : fallbackFx !== undefined && fallbackFy !== undefined
-        ? findTopFurnitureAt(cur, fallbackFx, fallbackFy)
-        : null;
-      if (!target) return;
+      const targetIds =
+        selectedIdsRef.current.length > 0
+          ? selectedIdsRef.current
+          : fallbackFx !== undefined && fallbackFy !== undefined
+          ? (() => {
+              const hit = findTopFurnitureAt(cur, fallbackFx, fallbackFy);
+              return hit ? [hit.id] : [];
+            })()
+          : [];
+      if (targetIds.length === 0) return;
 
+      const idSet = new Set(targetIds);
       const next = cloneLayout(cur);
-      const item = next.furniture.find((f) => f.id === target.id);
-      if (!item) return;
-      const nextDir = rotateDirectionCW(item.dir ?? (item.type === 'chair' ? 'up' : 'down'));
-      const { w, h } = getRotatedFootprint(item.type, nextDir);
-      item.dir = nextDir;
-      item.w = w;
-      item.h = h;
-      item.x = Math.max(0, Math.min(next.width - w, item.x));
-      item.y = Math.max(0, Math.min(next.height - h, item.y));
+      const rotatedIds: string[] = [];
+      let lastLabel = '';
+      let lastDir = '';
+      for (const item of next.furniture) {
+        if (!idSet.has(item.id)) continue;
+        const nextDir = rotateDirectionCW(item.dir ?? (item.type === 'chair' ? 'up' : 'down'));
+        const { w, h } = getRotatedFootprint(item.type, nextDir);
+        item.dir = nextDir;
+        item.w = w;
+        item.h = h;
+        item.x = Math.max(0, Math.min(next.width - w, item.x));
+        item.y = Math.max(0, Math.min(next.height - h, item.y));
+        rotatedIds.push(item.id);
+        lastLabel = FURNITURE_SPECS[item.type].label;
+        lastDir = nextDir.toUpperCase();
+      }
+      if (rotatedIds.length === 0) return;
       commitLayout(next);
-      setSelectedId(item.id);
+      setSelection(rotatedIds);
       soundEngine.playSfx('uiClick');
-      flashStatus(`Rotated ${FURNITURE_SPECS[item.type].label} (${nextDir.toUpperCase()})`);
+      flashStatus(
+        rotatedIds.length === 1
+          ? `Rotated ${lastLabel} (${lastDir})`
+          : `Rotated ${rotatedIds.length} objects`
+      );
     },
-    [commitLayout, flashStatus]
+    [commitLayout, flashStatus, setSelection]
   );
 
   const handleDuplicateSelected = useCallback(() => {
-    const id = selectedIdRef.current;
-    if (!id) return;
+    const ids = selectedIdsRef.current;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
     const cur = draftRef.current;
-    const src = cur.furniture.find((f) => f.id === id);
-    if (!src) return;
+    const sources = cur.furniture.filter((f) => idSet.has(f.id));
+    if (sources.length === 0) return;
     const offset = snapPxRef.current >= 32 ? 1 : 0.5;
-    const { layout: next, item } = createPlacedFurniture(
-      cur,
-      src.type,
-      src.x + offset,
-      src.y + offset,
-      src.dir ?? (src.type === 'chair' ? 'up' : 'down')
-    );
+    let next = cur;
+    const newIds: string[] = [];
+    for (const src of sources) {
+      const res = createPlacedFurniture(
+        next,
+        src.type,
+        src.x + offset,
+        src.y + offset,
+        src.dir ?? (src.type === 'chair' ? 'up' : 'down')
+      );
+      next = res.layout;
+      newIds.push(res.item.id);
+    }
     commitLayout(next);
-    setSelectedId(item.id);
+    setSelection(newIds);
     soundEngine.playSfx('uiClick');
-    flashStatus(`Duplicated ${FURNITURE_SPECS[src.type].label}`);
-  }, [commitLayout, flashStatus]);
+    flashStatus(
+      newIds.length === 1
+        ? `Duplicated ${FURNITURE_SPECS[sources[0].type].label}`
+        : `Duplicated ${newIds.length} objects`
+    );
+  }, [commitLayout, flashStatus, setSelection]);
 
   const handleDeleteSelected = useCallback(() => {
-    const id = selectedIdRef.current;
-    if (!id) return;
+    const ids = selectedIdsRef.current;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
     const cur = draftRef.current;
-    const idx = cur.furniture.findIndex((f) => f.id === id);
-    if (idx < 0) return;
+    const removed = cur.furniture.filter((f) => idSet.has(f.id));
+    if (removed.length === 0) return;
     const next = cloneLayout(cur);
-    const [removed] = next.furniture.splice(idx, 1);
+    next.furniture = next.furniture.filter((f) => !idSet.has(f.id));
     commitLayout(next);
-    setSelectedId(null);
+    setSelection([]);
     soundEngine.playSfx('uiClick');
-    flashStatus(`Deleted ${FURNITURE_SPECS[removed.type].label}`);
-  }, [commitLayout, flashStatus]);
+    flashStatus(
+      removed.length === 1
+        ? `Deleted ${FURNITURE_SPECS[removed[0].type].label}`
+        : `Deleted ${removed.length} objects`
+    );
+  }, [commitLayout, flashStatus, setSelection]);
 
   const handleNudgeSelected = useCallback(
     (dxPx: number, dyPx: number) => {
-      const id = selectedIdRef.current;
-      if (!id) return;
+      const ids = selectedIdsRef.current;
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
       const cur = draftRef.current;
-      const itemSrc = cur.furniture.find((f) => f.id === id);
-      if (!itemSrc) return;
-      const nx = Math.max(0, Math.min(cur.width - itemSrc.w, itemSrc.x + dxPx / TILE_SIZE));
-      const ny = Math.max(0, Math.min(cur.height - itemSrc.h, itemSrc.y + dyPx / TILE_SIZE));
-      if (Math.abs(nx - itemSrc.x) < 1e-6 && Math.abs(ny - itemSrc.y) < 1e-6) return;
+      const items = cur.furniture.filter((f) => idSet.has(f.id));
+      if (items.length === 0) return;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxR = -Infinity;
+      let maxB = -Infinity;
+      for (const it of items) {
+        minX = Math.min(minX, it.x);
+        minY = Math.min(minY, it.y);
+        maxR = Math.max(maxR, it.x + it.w);
+        maxB = Math.max(maxB, it.y + it.h);
+      }
+      const dx = Math.max(-minX, Math.min(cur.width - maxR, dxPx / TILE_SIZE));
+      const dy = Math.max(-minY, Math.min(cur.height - maxB, dyPx / TILE_SIZE));
+      if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return;
       const next = cloneLayout(cur);
-      const item = next.furniture.find((f) => f.id === id);
-      if (!item) return;
-      item.x = nx;
-      item.y = ny;
+      for (const it of next.furniture) {
+        if (!idSet.has(it.id)) continue;
+        it.x += dx;
+        it.y += dy;
+      }
       commitLayout(next);
     },
     [commitLayout]
@@ -504,13 +567,15 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     setHeightInput(String(height));
     const next = resizeOfficeLayout(draftRef.current, width, height);
     commitLayout(next);
-    if (selectedIdRef.current && !next.furniture.some((f) => f.id === selectedIdRef.current)) {
-      setSelectedId(null);
+    const prevIds = selectedIdsRef.current;
+    if (prevIds.length > 0) {
+      const pruned = prevIds.filter((id) => next.furniture.some((f) => f.id === id));
+      if (pruned.length !== prevIds.length) setSelection(pruned);
     }
     fitView(next);
     soundEngine.playSfx('uiClick');
     flashStatus(`Resized map to ${width}×${height}`);
-  }, [commitLayout, fitView, flashStatus, heightInput, widthInput]);
+  }, [commitLayout, fitView, flashStatus, heightInput, setSelection, widthInput]);
 
   const handleClearObjects = useCallback(() => {
     if (draftRef.current.furniture.length === 0) return;
@@ -523,10 +588,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     }
     const next = { ...cloneLayout(draftRef.current), furniture: [] };
     commitLayout(next);
-    setSelectedId(null);
+    setSelection([]);
     soundEngine.playSfx('uiClick');
     flashStatus('Cleared all objects');
-  }, [commitLayout, flashStatus]);
+  }, [commitLayout, flashStatus, setSelection]);
 
   const handleEmptyRoom = useCallback(() => {
     if (!window.confirm('Replace the current draft with an empty room shell? (Undoable with Ctrl+Z)')) {
@@ -539,11 +604,11 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       activeTile.startsWith('floor_') ? activeTile : 'floor_check';
     const shell = createBlankOfficeShell(width, height, floorTile);
     commitLayout(shell);
-    setSelectedId(null);
+    setSelection([]);
     fitView(shell);
     soundEngine.playSfx('uiClick');
     flashStatus(`Created empty ${width}×${height} room`);
-  }, [activeTile, commitLayout, fitView, flashStatus, heightInput, widthInput]);
+  }, [activeTile, commitLayout, fitView, flashStatus, heightInput, setSelection, widthInput]);
 
   const handleResetDefault = useCallback(async () => {
     if (saving) return;
@@ -559,7 +624,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       setUndoStack([]);
       setRedoStack([]);
       setDirty(false);
-      setSelectedId(null);
+      setSelection([]);
       setWidthInput(String(def.width));
       setHeightInput(String(def.height));
       fitView(def);
@@ -569,7 +634,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     } finally {
       setSaving(false);
     }
-  }, [fitView, flashStatus, onResetDefault, saving]);
+  }, [fitView, flashStatus, onResetDefault, saving, setSelection]);
 
   const handleZoomStep = useCallback((delta: number) => {
     setZoomIndex((prev) => {
@@ -637,7 +702,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 showGrid: showGridRef.current,
                 showSpawn: true,
                 rectPreview: rectPreviewRef.current,
-                selectedId: selectedIdRef.current,
+                selectedIds: selectedIdsRef.current,
+                marqueeRect: marqueeRectRef.current,
                 hoverTileX: snapTileCoord(hover.fx - fp.w / 2, curSnap),
                 hoverTileY: snapTileCoord(hover.fy - fp.h / 2, curSnap),
                 placeType: dragPayload.furniture,
@@ -655,7 +721,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 showGrid: showGridRef.current,
                 showSpawn: true,
                 rectPreview: rectPreviewRef.current,
-                selectedId: selectedIdRef.current,
+                selectedIds: selectedIdsRef.current,
+                marqueeRect: marqueeRectRef.current,
                 hoverTileX: snapTileCoord(hover.fx, curSnap),
                 hoverTileY: snapTileCoord(hover.fy, curSnap),
                 placeType: fType,
@@ -670,7 +737,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 showGrid: showGridRef.current,
                 showSpawn: true,
                 rectPreview: rectPreviewRef.current,
-                selectedId: selectedIdRef.current,
+                selectedIds: selectedIdsRef.current,
+                marqueeRect: marqueeRectRef.current,
                 dangerHoverId:
                   curMode === 'delete'
                     ? findTopFurnitureAt(draftRef.current, hover.fx, hover.fy)?.id ?? null
@@ -708,24 +776,37 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
           const bar = floatingBarRef.current;
           if (bar) {
-            const selId = selectedIdRef.current;
-            const sel =
-              selId && !preview25DRef.current
-                ? draftRef.current.furniture.find((f) => f.id === selId) ?? null
-                : null;
-            if (sel) {
-              const p = projectWorld(
-                (sel.x + sel.w / 2) * TILE_SIZE,
-                sel.y * TILE_SIZE,
-                0,
-                cameraRef.current,
-                rect.width,
-                rect.height
-              );
-              const cx = Math.max(76, Math.min(rect.width - 76, p.sx));
-              const cy = Math.max(44, Math.min(rect.height - 12, p.sy));
-              bar.style.display = 'flex';
-              bar.style.transform = `translate3d(${Math.round(cx)}px, ${Math.round(cy - 8)}px, 0) translate(-50%, -100%)`;
+            const ids = selectedIdsRef.current;
+            const isMarquee = dragStateRef.current?.kind === 'marquee';
+            if (ids.length > 0 && !preview25DRef.current && !isMarquee) {
+              const idSet = new Set(ids);
+              let minX = Infinity;
+              let maxX = -Infinity;
+              let minY = Infinity;
+              let found = false;
+              for (const f of draftRef.current.furniture) {
+                if (!idSet.has(f.id)) continue;
+                found = true;
+                minX = Math.min(minX, f.x);
+                maxX = Math.max(maxX, f.x + f.w);
+                minY = Math.min(minY, f.y);
+              }
+              if (found) {
+                const p = projectWorld(
+                  ((minX + maxX) / 2) * TILE_SIZE,
+                  minY * TILE_SIZE,
+                  0,
+                  cameraRef.current,
+                  rect.width,
+                  rect.height
+                );
+                const cx = Math.max(88, Math.min(rect.width - 88, p.sx));
+                const cy = Math.max(44, Math.min(rect.height - 12, p.sy));
+                bar.style.display = 'flex';
+                bar.style.transform = `translate3d(${Math.round(cx)}px, ${Math.round(cy - 8)}px, 0) translate(-50%, -100%)`;
+              } else {
+                bar.style.display = 'none';
+              }
             } else {
               bar.style.display = 'none';
             }
@@ -774,6 +855,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         handleDuplicateSelected();
         return;
       }
+      if (mod && key === 'a') {
+        e.preventDefault();
+        setMode('select');
+        const allIds = draftRef.current.furniture.map((f) => f.id);
+        setSelection(allIds);
+        flashStatus(`Selected ${allIds.length} objects`);
+        return;
+      }
 
       if (key === 'r' || key === 'f') {
         e.preventDefault();
@@ -781,7 +870,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedIdRef.current) {
+        if (selectedIdsRef.current.length > 0) {
           e.preventDefault();
           handleDeleteSelected();
         }
@@ -789,14 +878,15 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
       if (e.key === 'Escape') {
         rectPreviewRef.current = null;
+        marqueeRectRef.current = null;
         dragStateRef.current = null;
         setCatalogDrag(null);
-        setSelectedId(null);
+        setSelection([]);
         if (modeRef.current !== 'select') setMode('select');
         return;
       }
 
-      if (selectedIdRef.current) {
+      if (selectedIdsRef.current.length > 0) {
         const step = e.shiftKey ? 8 : Math.max(1, snapPxRef.current);
         if (e.key === 'ArrowUp') {
           e.preventDefault();
@@ -853,6 +943,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [
+    flashStatus,
     handleDeleteSelected,
     handleDuplicateSelected,
     handleNudgeSelected,
@@ -860,6 +951,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     handleRotateAction,
     handleSave,
     handleUndo,
+    setSelection,
   ]);
 
   const getWorldFromPointer = useCallback((clientX: number, clientY: number) => {
@@ -933,18 +1025,46 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (curMode === 'select') {
         const hit = findTopFurnitureAt(cur, pt.fx, pt.fy);
         if (hit) {
-          setSelectedId(hit.id);
+          let activeIds: string[];
+          if (e.shiftKey) {
+            if (selectedIdsRef.current.includes(hit.id)) {
+              setSelection(selectedIdsRef.current.filter((id) => id !== hit.id));
+              return;
+            }
+            activeIds = [...selectedIdsRef.current, hit.id];
+            setSelection(activeIds);
+          } else {
+            const alreadySelected = selectedIdsRef.current.includes(hit.id);
+            activeIds = alreadySelected ? selectedIdsRef.current : [hit.id];
+            if (!alreadySelected) setSelection(activeIds);
+          }
+          const idSet = new Set(activeIds);
+          const origins = cur.furniture
+            .filter((f) => idSet.has(f.id))
+            .map((f) => ({ id: f.id, x: f.x, y: f.y, w: f.w, h: f.h }));
           dragStateRef.current = {
             kind: 'move_furniture',
-            id: hit.id,
-            offX: pt.fx - hit.x,
-            offY: pt.fy - hit.y,
+            ids: activeIds,
+            clickedId: hit.id,
+            wasMulti: activeIds.length > 1,
+            startFx: pt.fx,
+            startFy: pt.fy,
+            origins,
             before: cloneLayout(cur),
             moved: false,
           };
         } else {
-          setSelectedId(null);
-          dragStateRef.current = { kind: 'pan', lastX: e.clientX, lastY: e.clientY };
+          const additive = e.shiftKey;
+          const baseIds = additive ? [...selectedIdsRef.current] : [];
+          if (!additive) setSelection([]);
+          marqueeRectRef.current = { x0: pt.fx, y0: pt.fy, x1: pt.fx, y1: pt.fy };
+          dragStateRef.current = {
+            kind: 'marquee',
+            startFx: pt.fx,
+            startFy: pt.fy,
+            additive,
+            baseIds,
+          };
         }
         return;
       }
@@ -980,7 +1100,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           placeDirRef.current
         );
         commitLayout(next);
-        setSelectedId(item.id);
+        setSelection([item.id]);
         soundEngine.playSfx('uiClick');
         return;
       }
@@ -988,7 +1108,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (curMode === 'rotate') {
         const hit = findTopFurnitureAt(cur, pt.fx, pt.fy);
         if (hit) {
-          setSelectedId(hit.id);
+          setSelection([hit.id]);
           handleRotateAction(pt.fx, pt.fy);
         }
         return;
@@ -1000,8 +1120,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         if (res) {
           draftRef.current = res.next;
           setDraft(res.next);
-          if (res.removedId && selectedIdRef.current === res.removedId) {
-            setSelectedId(null);
+          if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
+            setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
         }
         dragStateRef.current = {
@@ -1071,8 +1191,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         if (res) {
           draftRef.current = res.next;
           setDraft(res.next);
-          if (res.removedId && selectedIdRef.current === res.removedId) {
-            setSelectedId(null);
+          if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
+            setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
           drag.erasedCount += 1;
           drag.lastLabel = res.removedLabel;
@@ -1091,20 +1211,54 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         return;
       }
 
+      if (drag.kind === 'marquee') {
+        marqueeRectRef.current = { x0: drag.startFx, y0: drag.startFy, x1: pt.fx, y1: pt.fy };
+        const hits = findFurnitureInBox(
+          draftRef.current,
+          drag.startFx,
+          drag.startFy,
+          pt.fx,
+          pt.fy
+        ).map((f) => f.id);
+        const nextIds = drag.additive ? Array.from(new Set([...drag.baseIds, ...hits])) : hits;
+        setSelection(nextIds);
+        return;
+      }
+
       if (drag.kind === 'move_furniture') {
         const cur = draftRef.current;
-        const item = cur.furniture.find((f) => f.id === drag.id);
-        if (!item) return;
-        const rawX = pt.fx - drag.offX;
-        const rawY = pt.fy - drag.offY;
-        const nx = Math.max(0, Math.min(cur.width - item.w, snapTileCoord(rawX, snapPxRef.current)));
-        const ny = Math.max(0, Math.min(cur.height - item.h, snapTileCoord(rawY, snapPxRef.current)));
-        if (Math.abs(nx - item.x) < 1e-6 && Math.abs(ny - item.y) < 1e-6) return;
+        const rawDx = snapTileCoord(pt.fx - drag.startFx, snapPxRef.current);
+        const rawDy = snapTileCoord(pt.fy - drag.startFy, snapPxRef.current);
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxR = -Infinity;
+        let maxB = -Infinity;
+        for (const o of drag.origins) {
+          minX = Math.min(minX, o.x);
+          minY = Math.min(minY, o.y);
+          maxR = Math.max(maxR, o.x + o.w);
+          maxB = Math.max(maxB, o.y + o.h);
+        }
+        const dx = Math.max(-minX, Math.min(cur.width - maxR, rawDx));
+        const dy = Math.max(-minY, Math.min(cur.height - maxB, rawDy));
+        const originById = new Map(drag.origins.map((o) => [o.id, o]));
+        let changed = false;
+        for (const f of cur.furniture) {
+          const o = originById.get(f.id);
+          if (!o) continue;
+          if (Math.abs(o.x + dx - f.x) > 1e-6 || Math.abs(o.y + dy - f.y) > 1e-6) {
+            changed = true;
+            break;
+          }
+        }
+        if (!changed) return;
         const next = cloneLayout(cur);
-        const target = next.furniture.find((f) => f.id === drag.id);
-        if (!target) return;
-        target.x = nx;
-        target.y = ny;
+        for (const f of next.furniture) {
+          const o = originById.get(f.id);
+          if (!o) continue;
+          f.x = o.x + dx;
+          f.y = o.y + dy;
+        }
         draftRef.current = next;
         setDraft(next);
         drag.moved = true;
@@ -1146,8 +1300,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         const res = eraseTopAt(draftRef.current, pt.fx, pt.fy, pt.tx, pt.ty);
         if (res) {
           commitLayout(res.next);
-          if (res.removedId && selectedIdRef.current === res.removedId) {
-            setSelectedId(null);
+          if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
+            setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
           soundEngine.playSfx('uiClick');
           flashStatus(`Deleted ${res.removedLabel}`);
@@ -1160,8 +1314,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             ? `Deleted ${drag.lastLabel}`
             : `Deleted ${drag.erasedCount} objects`
         );
-      } else if (drag.kind === 'move_furniture' && drag.moved) {
-        pushUndoSnapshot(drag.before);
+      } else if (drag.kind === 'marquee') {
+        marqueeRectRef.current = null;
+      } else if (drag.kind === 'move_furniture') {
+        if (drag.moved) {
+          pushUndoSnapshot(drag.before);
+        } else if (drag.wasMulti) {
+          setSelection([drag.clickedId]);
+        }
       } else if (drag.kind === 'brush' && drag.changed) {
         pushUndoSnapshot(drag.before);
       } else if (drag.kind === 'rect') {
@@ -1234,7 +1394,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           payload.dir
         );
         commitLayout(next);
-        setSelectedId(item.id);
+        setSelection([item.id]);
         setMode('select');
         soundEngine.playSfx('uiClick');
         flashStatus(`Placed ${FURNITURE_SPECS[payload.furniture].label}`);
@@ -1249,9 +1409,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     [commitLayout, flashStatus, updateHover]
   );
 
-  const selectedItem = selectedId
-    ? draft.furniture.find((f) => f.id === selectedId) ?? null
-    : null;
+  const selectedItems = useMemo(() => {
+    if (selectedIds.length === 0) return [];
+    const idSet = new Set(selectedIds);
+    return draft.furniture.filter((f) => idSet.has(f.id));
+  }, [draft.furniture, selectedIds]);
+  const selectedItem = selectedItems.length === 1 ? selectedItems[0] : null;
 
   const isTileTool = mode === 'brush' || mode === 'rect_fill' || mode === 'wall_box';
   const zoomLabel = `${Math.round(ZOOM_STEPS[zoomIndex] * 100)}%`;
@@ -1531,7 +1694,48 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
           {/* Context Inspector */}
           <div className="p-3 border-b border-[#243247] bg-[#0d1422] space-y-2">
-            {mode === 'select' && selectedItem ? (
+            {mode === 'select' && selectedItems.length > 1 ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-pixel text-sky-300">
+                    {selectedItems.length} OBJECTS SELECTED
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelection([])}
+                    className="text-[9px] font-pixel text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    CLEAR SELECTION
+                  </button>
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  Drag any selected item to move all • Del to delete
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleRotateAction()}
+                    className="py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[10px] font-pixel text-amber-200 cursor-pointer"
+                  >
+                    ROTATE [R]
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDuplicateSelected}
+                    className="py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-[10px] font-pixel text-sky-200 cursor-pointer"
+                  >
+                    CLONE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelected}
+                    className="py-1 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[10px] font-pixel text-red-200 cursor-pointer"
+                  >
+                    DELETE
+                  </button>
+                </div>
+              </div>
+            ) : mode === 'select' && selectedItem ? (
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
                   <div className="w-12 h-9 rounded bg-[#131c2c] border border-sky-400/50 flex items-center justify-center shrink-0">
@@ -1669,7 +1873,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                   ? 'Click any furniture item on the map to rotate it 90°.'
                   : mode === 'delete'
                   ? 'Click or drag across objects to erase them. Tip: Right-click any object in any tool to instant-delete!'
-                  : 'Click an object to drag/rotate/delete it, right-click any object to instant-delete, or drag items out of the catalog.'}
+                  : 'Drag a box on empty floor to multi-select for move/delete • Shift+click to add • Ctrl+A select all • Right-drag or Space+drag to pan.'}
               </div>
             )}
           </div>
@@ -1832,6 +2036,11 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             onPointerDown={(e) => e.stopPropagation()}
             className="absolute top-0 left-0 z-20 flex items-center gap-1 bg-[#101829]/95 border border-sky-400/70 rounded-md px-1.5 py-1 shadow-xl"
           >
+            {selectedIds.length > 1 && (
+              <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/50 font-pixel text-[9px] text-sky-200 leading-none">
+                {selectedIds.length}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => handleRotateAction()}
@@ -1892,10 +2101,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <span>V Select</span>
           <span>B Brush</span>
           <span>G Fill</span>
-          <span>W Wall Box</span>
-          <span>X Erase</span>
-          <span>R Rotate</span>
-          <span>Right-Click Delete</span>
+          <span>Drag-Box Select</span>
+          <span>Ctrl+A All</span>
+          <span>Del Delete</span>
+          <span>Right-Drag Pan</span>
           <span>Ctrl+Z/Y Undo/Redo</span>
           <span>Ctrl+S Publish</span>
           <span>Space+Drag Pan</span>

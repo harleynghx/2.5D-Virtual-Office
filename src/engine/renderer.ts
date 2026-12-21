@@ -45,7 +45,14 @@ export interface EditorPreview {
   h?: number;
   dir?: Direction;
   selectedId?: string | null;
+  selectedIds?: string[];
   dangerHoverId?: string | null;
+  marqueeRect?: {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null;
   valid?: boolean;
   showGrid?: boolean;
   showSpawn?: boolean;
@@ -1009,27 +1016,57 @@ function renderClassic2D(
     entities[i].draw(ctx);
   }
 
-  if (editorPreview?.active && editorPreview.selectedId) {
-    const sel = layout.furniture.find((f) => f.id === editorPreview.selectedId);
-    if (sel) {
-      const sx = Math.round(sel.x * TILE_SIZE);
-      const sy = Math.round(sel.y * TILE_SIZE);
-      const sw = Math.round(sel.w * TILE_SIZE);
-      const sh = Math.round(sel.h * TILE_SIZE);
-      ctx.save();
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
-      ctx.fillRect(sx, sy, sw, sh);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
-      // Corner grab handles
-      ctx.fillStyle = '#ffffff';
-      const hs = 4;
-      ctx.fillRect(sx - 1, sy - 1, hs, hs);
-      ctx.fillRect(sx + sw - hs + 1, sy - 1, hs, hs);
-      ctx.fillRect(sx - 1, sy + sh - hs + 1, hs, hs);
-      ctx.fillRect(sx + sw - hs + 1, sy + sh - hs + 1, hs, hs);
-      ctx.restore();
+  if (editorPreview?.active) {
+    const selIds = editorPreview.selectedIds?.length
+      ? editorPreview.selectedIds
+      : editorPreview.selectedId
+      ? [editorPreview.selectedId]
+      : [];
+    if (selIds.length > 0) {
+      const selSet = new Set(selIds);
+      const selItems = layout.furniture.filter((f) => selSet.has(f.id));
+      if (selItems.length > 0) {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        ctx.save();
+        for (const sel of selItems) {
+          const sx = Math.round(sel.x * TILE_SIZE);
+          const sy = Math.round(sel.y * TILE_SIZE);
+          const sw = Math.round(sel.w * TILE_SIZE);
+          const sh = Math.round(sel.h * TILE_SIZE);
+          minX = Math.min(minX, sx);
+          minY = Math.min(minY, sy);
+          maxX = Math.max(maxX, sx + sw);
+          maxY = Math.max(maxY, sy + sh);
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+          ctx.fillRect(sx, sy, sw, sh);
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+          // Corner grab handles
+          ctx.fillStyle = '#ffffff';
+          const hs = 4;
+          ctx.fillRect(sx - 1, sy - 1, hs, hs);
+          ctx.fillRect(sx + sw - hs + 1, sy - 1, hs, hs);
+          ctx.fillRect(sx - 1, sy + sh - hs + 1, hs, hs);
+          ctx.fillRect(sx + sw - hs + 1, sy + sh - hs + 1, hs, hs);
+        }
+        if (selItems.length > 1) {
+          ctx.strokeStyle = '#7dd3fc';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 3]);
+          ctx.strokeRect(
+            minX - 3 + 0.5,
+            minY - 3 + 0.5,
+            maxX - minX + 5,
+            maxY - minY + 5
+          );
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+      }
     }
   }
 
@@ -1056,6 +1093,23 @@ function renderClassic2D(
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  if (editorPreview?.active && editorPreview.marqueeRect) {
+    const mr = editorPreview.marqueeRect;
+    const mx = Math.min(mr.x0, mr.x1) * TILE_SIZE;
+    const my = Math.min(mr.y0, mr.y1) * TILE_SIZE;
+    const mw = Math.abs(mr.x1 - mr.x0) * TILE_SIZE;
+    const mh = Math.abs(mr.y1 - mr.y0) * TILE_SIZE;
+    ctx.save();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(mx + 0.5, my + 0.5, Math.max(0, mw - 1), Math.max(0, mh - 1));
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   for (const pt of particles) {
