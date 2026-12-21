@@ -199,6 +199,21 @@ export class SupabaseBackend implements OfficeBackend {
     }
   }
 
+  async signInWithGoogle(): Promise<void> {
+    const { error } = await this.client.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+        queryParams: {
+          prompt: 'select_account',
+        },
+      },
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+  }
+
   async signOut(): Promise<void> {
     await this.disconnect();
     await this.client.auth.signOut();

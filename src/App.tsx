@@ -605,6 +605,10 @@ export const App: React.FC = () => {
           const sb = createBackend(false);
           await sb.signInWithGitHub();
         }}
+        onSignInGoogle={async () => {
+          const sb = createBackend(false);
+          await sb.signInWithGoogle();
+        }}
       />
     );
   }

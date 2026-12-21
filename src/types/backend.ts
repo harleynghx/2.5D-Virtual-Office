@@ -82,6 +82,7 @@ export interface OfficeBackend {
   signInWithEmail(email: string, password: string): Promise<UserProfile>;
   signUpWithEmail(creds: AuthCredentials): Promise<UserProfile>;
   signInWithGitHub(): Promise<void>;
+  signInWithGoogle(): Promise<void>;
   signOut(): Promise<void>;
   updateProfile(patch: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'avatar'>>): Promise<UserProfile>;
   setDemoRole?(role: UserRole): Promise<UserProfile>;

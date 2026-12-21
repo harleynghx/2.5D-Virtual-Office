@@ -170,6 +170,10 @@ export class LocalDemoBackend implements OfficeBackend {
     throw new Error('GitHub OAuth requires Supabase credentials in .env');
   }
 
+  async signInWithGoogle(): Promise<void> {
+    throw new Error('Google OAuth requires Supabase credentials in .env');
+  }
+
   async signOut(): Promise<void> {
     await this.disconnect();
     sessionStorage.removeItem(TAB_PROFILE_KEY);

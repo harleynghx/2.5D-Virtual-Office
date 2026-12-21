@@ -12,9 +12,20 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.14.1';
+export const CURRENT_VERSION = 'v1.14.2';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.14.2',
+    date: '2026-12-21',
+    title: 'Google OAuth Sign-In',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added Continue with Google OAuth sign-in alongside GitHub and Email/Password.',
+      },
+    ],
+  },
   {
     version: 'v1.14.1',
     date: '2026-12-21',
