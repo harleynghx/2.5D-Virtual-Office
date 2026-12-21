@@ -227,7 +227,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             >
               <IconEdit className="w-3.5 h-3.5" />
               <span className="hidden md:inline">
-                {adminEditMode ? 'EDITING OFFICE' : 'EDIT OFFICE'}
+                {adminEditMode ? 'MAP EDITOR OPEN' : 'MAP EDITOR'}
               </span>
             </button>
             <button

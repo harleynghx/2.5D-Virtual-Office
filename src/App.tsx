@@ -1,11 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { createBackend, isSupabaseConfigured } from './backend/createBackend';
-import {
-  AdminLayoutPanel,
-  type AdminToolMode,
-  type CatalogDragPayload,
-} from './components/AdminLayoutPanel';
 import { AuthScreen } from './components/AuthScreen';
 import { AvatarEditorModal } from './components/AvatarEditorModal';
 import { BottomToolbar } from './components/BottomToolbar';
@@ -13,18 +8,13 @@ import { ChangelogModal } from './components/ChangelogModal';
 import { DartboardModal } from './components/DartboardModal';
 import { DeskEditorModal } from './components/DeskEditorModal';
 import { JukeboxModal } from './components/JukeboxModal';
+import { MapEditorStudio } from './components/MapEditorStudio';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { PingPongModal } from './components/PingPongModal';
 import { RightSidebar } from './components/RightSidebar';
 import { RoleManagerModal } from './components/RoleManagerModal';
 import { WhiteboardModal } from './components/WhiteboardModal';
-import {
-  cloneLayout,
-  createDefaultOfficeLayout,
-  FURNITURE_SPECS,
-  getRotatedFootprint,
-  rotateDirectionCW,
-} from './data/defaultOffice';
+import { createDefaultOfficeLayout } from './data/defaultOffice';
 import { CURRENT_VERSION } from './data/changelog';
 import {
   loadInitialCameraState,
@@ -118,17 +108,8 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Admin Layout Editor state
+  // Full-screen Map Editor Studio state
   const [adminEditMode, setAdminEditMode] = useState(false);
-  const [adminTool, setAdminTool] = useState<AdminToolMode>({
-    kind: 'move',
-  });
-  const [selectedFurnitureId, setSelectedFurnitureId] = useState<string | null>(null);
-  const [snapPx, setSnapPx] = useState<number>(1);
-  const [catalogDragItem, setCatalogDragItem] = useState<CatalogDragPayload | null>(null);
-  const [layoutDirty, setLayoutDirty] = useState(false);
-  const [savingLayout, setSavingLayout] = useState(false);
-  const preEditLayoutRef = useRef<OfficeLayout | null>(null);
 
   const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
   const cameraRef = useRef<CameraState>(loadInitialCameraState(14 * 32, 9.5 * 32));
@@ -257,8 +238,6 @@ export const App: React.FC = () => {
         },
         onLayoutUpdated: (nextLayout) => {
           setLayout(nextLayout);
-          preEditLayoutRef.current = cloneLayout(nextLayout);
-          setLayoutDirty(false);
         },
         onDeskAssignmentsUpdated: (assigns) => {
           setDeskAssignments(assigns);
@@ -514,216 +493,40 @@ export const App: React.FC = () => {
     [giveHeldItem, profile, showToast, updateLocalPresence]
   );
 
-  // Admin Canvas Edit Handler
-  const handleAdminCanvasClick = useCallback(
-    (fx: number, fy: number) => {
-      if (!profile || !isAdminRole(profile.role)) return;
-      const tx = Math.floor(fx);
-      const ty = Math.floor(fy);
-
-      setLayout((prev) => {
-        const next = cloneLayout(prev);
-
-        if (adminTool.kind === 'place_tile') {
-          if (next.tiles[ty]) {
-            next.tiles[ty][tx] = adminTool.tile;
-          }
-        } else if (adminTool.kind === 'place_furniture') {
-          const { w, h } = getRotatedFootprint(adminTool.furniture, adminTool.dir);
-          const id = `${adminTool.furniture}-${Date.now().toString(36)}`;
-          const px = Math.max(0, Math.min(next.width - w, fx));
-          const py = Math.max(0, Math.min(next.height - h, fy));
-          next.furniture.push({
-            id,
-            type: adminTool.furniture,
-            x: px,
-            y: py,
-            w,
-            h,
-            dir: adminTool.dir,
-            meta:
-              adminTool.furniture === 'desk_slot'
-                ? { deskLabel: `Desk ${next.furniture.filter((f) => f.type === 'desk_slot').length + 1}` }
-                : adminTool.furniture === 'chair'
-                ? { seatKind: 'lounge' }
-                : undefined,
-          });
-          setSelectedFurnitureId(id);
-        } else if (adminTool.kind === 'rotate') {
-          const item = next.furniture.find(
-            (f) => fx >= f.x && fx < f.x + f.w && fy >= f.y && fy < f.y + f.h
-          );
-          if (!item) return prev;
-          const nextDir = rotateDirectionCW(item.dir ?? (item.type === 'chair' ? 'up' : 'down'));
-          const { w, h } = getRotatedFootprint(item.type, nextDir);
-          item.dir = nextDir;
-          item.w = w;
-          item.h = h;
-          item.x = Math.max(0, Math.min(next.width - w, item.x));
-          item.y = Math.max(0, Math.min(next.height - h, item.y));
-          setSelectedFurnitureId(item.id);
-          soundEngine.playSfx('uiClick');
-          showToast(`Rotated ${FURNITURE_SPECS[item.type].label} (${nextDir.toUpperCase()})`);
-        } else if (adminTool.kind === 'delete') {
-          let idx = -1;
-          for (let i = next.furniture.length - 1; i >= 0; i--) {
-            const f = next.furniture[i];
-            if (fx >= f.x && fx < f.x + f.w && fy >= f.y && fy < f.y + f.h) {
-              idx = i;
-              break;
-            }
-          }
-          if (idx >= 0) {
-            const [removed] = next.furniture.splice(idx, 1);
-            if (removed.id === selectedFurnitureId) setSelectedFurnitureId(null);
-          } else {
-            const zIdx = next.zones.findIndex(
-              (z) => Math.abs(z.x - tx) <= 1 && Math.abs(z.y - ty) <= 1
-            );
-            if (zIdx >= 0) next.zones.splice(zIdx, 1);
-          }
-        } else if (adminTool.kind === 'zone') {
-          next.zones.push({
-            id: `zone-${Date.now().toString(36)}`,
-            label: adminTool.label,
-            x: tx,
-            y: ty,
-            color: adminTool.color,
-          });
-        }
-
-        setLayoutDirty(true);
-        return next;
-      });
-    },
-    [adminTool, profile, selectedFurnitureId, showToast]
-  );
-
-  const handleMoveFurnitureLive = useCallback(
-    (id: string, x: number, y: number) => {
-      if (!profile || !isAdminRole(profile.role)) return;
-      setLayout((prev) => {
-        const next = cloneLayout(prev);
-        const item = next.furniture.find((f) => f.id === id);
-        if (!item) return prev;
-        if (Math.abs(item.x - x) < 1e-6 && Math.abs(item.y - y) < 1e-6) return prev;
-        item.x = x;
-        item.y = y;
-        return next;
-      });
-      setLayoutDirty(true);
-    },
-    [profile]
-  );
-
-  const handleDropCatalogItem = useCallback(
-    (payload: CatalogDragPayload, x: number, y: number) => {
-      if (!profile || !isAdminRole(profile.role)) return;
-      if (payload.kind === 'furniture') {
-        const fp = getRotatedFootprint(payload.furniture, payload.dir);
-        const id = `${payload.furniture}-${Date.now().toString(36)}`;
-        setLayout((prev) => {
-          const next = cloneLayout(prev);
-          next.furniture.push({
-            id,
-            type: payload.furniture,
-            x: Math.max(0, Math.min(next.width - fp.w, x)),
-            y: Math.max(0, Math.min(next.height - fp.h, y)),
-            w: fp.w,
-            h: fp.h,
-            dir: payload.dir,
-            meta:
-              payload.furniture === 'desk_slot'
-                ? { deskLabel: `Desk ${next.furniture.filter((f) => f.type === 'desk_slot').length + 1}` }
-                : payload.furniture === 'chair'
-                ? { seatKind: 'lounge' }
-                : undefined,
-          });
-          return next;
+  const clampLocalPlayerToLayout = useCallback(
+    (nextLayout: OfficeLayout) => {
+      const maxX = Math.max(48, (nextLayout.width - 1.5) * 32);
+      const maxY = Math.max(80, (nextLayout.height - 1.5) * 32);
+      setLocalPresence((prev) => {
+        if (!prev) return prev;
+        const nx = Math.max(48, Math.min(maxX, prev.x));
+        const ny = Math.max(80, Math.min(maxY, prev.y));
+        const chairStillExists =
+          !prev.sittingChairId ||
+          nextLayout.furniture.some((f) => f.type === 'chair' && f.id === prev.sittingChairId);
+        if (nx === prev.x && ny === prev.y && chairStillExists) return prev;
+        const updated: PresenceState = {
+          ...prev,
+          x: nx,
+          y: ny,
+          sittingChairId: chairStillExists ? prev.sittingChairId : null,
+          lastSeen: Date.now(),
+        };
+        if (!chairStillExists) canvasHandleRef.current?.standUpLocal();
+        saveLocalSpot(updated.userId, {
+          x: updated.x,
+          y: updated.y,
+          dir: updated.dir,
+          sittingChairId: updated.sittingChairId,
+          status: updated.status,
+          customStatus: updated.customStatus,
         });
-        setSelectedFurnitureId(id);
-        setAdminTool({ kind: 'move' });
-        setCatalogDragItem(null);
-        setLayoutDirty(true);
-        soundEngine.playSfx('uiClick');
-        showToast(`Placed ${FURNITURE_SPECS[payload.furniture].label} — drag to adjust or R to rotate`);
-      } else {
-        setLayout((prev) => {
-          const next = cloneLayout(prev);
-          const tx = Math.floor(x);
-          const ty = Math.floor(y);
-          if (next.tiles[ty]) next.tiles[ty][tx] = payload.tile;
-          return next;
-        });
-        setCatalogDragItem(null);
-        setLayoutDirty(true);
-      }
-    },
-    [profile, showToast]
-  );
-
-  const handleNudgeSelectedFurniture = useCallback(
-    (dxPx: number, dyPx: number) => {
-      if (!profile || !isAdminRole(profile.role) || !selectedFurnitureId) return;
-      setLayout((prev) => {
-        const next = cloneLayout(prev);
-        const item = next.furniture.find((f) => f.id === selectedFurnitureId);
-        if (!item) return prev;
-        item.x = Math.max(0, Math.min(next.width - item.w, item.x + dxPx / 32));
-        item.y = Math.max(0, Math.min(next.height - item.h, item.y + dyPx / 32));
-        return next;
+        backend.updatePresence(updated).catch(() => {});
+        return updated;
       });
-      setLayoutDirty(true);
+      canvasHandleRef.current?.fitOffice();
     },
-    [profile, selectedFurnitureId]
-  );
-
-  const handleDeleteSelectedFurniture = useCallback(() => {
-    if (!profile || !isAdminRole(profile.role) || !selectedFurnitureId) return;
-    setLayout((prev) => {
-      const next = cloneLayout(prev);
-      const idx = next.furniture.findIndex((f) => f.id === selectedFurnitureId);
-      if (idx < 0) return prev;
-      const [removed] = next.furniture.splice(idx, 1);
-      showToast(`Removed ${FURNITURE_SPECS[removed.type].label}`);
-      return next;
-    });
-    setSelectedFurnitureId(null);
-    setLayoutDirty(true);
-  }, [profile, selectedFurnitureId, showToast]);
-
-  const handleRotateAdminTool = useCallback(
-    (fx: number, fy: number) => {
-      if (!profile || !isAdminRole(profile.role)) return;
-      if (adminTool.kind === 'place_furniture') {
-        const nextDir = rotateDirectionCW(adminTool.dir);
-        setAdminTool({ ...adminTool, dir: nextDir });
-        soundEngine.playSfx('uiClick');
-        return;
-      }
-      setLayout((prev) => {
-        const next = cloneLayout(prev);
-        const item = selectedFurnitureId
-          ? next.furniture.find((f) => f.id === selectedFurnitureId)
-          : next.furniture.find(
-              (f) => fx >= f.x && fx < f.x + f.w && fy >= f.y && fy < f.y + f.h
-            );
-        if (!item) return prev;
-        const nextDir = rotateDirectionCW(item.dir ?? (item.type === 'chair' ? 'up' : 'down'));
-        const { w, h } = getRotatedFootprint(item.type, nextDir);
-        item.dir = nextDir;
-        item.w = w;
-        item.h = h;
-        item.x = Math.max(0, Math.min(next.width - w, item.x));
-        item.y = Math.max(0, Math.min(next.height - h, item.y));
-        setSelectedFurnitureId(item.id);
-        soundEngine.playSfx('uiClick');
-        showToast(`Rotated ${FURNITURE_SPECS[item.type].label} (${nextDir.toUpperCase()})`);
-        setLayoutDirty(true);
-        return next;
-      });
-    },
-    [adminTool, profile, selectedFurnitureId, showToast]
+    [backend]
   );
 
   const myClaimedDesk = useMemo(
@@ -816,18 +619,12 @@ export const App: React.FC = () => {
               sentAt: Date.now(),
             });
           }}
-          adminEditMode={adminEditMode && isAdminRole(profile.role)}
-          adminTool={adminTool}
-          selectedFurnitureId={selectedFurnitureId}
-          snapPx={snapPx}
-          catalogDragItem={catalogDragItem}
-          onAdminCanvasClick={handleAdminCanvasClick}
-          onRotateAdminTool={handleRotateAdminTool}
-          onSelectFurniture={setSelectedFurnitureId}
-          onMoveFurnitureLive={handleMoveFurnitureLive}
-          onDropCatalogItem={handleDropCatalogItem}
-          onNudgeSelectedFurniture={handleNudgeSelectedFurniture}
-          onDeleteSelectedFurniture={handleDeleteSelectedFurniture}
+          adminEditMode={false}
+          adminTool={{ kind: 'move' }}
+          selectedFurnitureId={null}
+          snapPx={1}
+          catalogDragItem={null}
+          onAdminCanvasClick={() => {}}
           handleRef={canvasHandleRef}
         />
 
@@ -874,64 +671,26 @@ export const App: React.FC = () => {
         />
 
         {adminEditMode && isAdminRole(profile.role) && (
-          <AdminLayoutPanel
-            tool={adminTool}
-            onChangeTool={(t) => {
-              if (t.kind !== 'move') setSelectedFurnitureId(null);
-              setAdminTool(t);
-            }}
-            selectedFurnitureId={selectedFurnitureId}
-            snapPx={snapPx}
-            onChangeSnapPx={setSnapPx}
-            onRotateSelected={() => handleRotateAdminTool(0, 0)}
-            onDeleteSelected={handleDeleteSelectedFurniture}
-            onStartCatalogDrag={setCatalogDragItem}
-            dirty={layoutDirty}
-            saving={savingLayout}
-            onSave={async () => {
-              setSavingLayout(true);
-              try {
-                await backend.saveLayout(layout);
-                preEditLayoutRef.current = cloneLayout(layout);
-                setLayoutDirty(false);
-                showToast('Office layout saved for all teammates!');
-              } catch (e) {
-                showToast(e instanceof Error ? e.message : 'Save failed');
-              } finally {
-                setSavingLayout(false);
-              }
-            }}
-            onReset={async () => {
-              const def = createDefaultOfficeLayout();
-              setSavingLayout(true);
-              try {
-                await backend.resetLayout(def);
-                setLayout(def);
-                preEditLayoutRef.current = cloneLayout(def);
-                setSelectedFurnitureId(null);
-                setLayoutDirty(false);
-                showToast('Reset office to default layout');
-              } finally {
-                setSavingLayout(false);
-              }
-            }}
-            onCancel={() => {
-              if (layoutDirty && preEditLayoutRef.current) {
-                setLayout(cloneLayout(preEditLayoutRef.current));
-                setLayoutDirty(false);
-                showToast('Discarded unsaved layout changes');
-              }
+          <MapEditorStudio
+            initialLayout={layout}
+            deskAssignments={deskAssignments}
+            deskCustomizations={deskCustomizations}
+            floorLampStates={floorLampStates}
+            lighting={lighting}
+            onSave={async (nextLayout) => {
+              await backend.saveLayout(nextLayout);
+              setLayout(nextLayout);
+              clampLocalPlayerToLayout(nextLayout);
               setAdminEditMode(false);
-              setSelectedFurnitureId(null);
-              setCatalogDragItem(null);
-              preEditLayoutRef.current = null;
+              showToast('Map published for all teammates!');
             }}
-            onClose={() => {
-              setAdminEditMode(false);
-              setSelectedFurnitureId(null);
-              setCatalogDragItem(null);
-              preEditLayoutRef.current = null;
+            onResetDefault={async (def) => {
+              await backend.resetLayout(def);
+              setLayout(def);
+              clampLocalPlayerToLayout(def);
+              showToast('Reset office to default layout');
             }}
+            onCancel={() => setAdminEditMode(false)}
           />
         )}
 
@@ -969,22 +728,7 @@ export const App: React.FC = () => {
         userRole={profile.role}
         adminEditMode={adminEditMode}
         onToggleAdminEditor={() => {
-          if (adminEditMode) {
-            if (layoutDirty && preEditLayoutRef.current) {
-              setLayout(cloneLayout(preEditLayoutRef.current));
-              setLayoutDirty(false);
-              showToast('Discarded unsaved layout changes');
-            }
-            setAdminEditMode(false);
-            setSelectedFurnitureId(null);
-            setCatalogDragItem(null);
-            preEditLayoutRef.current = null;
-          } else {
-            preEditLayoutRef.current = cloneLayout(layout);
-            setAdminEditMode(true);
-            setAdminTool({ kind: 'move' });
-            setSelectedFurnitureId(null);
-          }
+          setAdminEditMode((open) => !open);
         }}
         onOpenRoleManager={() => setShowRoleManager(true)}
         demoMode={backend.mode === 'demo'}

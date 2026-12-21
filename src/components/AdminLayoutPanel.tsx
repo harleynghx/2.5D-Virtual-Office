@@ -38,7 +38,7 @@ interface AdminLayoutPanelProps {
   onClose: () => void;
 }
 
-const TILE_CHOICES: { id: TileType; label: string }[] = [
+export const TILE_CHOICES: { id: TileType; label: string }[] = [
   { id: 'floor_check', label: 'Check Floor' },
   { id: 'floor_wood', label: 'Wood Planks' },
   { id: 'floor_lounge', label: 'Lounge Parquet' },
@@ -52,7 +52,7 @@ const TILE_CHOICES: { id: TileType; label: string }[] = [
   { id: 'wall_top', label: 'Wall Block' },
 ];
 
-const FURNITURE_CHOICES: FurnitureType[] = [
+export const FURNITURE_CHOICES: FurnitureType[] = [
   'desk_slot',
   'chair',
   'conf_table',
@@ -90,7 +90,7 @@ function dirToTurnRad(dir: Direction): number {
   }
 }
 
-function getTileThumbUrl(tile: TileType): string {
+export function getTileThumbUrl(tile: TileType): string {
   const key = `tile:${tile}`;
   const hit = thumbCache.get(key);
   if (hit) return hit;
@@ -110,7 +110,7 @@ function getTileThumbUrl(tile: TileType): string {
   return url;
 }
 
-function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string {
+export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string {
   const key = `furn:${ft}:${dir ?? 'default'}`;
   const hit = thumbCache.get(key);
   if (hit) return hit;

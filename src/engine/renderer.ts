@@ -46,6 +46,15 @@ export interface EditorPreview {
   dir?: Direction;
   selectedId?: string | null;
   valid?: boolean;
+  showGrid?: boolean;
+  showSpawn?: boolean;
+  rectPreview?: {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    kind: 'fill' | 'box';
+  } | null;
 }
 
 export interface RenderSceneInput {
@@ -721,13 +730,83 @@ function renderClassic2D(
   }
 
   if (editorPreview?.active) {
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-    ctx.lineWidth = 1;
-    for (let tx = minTx; tx <= maxTx; tx++) {
-      for (let ty = minTy; ty <= maxTy; ty++) {
-        ctx.strokeRect(tx * TILE_SIZE + 0.5, ty * TILE_SIZE + 0.5, TILE_SIZE, TILE_SIZE);
+    if (editorPreview.showGrid !== false) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+      ctx.lineWidth = 1;
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        for (let ty = minTy; ty <= maxTy; ty++) {
+          ctx.strokeRect(tx * TILE_SIZE + 0.5, ty * TILE_SIZE + 0.5, TILE_SIZE, TILE_SIZE);
+        }
       }
     }
+
+    if (editorPreview.rectPreview) {
+      const rp = editorPreview.rectPreview;
+      const rMinX = Math.max(0, Math.min(rp.x0, rp.x1));
+      const rMaxX = Math.min(layout.width - 1, Math.max(rp.x0, rp.x1));
+      const rMinY = Math.max(0, Math.min(rp.y0, rp.y1));
+      const rMaxY = Math.min(layout.height - 1, Math.max(rp.y0, rp.y1));
+      const rx = rMinX * TILE_SIZE;
+      const ry = rMinY * TILE_SIZE;
+      const rw = (rMaxX - rMinX + 1) * TILE_SIZE;
+      const rh = (rMaxY - rMinY + 1) * TILE_SIZE;
+
+      ctx.save();
+      if (rp.kind === 'fill') {
+        ctx.fillStyle = 'rgba(245, 200, 76, 0.26)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = '#f5c84c';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
+      } else {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+        for (let ty = rMinY; ty <= rMaxY; ty++) {
+          for (let tx = rMinX; tx <= rMaxX; tx++) {
+            if (ty === rMinY || ty === rMaxY || tx === rMinX || tx === rMaxX) {
+              ctx.fillRect(tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+            }
+          }
+        }
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
+      }
+      const countLabel = `${rMaxX - rMinX + 1}×${rMaxY - rMinY + 1}`;
+      ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const lw = ctx.measureText(countLabel).width + 10;
+      const lx = rx + rw / 2 - lw / 2;
+      const ly = ry + rh / 2 - 8;
+      ctx.fillStyle = 'rgba(11, 16, 27, 0.9)';
+      ctx.fillRect(lx, ly, lw, 16);
+      ctx.strokeStyle = rp.kind === 'fill' ? '#f5c84c' : '#38bdf8';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx + 0.5, ly + 0.5, lw - 1, 15);
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(countLabel, rx + rw / 2, ry + rh / 2);
+      ctx.restore();
+    }
+
+    if (editorPreview.showSpawn) {
+      const spx = layout.spawn.x * TILE_SIZE;
+      const spy = layout.spawn.y * TILE_SIZE;
+      ctx.save();
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.25)';
+      ctx.fillRect(spx, spy, TILE_SIZE, TILE_SIZE);
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(spx + 1, spy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+      ctx.fillStyle = '#10b981';
+      ctx.fillRect(spx + 1, spy - 11, 30, 11);
+      ctx.fillStyle = '#052e16';
+      ctx.font = 'bold 7px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SPAWN', spx + 16, spy - 5.5);
+      ctx.restore();
+    }
+
     const pw = (editorPreview.w ?? 1) * TILE_SIZE;
     const ph = (editorPreview.h ?? 1) * TILE_SIZE;
     const px = Math.round(editorPreview.hoverTileX * TILE_SIZE);

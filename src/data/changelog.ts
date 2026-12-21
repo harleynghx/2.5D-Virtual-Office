@@ -12,9 +12,32 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.10.0';
+export const CURRENT_VERSION = 'v1.11.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.11.0',
+    date: '2026-12-21',
+    title: 'Full-Screen Map Editor Studio',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Launched full-screen Map Editor Studio mode with dedicated toolbar, catalog sidebar, bottom status bar, and 2D / 2.5D live preview toggle.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added Brush, Rectangle Fill, and Wall Box drawing tools with live dimension preview pills for fast room building.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added Map Resize (14×10 up to 64×48), Empty Room generator, Reset Default, Spawn mover, and full Undo / Redo (Ctrl+Z / Ctrl+Y).',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Kept drag-and-drop catalog, click-select & drag-to-move (1px / 4px / 8px / 32px snap), R rotate, Ctrl+D clone, Arrow nudge, and Delete.',
+      },
+    ],
+  },
   {
     version: 'v1.10.0',
     date: '2026-12-18',
