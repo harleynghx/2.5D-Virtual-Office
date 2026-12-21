@@ -12,9 +12,20 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.14.2';
+export const CURRENT_VERSION = 'v1.14.3';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.14.3',
+    date: '2026-12-21',
+    title: 'Cuter Round Chibi Characters',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Rounded out all character & superhero heads into cute circular chibi proportions with sparkly kawaii eyes, rosy cheeks, tiny smile, glossy curved hair, and plump rounded bean bodies in both 2D and 2.5D.',
+      },
+    ],
+  },
   {
     version: 'v1.14.2',
     date: '2026-12-21',
