@@ -83,7 +83,12 @@ interface MapEditorStudioProps {
 }
 
 const MAX_UNDO = 50;
-const SNAP_OPTIONS = [1, 4, 8, 32] as const;
+const SNAP_OPTIONS: ReadonlyArray<{ px: number; label: string; title: string }> = [
+  { px: 1, label: 'FREE', title: 'Free Move (1px) — hold Alt to temporarily snap to tile' },
+  { px: 4, label: '4px', title: 'Snap to 4px sub-grid' },
+  { px: 8, label: '8px', title: 'Snap to 8px quarter-tile grid' },
+  { px: 32, label: 'TILE', title: 'Snap to Tile (32px) — hold Alt for temporary free move' },
+];
 
 const MODE_BUTTONS: { id: StudioMode; label: string; keyHint: string }[] = [
   { id: 'select', label: 'SELECT', keyHint: 'V' },
@@ -215,6 +220,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   });
   const rectPreviewRef = useRef<EditorPreview['rectPreview']>(null);
   const spaceHeldRef = useRef(false);
+  const altHeldRef = useRef(false);
+  const getEffectiveSnapPx = useCallback((altOverride?: boolean): number => {
+    const alt = altOverride ?? altHeldRef.current;
+    if (!alt) return snapPxRef.current;
+    return snapPxRef.current === 32 ? 1 : 32;
+  }, []);
   const dragStateRef = useRef<
     | null
     | { kind: 'pan'; lastX: number; lastY: number }
@@ -540,6 +551,32 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     [commitLayout]
   );
 
+  const handleAlignSelectedToTile = useCallback(() => {
+    const ids = selectedIdsRef.current;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const cur = draftRef.current;
+    let changed = false;
+    const next = cloneLayout(cur);
+    for (const item of next.furniture) {
+      if (!idSet.has(item.id)) continue;
+      const nx = Math.max(0, Math.min(next.width - item.w, Math.round(item.x)));
+      const ny = Math.max(0, Math.min(next.height - item.h, Math.round(item.y)));
+      if (Math.abs(nx - item.x) > 1e-6 || Math.abs(ny - item.y) > 1e-6) {
+        item.x = nx;
+        item.y = ny;
+        changed = true;
+      }
+    }
+    if (!changed) {
+      flashStatus('Already aligned to tile grid');
+      return;
+    }
+    commitLayout(next);
+    soundEngine.playSfx('uiClick');
+    flashStatus('Aligned to tile grid');
+  }, [commitLayout, flashStatus]);
+
   const handleSave = useCallback(async () => {
     if (saving) return;
     setSaving(true);
@@ -689,7 +726,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           stepCamera(cameraRef.current, !preview25DRef.current, dt);
 
           const curMode = modeRef.current;
-          const curSnap = snapPxRef.current;
+          const curSnap = getEffectiveSnapPx();
           const hover = hoverRef.current;
           const dragPayload = catalogDragRef.current;
           let editorPreview: EditorPreview | undefined;
@@ -723,8 +760,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 rectPreview: rectPreviewRef.current,
                 selectedIds: selectedIdsRef.current,
                 marqueeRect: marqueeRectRef.current,
-                hoverTileX: snapTileCoord(hover.fx, curSnap),
-                hoverTileY: snapTileCoord(hover.fy, curSnap),
+                hoverTileX: curSnap === 32 ? Math.floor(hover.fx) : snapTileCoord(hover.fx, curSnap),
+                hoverTileY: curSnap === 32 ? Math.floor(hover.fy) : snapTileCoord(hover.fy, curSnap),
                 placeType: fType,
                 w: fp.w,
                 h: fp.h,
@@ -833,6 +870,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         spaceHeldRef.current = true;
         return;
       }
+      if (e.key === 'Alt') {
+        altHeldRef.current = true;
+        return;
+      }
 
       if (mod && key === 'z') {
         e.preventDefault();
@@ -926,6 +967,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           }
         } else if (key === '5' || key === 'x') {
           setMode('delete');
+        } else if (key === 's') {
+          const nextSnap = snapPxRef.current === 32 ? 1 : 32;
+          snapPxRef.current = nextSnap;
+          setSnapPx(nextSnap);
+          soundEngine.playSfx('uiClick');
+          flashStatus(nextSnap === 32 ? 'Snap: TILE (32px)' : 'Snap: FREE MOVE (1px)');
         }
       }
     };
@@ -934,13 +981,23 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (e.code === 'Space') {
         spaceHeldRef.current = false;
       }
+      if (e.key === 'Alt') {
+        altHeldRef.current = false;
+      }
+    };
+
+    const onBlur = () => {
+      spaceHeldRef.current = false;
+      altHeldRef.current = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [
     flashStatus,
@@ -1020,7 +1077,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       const cur = draftRef.current;
       const curMode = modeRef.current;
-      const curSnap = snapPxRef.current;
+      const curSnap = getEffectiveSnapPx(e.altKey);
 
       if (curMode === 'select') {
         const hit = findTopFurnitureAt(cur, pt.fx, pt.fy);
@@ -1090,8 +1147,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (curMode === 'place_furniture') {
-        const sx = snapTileCoord(pt.fx, curSnap);
-        const sy = snapTileCoord(pt.fy, curSnap);
+        const sx = curSnap === 32 ? pt.tx : snapTileCoord(pt.fx, curSnap);
+        const sy = curSnap === 32 ? pt.ty : snapTileCoord(pt.fy, curSnap);
         const { layout: next, item } = createPlacedFurniture(
           cur,
           activeFurnitureRef.current,
@@ -1227,8 +1284,16 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       if (drag.kind === 'move_furniture') {
         const cur = draftRef.current;
-        const rawDx = snapTileCoord(pt.fx - drag.startFx, snapPxRef.current);
-        const rawDy = snapTileCoord(pt.fy - drag.startFy, snapPxRef.current);
+        const effSnap = getEffectiveSnapPx(e.altKey);
+        const anchor = drag.origins.find((o) => o.id === drag.clickedId) ?? drag.origins[0];
+        const rawDx =
+          effSnap > 1 && anchor
+            ? snapTileCoord(anchor.x + (pt.fx - drag.startFx), effSnap) - anchor.x
+            : snapTileCoord(pt.fx - drag.startFx, 1);
+        const rawDy =
+          effSnap > 1 && anchor
+            ? snapTileCoord(anchor.y + (pt.fy - drag.startFy), effSnap) - anchor.y
+            : snapTileCoord(pt.fy - drag.startFy, 1);
         let minX = Infinity;
         let minY = Infinity;
         let maxR = -Infinity;
@@ -1384,8 +1449,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       if (payload.kind === 'furniture') {
         const fp = getRotatedFootprint(payload.furniture, payload.dir);
-        const sx = snapTileCoord(pt.fx - fp.w / 2, snapPxRef.current);
-        const sy = snapTileCoord(pt.fy - fp.h / 2, snapPxRef.current);
+        const effSnap = getEffectiveSnapPx(e.altKey);
+        const sx = snapTileCoord(pt.fx - fp.w / 2, effSnap);
+        const sy = snapTileCoord(pt.fy - fp.h / 2, effSnap);
         const { layout: next, item } = createPlacedFurniture(
           cur,
           payload.furniture,
@@ -1522,19 +1588,25 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           </button>
 
           <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5">
-            {SNAP_OPTIONS.map((px) => (
+            <span className="px-1 text-[8px] font-pixel text-slate-500">SNAP</span>
+            {SNAP_OPTIONS.map((opt) => (
               <button
-                key={px}
+                key={opt.px}
                 type="button"
-                onClick={() => setSnapPx(px)}
+                onClick={() => {
+                  snapPxRef.current = opt.px;
+                  setSnapPx(opt.px);
+                }}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-pixel cursor-pointer ${
-                  snapPx === px
-                    ? 'bg-sky-500 text-slate-950 font-bold'
+                  snapPx === opt.px
+                    ? opt.px === 32
+                      ? 'bg-amber-400 text-slate-950 font-bold'
+                      : 'bg-sky-500 text-slate-950 font-bold'
                     : 'text-slate-400 hover:text-white'
                 }`}
-                title={`Snap furniture to ${px}px`}
+                title={opt.title}
               >
-                {px}px
+                {opt.label}
               </button>
             ))}
           </div>
@@ -1734,6 +1806,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                     DELETE
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleAlignSelectedToTile}
+                  className="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9px] font-pixel text-amber-200 cursor-pointer"
+                >
+                  ALIGN TO TILE GRID
+                </button>
               </div>
             ) : mode === 'select' && selectedItem ? (
               <div className="space-y-2">
@@ -1782,6 +1861,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                     DELETE
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleAlignSelectedToTile}
+                  className="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9px] font-pixel text-amber-200 cursor-pointer"
+                >
+                  ALIGN TO TILE GRID
+                </button>
               </div>
             ) : mode === 'place_furniture' ? (
               <div className="space-y-2">
@@ -2096,18 +2182,22 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <span>{draft.furniture.length} objects</span>
           <span className="text-slate-600">|</span>
           <span>{draft.zones.length} zones</span>
+          <span className="text-slate-600">|</span>
+          <span className={snapPx === 32 ? 'text-amber-300' : 'text-sky-300'}>
+            Snap: {SNAP_OPTIONS.find((o) => o.px === snapPx)?.label ?? `${snapPx}px`}
+          </span>
         </div>
         <div className="hidden md:flex items-center gap-3 text-slate-500">
           <span>V Select</span>
           <span>B Brush</span>
           <span>G Fill</span>
+          <span>S Free/Tile</span>
+          <span>Alt Hold Flip</span>
           <span>Drag-Box Select</span>
           <span>Ctrl+A All</span>
           <span>Del Delete</span>
-          <span>Right-Drag Pan</span>
           <span>Ctrl+Z/Y Undo/Redo</span>
           <span>Ctrl+S Publish</span>
-          <span>Space+Drag Pan</span>
         </div>
       </footer>
     </div>

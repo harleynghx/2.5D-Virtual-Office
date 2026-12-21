@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.11.2';
+export const CURRENT_VERSION = 'v1.11.3';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.11.3',
+    date: '2026-12-21',
+    title: 'Snap to Tile & Free Move Controls',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added clear FREE / 4px / 8px / TILE snap toggle in the Map Editor toolbar (S hotkey to flip Free ↔ Tile, hold Alt while dragging/placing to temporarily invert).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added ALIGN TO TILE GRID button in the selection inspector to snap selected objects squarely onto tile coordinates.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Moving off-grid objects in TILE mode now snaps directly onto the tile grid instead of keeping old pixel offsets.',
+      },
+    ],
+  },
   {
     version: 'v1.11.2',
     date: '2026-12-21',
