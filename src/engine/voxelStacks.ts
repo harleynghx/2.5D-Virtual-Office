@@ -7,6 +7,7 @@ import type {
 } from '../types/office';
 import type { AvatarPose } from './avatarSprites';
 import { getZoomScale, projectWorld, type CameraState } from './camera';
+import type { AutoWallFamily } from './mapEditorUtils';
 import { createSurface, get2DContext, shadeHex, type SpriteSurface } from './spriteCompiler';
 
 export interface SpriteStack {
@@ -262,6 +263,57 @@ export function getTileStack(tile: TileType): SpriteStack | null {
     default:
       return null;
   }
+}
+
+export function getAutoWallStack(family: AutoWallFamily, mask: number): SpriteStack {
+  return getOrBake(`autowall:${family}:${mask}`, () => {
+    const H = family === 'glass' ? 42 : family === 'wall_side' ? 44 : 22;
+    const m = new VoxelModel(32, 32, H);
+
+    const drawSeg = (x: number, y: number, w: number, d: number) => {
+      if (family === 'glass') {
+        m.box(x, y, 0, w, d, 3, '#334155');
+        m.box(x, y, 3, w, d, 18, '#7dd3fc');
+        m.box(x, y, 21, w, d, 18, '#bae6fd');
+        m.box(x, y, 39, w, d, 3, '#64748b');
+      } else if (family === 'divider_blue') {
+        m.box(x, y, 0, w, d, 3, '#1e293b');
+        m.box(x, y, 3, w, d, 17, '#3b5998');
+        m.box(x, y, 20, w, d, 2, '#60a5fa');
+      } else if (family === 'divider_amber') {
+        m.box(x, y, 0, w, d, 3, '#451a03');
+        m.box(x, y, 3, w, d, 17, '#b45309');
+        m.box(x, y, 20, w, d, 2, '#fbbf24');
+      } else {
+        m.box(x, y, 0, w, d, 4, '#2b3642');
+        m.box(x, y, 4, w, d, 14, '#485869');
+        m.box(x, y, 18, w, d, 2, '#cfd6e0');
+        m.box(x, y, 20, w, d, 22, '#697b8e');
+        m.box(x, y, 42, w, d, 2, '#3a4756');
+      }
+    };
+
+    if (family === 'wall_side') {
+      drawSeg(10, 10, 12, 12);
+      if (mask & 1) drawSeg(10, 0, 12, 12); // N
+      if (mask & 2) drawSeg(20, 10, 12, 12); // E
+      if (mask & 4) drawSeg(10, 20, 12, 12); // S
+      if (mask & 8) drawSeg(0, 10, 12, 12); // W
+    } else {
+      if (mask & 1) drawSeg(12, 0, 8, 13); // N
+      if (mask & 2) drawSeg(19, 12, 13, 8); // E
+      if (mask & 4) drawSeg(12, 19, 8, 13); // S
+      if (mask & 8) drawSeg(0, 12, 13, 8); // W
+      if (family === 'glass') {
+        m.box(12, 12, 0, 8, 8, 39, '#475569');
+        m.box(12, 12, 39, 8, 8, 3, '#64748b');
+      } else {
+        drawSeg(12, 12, 8, 8);
+      }
+    }
+
+    return m;
+  });
 }
 
 export function getChairStack(color: string, dir: Direction): SpriteStack {

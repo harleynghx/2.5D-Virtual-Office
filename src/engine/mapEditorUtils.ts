@@ -180,6 +180,24 @@ export function applyWallBox(
   const maxX = Math.min(layout.width - 1, Math.max(x0, x1));
   const minY = Math.max(0, Math.min(y0, y1));
   const maxY = Math.min(layout.height - 1, Math.max(y0, y1));
+
+  if (wallTile === 'wall_front') {
+    const next = cloneLayout(layout);
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const isCorner = (y === minY || y === maxY) && (x === minX || x === maxX);
+        const isLR = x === minX || x === maxX;
+        const isTB = y === minY || y === maxY;
+        if (!isLR && !isTB) continue;
+        if (!next.tiles[y]) continue;
+        if (isCorner) next.tiles[y][x] = 'wall_top';
+        else if (isLR) next.tiles[y][x] = 'wall_side';
+        else next.tiles[y][x] = 'wall_front';
+      }
+    }
+    return next;
+  }
+
   const coords: Array<{ x: number; y: number }> = [];
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
@@ -375,4 +393,62 @@ const TILE_ROTATION_PAIRS: Partial<Record<TileType, TileType>> = {
 
 export function rotateTileOrientation(tile: TileType): TileType | null {
   return TILE_ROTATION_PAIRS[tile] ?? null;
+}
+
+export type AutoWallFamily = 'glass' | 'divider_blue' | 'divider_amber' | 'wall_side';
+
+const WALL_CONNECT_TILES = new Set<TileType>([
+  'wall_top',
+  'wall_front',
+  'wall_side',
+  'window',
+  'window_side',
+  'divider_blue',
+  'divider_blue_v',
+  'divider_amber',
+  'divider_amber_v',
+  'glass_wall',
+  'glass_wall_v',
+]);
+
+export function getAutoWallFamily(tile: TileType): AutoWallFamily | null {
+  switch (tile) {
+    case 'glass_wall':
+    case 'glass_wall_v':
+      return 'glass';
+    case 'divider_blue':
+    case 'divider_blue_v':
+      return 'divider_blue';
+    case 'divider_amber':
+    case 'divider_amber_v':
+      return 'divider_amber';
+    case 'wall_side':
+      return 'wall_side';
+    default:
+      return null;
+  }
+}
+
+export function getAutoWallMask(
+  layout: OfficeLayout,
+  tx: number,
+  ty: number,
+  tile: TileType
+): number {
+  const connects = (x: number, y: number): boolean => {
+    const t = layout.tiles[y]?.[x];
+    return Boolean(t && WALL_CONNECT_TILES.has(t));
+  };
+  let mask = 0;
+  if (connects(tx, ty - 1)) mask |= 1; // N
+  if (connects(tx + 1, ty)) mask |= 2; // E
+  if (connects(tx, ty + 1)) mask |= 4; // S
+  if (connects(tx - 1, ty)) mask |= 8; // W
+
+  if (mask === 0) {
+    return tile === 'glass_wall' || tile === 'divider_blue' || tile === 'divider_amber'
+      ? 2 | 8
+      : 1 | 4;
+  }
+  return mask;
 }

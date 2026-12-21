@@ -21,11 +21,13 @@ import {
   type CameraState,
   type ViewMode,
 } from './camera';
-import { getChairSpritePair, getOfficeSpriteAtlas } from './officeSprites';
+import { getAutoWallFamily, getAutoWallMask } from './mapEditorUtils';
+import { getAutoWallSprite, getChairSpritePair, getOfficeSpriteAtlas } from './officeSprites';
 import { getChairSeatAnchor, type Particle, type SimPlayer } from './simulation';
 import { createSurface, get2DContext, type SpriteSurface } from './spriteCompiler';
 import {
   drawSpriteStack,
+  getAutoWallStack,
   getAvatarStack,
   getChairStack,
   getDeskStack,
@@ -681,7 +683,10 @@ function renderClassic2D(
     if (!row) continue;
     for (let tx = minTx; tx <= maxTx; tx++) {
       const tile = row[tx];
-      const sprite = atlas.tiles[tile] ?? atlas.tiles.floor_check;
+      const autoFam = getAutoWallFamily(tile);
+      const sprite = autoFam
+        ? getAutoWallSprite(autoFam, getAutoWallMask(layout, tx, ty, tile))
+        : atlas.tiles[tile] ?? atlas.tiles.floor_check;
       ctx.drawImage(sprite as CanvasImageSource, tx * TILE_SIZE, ty * TILE_SIZE);
     }
   }
@@ -1340,7 +1345,10 @@ function renderDiorama25D(
     if (!row) continue;
     for (let tx = 0; tx < layout.width; tx++) {
       const tile = row[tx];
-      const st = getTileStack(tile);
+      const autoFam = getAutoWallFamily(tile);
+      const st = autoFam
+        ? getAutoWallStack(autoFam, getAutoWallMask(layout, tx, ty, tile))
+        : getTileStack(tile);
       if (!st) continue;
       const wx = tx * TILE_SIZE + TILE_SIZE / 2;
       const wy =

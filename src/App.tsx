@@ -32,7 +32,13 @@ import type {
   HeldItem,
   UserStatus,
 } from './types/avatar';
-import { isAdminRole, type OfficeBackend, type UserProfile, type UserRole } from './types/backend';
+import {
+  isAdminRole,
+  isOwnerRole,
+  type OfficeBackend,
+  type UserProfile,
+  type UserRole,
+} from './types/backend';
 import type {
   DeskAssignment,
   DeskCustomization,
@@ -677,6 +683,7 @@ export const App: React.FC = () => {
             deskCustomizations={deskCustomizations}
             floorLampStates={floorLampStates}
             lighting={lighting}
+            canResetDefault={isOwnerRole(profile.role)}
             onSave={async (nextLayout) => {
               await backend.saveLayout(nextLayout);
               setLayout(nextLayout);

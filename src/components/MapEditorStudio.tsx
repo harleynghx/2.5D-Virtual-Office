@@ -82,6 +82,7 @@ interface MapEditorStudioProps {
   lighting: LightingMode;
   onSave: (nextLayout: OfficeLayout) => Promise<void>;
   onResetDefault: (defaultLayout: OfficeLayout) => Promise<void>;
+  canResetDefault: boolean;
   onCancel: () => void;
 }
 
@@ -125,6 +126,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   lighting,
   onSave,
   onResetDefault,
+  canResetDefault,
   onCancel,
 }) => {
   const [draft, setDraft] = useState<OfficeLayout>(() => cloneLayout(initialLayout));
@@ -725,8 +727,11 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   }, [activeTile, commitLayout, fitView, flashStatus, heightInput, setSelection, widthInput]);
 
   const handleResetDefault = useCallback(async () => {
-    if (saving) return;
-    if (!window.confirm('Reset the live office back to the built-in default layout?')) {
+    if (!canResetDefault || saving) return;
+    const typed = window.prompt(
+      'Type RESET to wipe the live office back to the default template:'
+    );
+    if (typed?.trim().toUpperCase() !== 'RESET') {
       return;
     }
     const def = createDefaultOfficeLayout();
@@ -748,7 +753,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     } finally {
       setSaving(false);
     }
-  }, [fitView, flashStatus, onResetDefault, saving, setSelection]);
+  }, [canResetDefault, fitView, flashStatus, onResetDefault, saving, setSelection]);
 
   const handleZoomStep = useCallback((delta: number) => {
     setZoomIndex((prev) => {
@@ -1652,15 +1657,17 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           >
             CLEAR OBJECTS
           </button>
-          <button
-            type="button"
-            onClick={handleResetDefault}
-            disabled={saving}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40"
-            title="Reset live office to default template"
-          >
-            RESET DEFAULT
-          </button>
+          {canResetDefault && (
+            <button
+              type="button"
+              onClick={handleResetDefault}
+              disabled={saving}
+              className="px-2 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40"
+              title="Owner only: Reset live office to default template"
+            >
+              RESET DEFAULT
+            </button>
+          )}
         </div>
 
         {/* Center Undo/Redo, Snap, Grid, View, Zoom */}

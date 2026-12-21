@@ -14,6 +14,7 @@ import type {
   TileType,
 } from '../types/office';
 import type { Direction, HeldItem } from '../types/avatar';
+import type { AutoWallFamily } from './mapEditorUtils';
 
 export interface OfficeSpriteAtlas {
   tiles: Record<TileType, SpriteSurface>;
@@ -1172,4 +1173,108 @@ export function getOfficeSpriteAtlas(): OfficeSpriteAtlas {
     ...props,
   };
   return cachedAtlas;
+}
+
+const autoWallSpriteCache = new Map<string, SpriteSurface>();
+
+export function getAutoWallSprite(family: AutoWallFamily, mask: number): SpriteSurface {
+  const key = `${family}:${mask}`;
+  const hit = autoWallSpriteCache.get(key);
+  if (hit) return hit;
+
+  const s = createSurface(32, 32);
+  const ctx = get2DContext(s);
+  ctx.fillStyle = '#d3d7df';
+  ctx.fillRect(0, 0, 32, 32);
+
+  const N = (mask & 1) !== 0;
+  const E = (mask & 2) !== 0;
+  const S = (mask & 4) !== 0;
+  const W = (mask & 8) !== 0;
+
+  const drawArms = (x0: number, thick: number, color: string, ext = 0) => {
+    ctx.fillStyle = color;
+    const mid = x0 + Math.floor(thick / 2);
+    ctx.fillRect(x0 - ext, x0 - ext, thick + ext * 2, thick + ext * 2);
+    if (N) ctx.fillRect(x0, 0, thick, mid + 1);
+    if (S) ctx.fillRect(x0, mid, thick, 32 - mid);
+    if (W) ctx.fillRect(0, x0, mid + 1, thick);
+    if (E) ctx.fillRect(mid, x0, 32 - mid, thick);
+  };
+
+  if (family === 'glass') {
+    // Soft floor shadow
+    ctx.fillStyle = 'rgba(15,23,42,0.18)';
+    ctx.fillRect(11, 15, 14, 10);
+    if (W) ctx.fillRect(0, 21, 16, 4);
+    if (E) ctx.fillRect(16, 21, 16, 4);
+    if (N) ctx.fillRect(21, 0, 4, 16);
+    if (S) ctx.fillRect(21, 16, 4, 16);
+
+    // Outer aluminum frame (10px thick, centered 11..21)
+    drawArms(11, 10, '#334155');
+    // Cyan glass core (6px thick)
+    drawArms(13, 6, '#7dd3fc');
+    // Upper light tint
+    drawArms(13, 3, '#bae6fd');
+
+    // Glint streaks along connected arms
+    ctx.fillStyle = '#f0f9ff';
+    if (W) {
+      ctx.fillRect(4, 14, 3, 2);
+      ctx.fillRect(6, 16, 2, 1);
+    }
+    if (E) {
+      ctx.fillRect(24, 14, 3, 2);
+      ctx.fillRect(26, 16, 2, 1);
+    }
+    if (N) {
+      ctx.fillRect(14, 4, 2, 3);
+      ctx.fillRect(16, 6, 1, 2);
+    }
+    if (S) {
+      ctx.fillRect(14, 24, 2, 3);
+      ctx.fillRect(16, 26, 1, 2);
+    }
+
+    // Center aluminum junction post
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(11, 11, 10, 10);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(12, 12, 8, 8);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(12, 12, 8, 2);
+  } else if (family === 'divider_blue') {
+    drawArms(11, 10, '#1e40af');
+    drawArms(13, 6, '#3b82f6');
+    drawArms(15, 2, '#60a5fa');
+    ctx.fillStyle = '#172554';
+    ctx.fillRect(12, 12, 8, 8);
+    ctx.fillStyle = '#3b82f6';
+    ctx.fillRect(13, 13, 6, 6);
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillRect(13, 13, 6, 2);
+  } else if (family === 'divider_amber') {
+    drawArms(11, 10, '#b45309');
+    drawArms(13, 6, '#f59e0b');
+    drawArms(15, 2, '#fcd34d');
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(12, 12, 8, 8);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(13, 13, 6, 6);
+    ctx.fillStyle = '#fcd34d';
+    ctx.fillRect(13, 13, 6, 2);
+  } else {
+    // wall_side auto-junction
+    drawArms(10, 12, '#2b3642');
+    drawArms(12, 8, '#485869');
+    drawArms(14, 4, '#697b8e');
+    ctx.fillStyle = '#3a4756';
+    ctx.fillRect(11, 11, 10, 10);
+    ctx.fillStyle = '#697b8e';
+    ctx.fillRect(12, 12, 8, 8);
+  }
+
+  autoWallSpriteCache.set(key, s);
+  return s;
 }

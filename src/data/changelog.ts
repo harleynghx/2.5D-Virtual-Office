@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.12.3';
+export const CURRENT_VERSION = 'v1.13.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.13.0',
+    date: '2026-12-21',
+    title: 'Auto-Connecting Wall Junctions & Owner Reset Guard',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Thin walls (Glass Wall, Side Wall, Blue/Amber Dividers) now auto-connect across all 4 directions in both 2D and 2.5D — seamless corners, T-junctions, and + intersections with zero gaps.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'WALL BOX (W) with Wall Front automatically places solid corner pillars and vertical side walls.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Restricted RESET DEFAULT in Map Editor Studio to Owner only with a typed RESET confirmation guard.',
+      },
+    ],
+  },
   {
     version: 'v1.12.3',
     date: '2026-12-21',
