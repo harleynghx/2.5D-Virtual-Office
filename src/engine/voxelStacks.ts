@@ -606,20 +606,17 @@ export function getFurnitureStack(
         return m;
       });
     case 'shelf':
-      return getOrBake('furn:shelf', () => {
-        const m = new VoxelModel(28, 22, 40);
-        // 4 dark steel corner posts
-        m.box(2, 3, 0, 2, 2, 40, '#334155');
-        m.box(24, 3, 0, 2, 2, 40, '#334155');
-        m.box(2, 17, 0, 2, 2, 40, '#334155');
-        m.box(24, 17, 0, 2, 2, 40, '#334155');
-        // Subtle dark steel back cross-rails
-        m.box(4, 3, 16, 20, 1, 1, '#475569');
-        m.box(4, 3, 28, 20, 1, 1, '#475569');
-        // 4 clean oak shelf planks
-        for (const sz of [4, 15, 26, 37]) {
-          m.box(3, 4, sz, 22, 14, 2, '#9a6534');
-          m.box(3, 4, sz + 2, 22, 14, 1, '#c89158');
+      return getOrBake('furn:shelf:v2', () => {
+        const m = new VoxelModel(28, 16, 36);
+        // 4 ultra-slim 1x1 steel corner legs (zero back/side walls)
+        m.box(3, 3, 0, 1, 1, 35, '#475569');
+        m.box(24, 3, 0, 1, 1, 35, '#475569');
+        m.box(3, 12, 0, 1, 1, 35, '#475569');
+        m.box(24, 12, 0, 1, 1, 35, '#475569');
+        // 4 thin light-oak shelf boards with wide open air gaps
+        for (const sz of [5, 14, 23, 32]) {
+          m.box(3, 3, sz, 22, 10, 1, '#a87642');
+          m.box(3, 3, sz + 1, 22, 10, 1, '#e2b47d');
         }
         return m;
       });

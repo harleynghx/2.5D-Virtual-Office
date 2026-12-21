@@ -12,9 +12,20 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.14.4';
+export const CURRENT_VERSION = 'v1.14.5';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.14.5',
+    date: '2026-12-21',
+    title: 'Open Airy Shelf Redesign',
+    changes: [
+      {
+        tag: 'FIX',
+        text: 'Redesigned Shelf with slim corner legs, thin light-oak boards, and wide see-through open tiers in both 2D and 2.5D so it reads as an open shelf rack instead of a cabinet.',
+      },
+    ],
+  },
   {
     version: 'v1.14.4',
     date: '2026-12-21',
