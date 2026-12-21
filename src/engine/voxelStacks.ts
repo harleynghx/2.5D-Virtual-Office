@@ -666,6 +666,55 @@ function paintAvatarHead(
   hz: number,
   cfg: AvatarConfig
 ): void {
+  const skin = cfg.skin ?? 'none';
+
+  if (skin === 'captain_america') {
+    // Blue helmet cowl + peach jaw + white 'A' + side wings
+    m.box(ox, oy, hz, 14, 12, 12, '#1d4ed8');
+    m.box(ox + 2, oy + 10, hz, 10, 3, 5, '#f2c19b');
+    m.box(ox + 3, oy + 11, hz + 3, 2, 1, 2, '#0f172a');
+    m.box(ox + 9, oy + 11, hz + 3, 2, 1, 2, '#0f172a');
+    // Forehead 'A' + wings
+    m.box(ox + 6, oy + 11, hz + 7, 2, 1, 4, '#f8fafc');
+    m.box(ox - 1, oy + 5, hz + 6, 1, 3, 3, '#f8fafc');
+    m.box(ox + 14, oy + 5, hz + 6, 1, 3, 3, '#f8fafc');
+    return;
+  }
+
+  if (skin === 'spider_man') {
+    // Full crimson masked head + bold white slanted eyes
+    m.box(ox, oy, hz, 14, 12, 12, '#dc2626');
+    m.box(ox + 2, oy + 11, hz + 4, 4, 1, 4, '#0f172a');
+    m.box(ox + 8, oy + 11, hz + 4, 4, 1, 4, '#0f172a');
+    m.box(ox + 3, oy + 11, hz + 5, 2, 2, 2, '#ffffff');
+    m.box(ox + 9, oy + 11, hz + 5, 2, 2, 2, '#ffffff');
+    m.box(ox + 6, oy - 1, hz + 11, 2, 14, 1, '#991b1b');
+    return;
+  }
+
+  if (skin === 'hulk') {
+    // Gamma-green big head + ragged black hair + thick furrowed eyebrows
+    m.box(ox, oy, hz, 14, 12, 12, '#22c55e');
+    m.box(ox + 2, oy + 11, hz + 6, 4, 1, 2, '#0f172a');
+    m.box(ox + 8, oy + 11, hz + 6, 4, 1, 2, '#0f172a');
+    m.box(ox + 3, oy + 11, hz + 4, 2, 1, 2, '#0f172a');
+    m.box(ox + 9, oy + 11, hz + 4, 2, 1, 2, '#0f172a');
+    m.box(ox, oy - 1, hz + 9, 14, 13, 4, '#0f172a');
+    m.box(ox, oy - 1, hz + 3, 14, 3, 8, '#0f172a');
+    return;
+  }
+
+  if (skin === 'batman') {
+    // Dark cowl + tall pointed bat ears + peach chin + white slit eyes
+    m.box(ox, oy, hz, 14, 12, 12, '#0f172a');
+    m.box(ox + 1, oy + 1, hz + 12, 2, 3, 4, '#0f172a');
+    m.box(ox + 11, oy + 1, hz + 12, 2, 3, 4, '#0f172a');
+    m.box(ox + 3, oy + 11, hz, 8, 2, 3, '#f2c19b');
+    m.box(ox + 3, oy + 11, hz + 5, 3, 1, 2, '#f8fafc');
+    m.box(ox + 8, oy + 11, hz + 5, 3, 1, 2, '#f8fafc');
+    return;
+  }
+
   // Big Chibi Head (14x12x12)
   m.box(ox, oy, hz, 14, 12, 12, cfg.skinColor);
   // Expressive eyes + blush on south (+y) face
@@ -718,20 +767,103 @@ export function getAvatarStack(
   pose: AvatarPose,
   held: HeldItem
 ): SpriteStack {
-  const key = `av:chibi:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const skin = cfg.skin ?? 'none';
+  const key = `av:chibi:${skin}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
-    const m = new VoxelModel(20, 20, 32);
-
-    // Shorter stubby legs & shoes (z=0..6)
+    const m = new VoxelModel(20, 20, 34);
     const lOff = pose === 'walk1' ? -1 : pose === 'walk2' ? 1 : 0;
     const rOff = -lOff;
+    const tz = 6;
+    const lArmZ = pose === 'dance1' || pose === 'wave' ? tz + 5 : tz + 2;
+    const rArmZ = pose === 'dance2' ? tz + 5 : tz + 2;
+
+    if (skin !== 'none') {
+      const bootCol =
+        skin === 'captain_america' || skin === 'spider_man'
+          ? '#dc2626'
+          : skin === 'hulk'
+          ? '#16a34a'
+          : '#0f172a';
+      const legCol =
+        skin === 'captain_america'
+          ? '#1e3a8a'
+          : skin === 'spider_man'
+          ? '#1d4ed8'
+          : skin === 'hulk'
+          ? '#7e22ce'
+          : '#1e293b';
+      const torsoCol =
+        skin === 'captain_america'
+          ? '#1d4ed8'
+          : skin === 'spider_man'
+          ? '#dc2626'
+          : skin === 'hulk'
+          ? '#22c55e'
+          : '#475569';
+      const armCol =
+        skin === 'captain_america'
+          ? '#1d4ed8'
+          : skin === 'spider_man'
+          ? '#1d4ed8'
+          : skin === 'hulk'
+          ? '#22c55e'
+          : '#334155';
+      const handCol = bootCol;
+
+      m.box(6, 8 + lOff, 0, 3, 3, 2, bootCol);
+      m.box(11, 8 + rOff, 0, 3, 3, 2, bootCol);
+      m.box(6, 8 + lOff, 2, 3, 3, 4, legCol);
+      m.box(11, 8 + rOff, 2, 3, 3, 4, shadeHex(legCol, 0.88));
+
+      if (skin === 'hulk') {
+        m.box(5, 7, tz, 10, 5, 7, torsoCol);
+        m.box(5, 7, tz, 10, 5, 2, '#7e22ce');
+        m.box(3, 8, lArmZ, 2, 3, 5, '#16a34a');
+        m.box(15, 8, rArmZ, 2, 3, 5, '#16a34a');
+      } else {
+        m.box(6, 7, tz, 8, 5, 7, torsoCol);
+        m.box(4, 8, lArmZ, 2, 3, 4, armCol);
+        m.box(4, 8, lArmZ - 1, 2, 3, 1, handCol);
+        m.box(14, 8, rArmZ, 2, 3, 4, armCol);
+        m.box(14, 8, rArmZ - 1, 2, 3, 1, handCol);
+      }
+
+      if (skin === 'captain_america') {
+        // White star + belly stripes
+        m.box(9, 11, tz + 4, 2, 2, 2, '#f8fafc');
+        m.box(6, 11, tz, 8, 2, 2, '#dc2626');
+        // Vibranium shield on back
+        m.box(6, 5, tz + 1, 8, 2, 8, '#dc2626');
+        m.box(7, 5, tz + 2, 6, 2, 6, '#f8fafc');
+        m.box(8, 5, tz + 3, 4, 2, 4, '#dc2626');
+        m.box(9, 5, tz + 4, 2, 2, 2, '#1d4ed8');
+      } else if (skin === 'spider_man') {
+        m.box(9, 11, tz + 3, 2, 2, 2, '#0f172a');
+        m.box(6, 7, tz, 2, 5, 4, '#1d4ed8');
+        m.box(12, 7, tz, 2, 5, 4, '#1d4ed8');
+      } else if (skin === 'batman') {
+        m.box(8, 11, tz + 3, 4, 2, 2, '#facc15');
+        m.box(6, 7, tz, 8, 5, 1, '#eab308');
+        // Flowing dark back cape
+        m.box(4, 5, 2, 12, 2, 12, '#0f172a');
+      }
+
+      if (held !== 'none') {
+        const hCol = held === 'coffee' ? '#92400e' : held === 'soda' ? '#ef4444' : '#38bdf8';
+        m.box(14, 11, rArmZ, 3, 3, 4, hCol);
+      }
+
+      paintAvatarHead(m, 3, 4, tz + 7, cfg);
+      return m;
+    }
+
+    // Shorter stubby legs & shoes (z=0..6)
     m.box(6, 8 + lOff, 0, 3, 3, 2, '#0f172a');
     m.box(11, 8 + rOff, 0, 3, 3, 2, '#0f172a');
     m.box(6, 8 + lOff, 2, 3, 3, 4, cfg.pantsColor);
     m.box(11, 8 + rOff, 2, 3, 3, 4, shadeHex(cfg.pantsColor, 0.88));
 
     // Smaller compact torso (8x5x7 at z=6..13)
-    const tz = 6;
     m.box(6, 7, tz, 8, 5, 7, cfg.outfitColor);
     if (cfg.outfitStyle === 'blazer') {
       m.box(8, 11, tz + 2, 4, 2, 5, '#f8fafc');
@@ -740,8 +872,6 @@ export function getAvatarStack(
     }
 
     // Stubby arms
-    const lArmZ = pose === 'dance1' || pose === 'wave' ? tz + 5 : tz + 2;
-    const rArmZ = pose === 'dance2' ? tz + 5 : tz + 2;
     m.box(4, 8, lArmZ, 2, 3, 4, shadeHex(cfg.outfitColor, 0.82));
     m.box(4, 8, lArmZ - 1, 2, 3, 1, cfg.skinColor);
     m.box(14, 8, rArmZ, 2, 3, 4, shadeHex(cfg.outfitColor, 0.82));
@@ -768,9 +898,46 @@ export function getSeatedAvatarInChairStack(
   pose: 'sit1' | 'sit2',
   held: HeldItem
 ): SpriteStack {
-  const key = `sit:chibi:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const skin = cfg.skin ?? 'none';
+  const key = `sit:chibi:${skin}:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
-    const m = new VoxelModel(26, 26, 35);
+    const m = new VoxelModel(26, 26, 37);
+
+    const legCol =
+      skin === 'captain_america'
+        ? '#1e3a8a'
+        : skin === 'spider_man'
+        ? '#1d4ed8'
+        : skin === 'hulk'
+        ? '#7e22ce'
+        : skin === 'batman'
+        ? '#1e293b'
+        : cfg.pantsColor;
+    const bootCol =
+      skin === 'captain_america' || skin === 'spider_man'
+        ? '#dc2626'
+        : skin === 'hulk'
+        ? '#16a34a'
+        : '#0f172a';
+    const torsoCol =
+      skin === 'captain_america'
+        ? '#1d4ed8'
+        : skin === 'spider_man'
+        ? '#dc2626'
+        : skin === 'hulk'
+        ? '#22c55e'
+        : skin === 'batman'
+        ? '#475569'
+        : cfg.outfitColor;
+    const armCol =
+      skin === 'captain_america' || skin === 'spider_man'
+        ? '#1d4ed8'
+        : skin === 'hulk'
+        ? '#22c55e'
+        : skin === 'batman'
+        ? '#334155'
+        : shadeHex(cfg.outfitColor, 0.84);
+    const handCol = skin === 'none' ? cfg.skinColor : bootCol;
 
     // 1. Chair base, seat, backrest (-y, trimmed to z=9..18 for big chibi head clearance), armrests
     m.box(11, 11, 0, 4, 4, 5, '#1e293b');
@@ -783,29 +950,38 @@ export function getSeatedAvatarInChairStack(
     m.box(20, 8, 9, 2, 9, 4, '#334155');
 
     // 2. Compact seated legs extending forward (+y)
-    m.box(9, 10, 9, 3, 7, 3, cfg.pantsColor);
-    m.box(14, 10, 9, 3, 7, 3, shadeHex(cfg.pantsColor, 0.9));
-    m.box(9, 16, 2, 3, 3, 7, cfg.pantsColor);
-    m.box(14, 16, 2, 3, 3, 7, shadeHex(cfg.pantsColor, 0.9));
-    m.box(9, 16, 0, 3, 4, 2, '#0f172a');
-    m.box(14, 16, 0, 3, 4, 2, '#0f172a');
+    m.box(9, 10, 9, 3, 7, 3, legCol);
+    m.box(14, 10, 9, 3, 7, 3, shadeHex(legCol, 0.9));
+    m.box(9, 16, 2, 3, 3, 7, legCol);
+    m.box(14, 16, 2, 3, 3, 7, shadeHex(legCol, 0.9));
+    m.box(9, 16, 0, 3, 4, 2, bootCol);
+    m.box(14, 16, 0, 3, 4, 2, bootCol);
 
     // 3. Smaller compact torso (8x4x7 at z=10..17)
     const tz = 10;
-    m.box(9, 9, tz, 8, 4, 7, cfg.outfitColor);
-    if (cfg.outfitStyle === 'blazer') {
-      m.box(11, 12, tz + 2, 4, 2, 5, '#f8fafc');
-    } else if (cfg.outfitStyle === 'overalls') {
-      m.box(9, 9, tz, 8, 4, 4, cfg.pantsColor);
+    m.box(9, 9, tz, 8, 4, 7, torsoCol);
+    if (skin === 'none') {
+      if (cfg.outfitStyle === 'blazer') {
+        m.box(11, 12, tz + 2, 4, 2, 5, '#f8fafc');
+      } else if (cfg.outfitStyle === 'overalls') {
+        m.box(9, 9, tz, 8, 4, 4, cfg.pantsColor);
+      }
+    } else if (skin === 'captain_america') {
+      m.box(12, 12, tz + 4, 2, 2, 2, '#f8fafc');
+    } else if (skin === 'spider_man') {
+      m.box(12, 12, tz + 3, 2, 2, 2, '#0f172a');
+    } else if (skin === 'batman') {
+      m.box(11, 12, tz + 3, 4, 2, 2, '#facc15');
+      m.box(9, 9, tz, 8, 4, 1, '#eab308');
     }
 
     // 4. Animated stubby typing arms reaching forward (+y)
     const lTap = pose === 'sit1' ? 1 : 0;
     const rTap = pose === 'sit2' ? 1 : 0;
-    m.box(7, 11, tz + 2 + lTap, 2, 7, 2, shadeHex(cfg.outfitColor, 0.84));
-    m.box(7, 18, tz + 2 + lTap, 2, 2, 2, cfg.skinColor);
-    m.box(17, 11, tz + 2 + rTap, 2, 7, 2, shadeHex(cfg.outfitColor, 0.84));
-    m.box(17, 18, tz + 2 + rTap, 2, 2, 2, cfg.skinColor);
+    m.box(7, 11, tz + 2 + lTap, 2, 7, 2, armCol);
+    m.box(7, 18, tz + 2 + lTap, 2, 2, 2, handCol);
+    m.box(17, 11, tz + 2 + rTap, 2, 7, 2, armCol);
+    m.box(17, 18, tz + 2 + rTap, 2, 2, 2, handCol);
 
     if (held !== 'none') {
       const hCol = held === 'coffee' ? '#92400e' : held === 'soda' ? '#ef4444' : '#38bdf8';

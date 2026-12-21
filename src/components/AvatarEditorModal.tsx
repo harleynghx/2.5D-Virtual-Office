@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { getAvatarSpriteSet } from '../engine/avatarSprites';
 import {
+  AVATAR_SKIN_META,
   HAIR_COLORS,
   NAMEPLATE_COLORS,
   OUTFIT_COLORS,
@@ -8,11 +9,12 @@ import {
   SKIN_PALETTE,
   type Accessory,
   type AvatarConfig,
+  type AvatarSkin,
   type Direction,
   type HairStyle,
   type OutfitStyle,
 } from '../types/avatar';
-import type { UserProfile } from '../types/backend';
+import { isOwnerRole, type UserProfile } from '../types/backend';
 import { RgbColorWheel } from './RgbColorWheel';
 
 interface AvatarEditorModalProps {
@@ -177,6 +179,33 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                   />
                 </div>
               </div>
+
+              {isOwnerRole(profile.role) && (
+                <div className="bg-[#11151f] border border-amber-500/35 rounded p-2.5 space-y-1.5">
+                  <span className="block text-[10px] font-pixel text-amber-300">
+                    HERO SKINS (OWNER ONLY)
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).map((sid) => {
+                      const active = (avatar.skin ?? 'none') === sid;
+                      return (
+                        <button
+                          key={sid}
+                          type="button"
+                          onClick={() => setAvatar((a) => ({ ...a, skin: sid }))}
+                          className={`px-2.5 py-1 rounded text-[11px] font-pixel cursor-pointer border ${
+                            active
+                              ? 'bg-amber-400 border-amber-200 text-slate-950 font-bold'
+                              : 'bg-[#1a2030] border-slate-700 text-slate-200 hover:border-amber-400/60'
+                          }`}
+                        >
+                          {AVATAR_SKIN_META[sid].label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <span className="block text-[10px] font-pixel text-slate-400 mb-1">

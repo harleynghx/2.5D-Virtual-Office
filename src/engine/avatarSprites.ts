@@ -18,7 +18,463 @@ function hashAvatar(cfg: AvatarConfig): string {
     cfg.outfitColor,
     cfg.pantsColor,
     cfg.accessory,
+    cfg.skin ?? 'none',
   ]);
+}
+
+function drawSuperheroSkinFrame(
+  skinId: Exclude<NonNullable<AvatarConfig['skin']>, 'none'>,
+  dir: Direction,
+  pose: AvatarPose
+): SpriteSurface {
+  const s = createSurface(24, 32);
+  const ctx = get2DContext(s);
+
+  const isSit = pose === 'sit1' || pose === 'sit2';
+  const bobY =
+    pose === 'walk1' || pose === 'walk2'
+      ? -1
+      : pose === 'dance1'
+      ? -2
+      : pose === 'dance2'
+      ? 1
+      : 0;
+  const ty = (isSit ? 17 : 18) + bobY;
+  const hy = (isSit ? 3 : 4) + bobY;
+  const lTap = pose === 'sit1' ? -1 : 0;
+  const rTap = pose === 'sit2' ? -1 : 0;
+  const leftLegY = pose === 'walk1' ? 23 : 24;
+  const rightLegY = pose === 'walk2' ? 23 : 24;
+  const leftH = pose === 'walk1' ? 3 : 4;
+  const rightH = pose === 'walk2' ? 3 : 4;
+  const leftArmY =
+    pose === 'dance1' ? ty - 2 : pose === 'wave' ? ty - 3 : pose === 'walk1' ? ty + 1 : ty;
+  const rightArmY =
+    pose === 'dance2' ? ty - 2 : pose === 'walk2' ? ty + 1 : ty;
+
+  // Ground shadow
+  if (!isSit) {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(skinId === 'hulk' ? 6 : 7, 28, skinId === 'hulk' ? 12 : 10, 3);
+  }
+
+  // Helper: Captain America's Vibranium shield
+  const drawCapShield = (sx: number, sy: number) => {
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(sx + 1, sy, 6, 8);
+    ctx.fillRect(sx, sy + 1, 8, 6);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(sx + 1, sy + 1, 6, 6);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(sx + 2, sy + 2, 4, 4);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(sx + 3, sy + 3, 2, 2);
+  };
+
+  if (skinId === 'captain_america') {
+    if (dir === 'down' && !isSit) drawCapShield(14, ty - 1);
+
+    // Legs & red boots
+    if (isSit) {
+      ctx.fillStyle = '#1e3a8a';
+      ctx.fillRect(8, 23, 8, 2);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(8, 25, 3, 2);
+      ctx.fillRect(13, 25, 3, 2);
+    } else {
+      ctx.fillStyle = '#1e3a8a';
+      ctx.fillRect(8, leftLegY + Math.min(0, bobY), 3, leftH);
+      ctx.fillStyle = '#172554';
+      ctx.fillRect(13, rightLegY + Math.min(0, bobY), 3, rightH);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(8, leftLegY + leftH + Math.min(0, bobY), 3, 2);
+      ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 3, 2);
+    }
+
+    // Blue suit torso + red/white belly stripes + white star
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(8, ty, 8, 6);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(9, ty, 6, 4);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(9, ty + 4, 2, 2);
+    ctx.fillRect(13, ty + 4, 2, 2);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(11, ty + 4, 2, 2);
+    if (dir === 'down') {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(11, ty + 1, 2, 2);
+    }
+
+    // Arms & red gloves
+    if (isSit) {
+      ctx.fillStyle = '#1d4ed8';
+      if (dir === 'up') {
+        ctx.fillRect(6, ty - 1 + lTap, 2, 4);
+        ctx.fillRect(16, ty - 1 + rTap, 2, 4);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(6, ty - 2 + lTap, 2, 2);
+        ctx.fillRect(16, ty - 2 + rTap, 2, 2);
+      } else if (dir === 'down') {
+        ctx.fillRect(6, ty + 1, 2, 4);
+        ctx.fillRect(16, ty + 1, 2, 4);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(8, ty + 4 + lTap, 2, 2);
+        ctx.fillRect(14, ty + 4 + rTap, 2, 2);
+      } else if (dir === 'left') {
+        ctx.fillRect(4, ty + 2 + lTap, 4, 2);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(3, ty + 2 + lTap, 2, 2);
+      } else {
+        ctx.fillRect(16, ty + 2 + rTap, 4, 2);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(19, ty + 2 + rTap, 2, 2);
+      }
+    } else {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(6, leftArmY, 2, 4);
+      ctx.fillRect(16, rightArmY, 2, 4);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(6, leftArmY + 3, 2, 2);
+      ctx.fillRect(16, rightArmY + 3, 2, 2);
+    }
+
+    if (dir === 'up' && !isSit) drawCapShield(8, ty - 1);
+    if (dir === 'left' && !isSit) drawCapShield(11, ty - 1);
+    if (dir === 'right' && !isSit) drawCapShield(5, ty - 1);
+
+    // Big chibi head with blue helmet cowl, peach jaw, white 'A' & side wings
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(4, hy, 16, 14);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(5, hy, 14, 13);
+    if (dir === 'down') {
+      ctx.fillStyle = '#f2c19b';
+      ctx.fillRect(6, hy + 7, 12, 6);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(7, hy + 7, 2, 3);
+      ctx.fillRect(15, hy + 7, 2, 3);
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(11, hy + 7, 2, 2);
+      // Forehead 'A'
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(11, hy + 2, 2, 1);
+      ctx.fillRect(10, hy + 3, 1, 3);
+      ctx.fillRect(13, hy + 3, 1, 3);
+      ctx.fillRect(11, hy + 4, 2, 1);
+      // Helmet wings
+      ctx.fillRect(3, hy + 4, 2, 2);
+      ctx.fillRect(19, hy + 4, 2, 2);
+    } else if (dir === 'left') {
+      ctx.fillStyle = '#f2c19b';
+      ctx.fillRect(5, hy + 8, 6, 5);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(6, hy + 7, 2, 3);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(12, hy + 4, 3, 2);
+    } else if (dir === 'right') {
+      ctx.fillStyle = '#f2c19b';
+      ctx.fillRect(13, hy + 8, 6, 5);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(16, hy + 7, 2, 3);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(9, hy + 4, 3, 2);
+    } else {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(3, hy + 4, 2, 2);
+      ctx.fillRect(19, hy + 4, 2, 2);
+    }
+    return s;
+  }
+
+  if (skinId === 'spider_man') {
+    // Blue legs + crimson boots
+    if (isSit) {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(8, 23, 8, 2);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(8, 25, 3, 2);
+      ctx.fillRect(13, 25, 3, 2);
+    } else {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(8, leftLegY + Math.min(0, bobY), 3, leftH);
+      ctx.fillStyle = '#1e40af';
+      ctx.fillRect(13, rightLegY + Math.min(0, bobY), 3, rightH);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(8, leftLegY + leftH + Math.min(0, bobY), 3, 2);
+      ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 3, 2);
+    }
+
+    // Red chest/shoulders + blue sides + tiny black spider emblem
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(8, ty, 8, 6);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(9, ty, 6, 5);
+    ctx.fillRect(8, ty, 8, 2);
+    ctx.fillRect(11, ty + 4, 2, 2);
+    if (dir === 'down' || dir === 'up') {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(11, ty + 1, 2, 2);
+      ctx.fillRect(10, ty + 1, 1, 1);
+      ctx.fillRect(13, ty + 1, 1, 1);
+    }
+
+    // Red arms/gloves
+    if (isSit) {
+      ctx.fillStyle = '#1d4ed8';
+      if (dir === 'up') {
+        ctx.fillRect(6, ty - 1 + lTap, 2, 4);
+        ctx.fillRect(16, ty - 1 + rTap, 2, 4);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(6, ty - 2 + lTap, 2, 2);
+        ctx.fillRect(16, ty - 2 + rTap, 2, 2);
+      } else if (dir === 'down') {
+        ctx.fillRect(6, ty + 1, 2, 4);
+        ctx.fillRect(16, ty + 1, 2, 4);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(8, ty + 4 + lTap, 2, 2);
+        ctx.fillRect(14, ty + 4 + rTap, 2, 2);
+      } else if (dir === 'left') {
+        ctx.fillRect(4, ty + 2 + lTap, 4, 2);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(3, ty + 2 + lTap, 2, 2);
+      } else {
+        ctx.fillRect(16, ty + 2 + rTap, 4, 2);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(19, ty + 2 + rTap, 2, 2);
+      }
+    } else {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(6, leftArmY, 2, 3);
+      ctx.fillRect(16, rightArmY, 2, 3);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(6, leftArmY + 2, 2, 3);
+      ctx.fillRect(16, rightArmY + 2, 2, 3);
+    }
+
+    // Full crimson masked head + web grid + bold white eyes
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(4, hy, 16, 14);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(5, hy, 14, 13);
+    // Subtle dark web lines
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.fillRect(11, hy, 1, 13);
+    ctx.fillRect(5, hy + 5, 14, 1);
+    ctx.fillRect(5, hy + 10, 14, 1);
+
+    if (dir === 'down') {
+      // Bold black-outlined white slanted Spidey eyes
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(6, hy + 5, 5, 5);
+      ctx.fillRect(13, hy + 5, 5, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(7, hy + 6, 3, 3);
+      ctx.fillRect(14, hy + 6, 3, 3);
+      ctx.fillRect(6, hy + 6, 1, 1);
+      ctx.fillRect(17, hy + 6, 1, 1);
+    } else if (dir === 'left') {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(5, hy + 5, 5, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(6, hy + 6, 3, 3);
+    } else if (dir === 'right') {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(14, hy + 5, 5, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(15, hy + 6, 3, 3);
+    }
+    return s;
+  }
+
+  if (skinId === 'hulk') {
+    // Purple tattered shorts + bare big green feet
+    if (isSit) {
+      ctx.fillStyle = '#7e22ce';
+      ctx.fillRect(7, 23, 10, 2);
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(7, 25, 4, 2);
+      ctx.fillRect(13, 25, 4, 2);
+    } else {
+      ctx.fillStyle = '#7e22ce';
+      ctx.fillRect(7, leftLegY + Math.min(0, bobY), 4, leftH);
+      ctx.fillStyle = '#9333ea';
+      ctx.fillRect(13, rightLegY + Math.min(0, bobY), 4, rightH);
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(7, leftLegY + leftH + Math.min(0, bobY), 4, 2);
+      ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 4, 2);
+    }
+
+    // Broader muscular gamma-green torso (10px wide)
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(7, ty, 10, 6);
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(8, ty, 8, 5);
+    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(8, ty + 1, 3, 2);
+    ctx.fillRect(13, ty + 1, 3, 2);
+    // Purple shorts waistband
+    ctx.fillStyle = '#7e22ce';
+    ctx.fillRect(7, ty + 5, 10, 2);
+
+    // Muscular green arms
+    if (isSit) {
+      ctx.fillStyle = '#22c55e';
+      if (dir === 'up') {
+        ctx.fillRect(4, ty - 1 + lTap, 3, 5);
+        ctx.fillRect(17, ty - 1 + rTap, 3, 5);
+      } else if (dir === 'down') {
+        ctx.fillRect(4, ty + 1, 3, 5);
+        ctx.fillRect(17, ty + 1, 3, 5);
+      } else if (dir === 'left') {
+        ctx.fillRect(3, ty + 2 + lTap, 5, 3);
+      } else {
+        ctx.fillRect(16, ty + 2 + rTap, 5, 3);
+      }
+    } else {
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(4, leftArmY, 3, 5);
+      ctx.fillRect(17, rightArmY, 3, 5);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(5, leftArmY, 2, 4);
+      ctx.fillRect(17, rightArmY, 2, 4);
+    }
+
+    // Big gamma-green chibi head + ragged black hair + thick furrowed eyebrows
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(4, hy + 1, 16, 13);
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(5, hy + 1, 14, 12);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(3, hy - 1, 18, 4);
+    ctx.fillRect(5, hy + 3, 3, 2);
+    ctx.fillRect(11, hy + 3, 2, 2);
+    ctx.fillRect(16, hy + 3, 3, 2);
+    if (dir === 'up') {
+      ctx.fillRect(4, hy + 3, 16, 9);
+    } else if (dir === 'down') {
+      // Thick furrowed brow + intense eyes + gritty mouth
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(6, hy + 6, 4, 2);
+      ctx.fillRect(14, hy + 6, 4, 2);
+      ctx.fillRect(7, hy + 8, 2, 2);
+      ctx.fillRect(15, hy + 8, 2, 2);
+      ctx.fillStyle = '#14532d';
+      ctx.fillRect(9, hy + 11, 6, 1);
+    } else if (dir === 'left') {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(5, hy + 6, 4, 2);
+      ctx.fillRect(6, hy + 8, 2, 2);
+    } else {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(15, hy + 6, 4, 2);
+      ctx.fillRect(16, hy + 8, 2, 2);
+    }
+    return s;
+  }
+
+  // Batman — flowing dark cape behind body
+  if (dir === 'down' && !isSit) {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(6, ty + 1, 12, 9);
+  }
+
+  // Dark pants + black boots
+  if (isSit) {
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(8, 23, 8, 2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(8, 25, 3, 2);
+    ctx.fillRect(13, 25, 3, 2);
+  } else {
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(8, leftLegY + Math.min(0, bobY), 3, leftH);
+    ctx.fillRect(13, rightLegY + Math.min(0, bobY), 3, rightH);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(8, leftLegY + leftH + Math.min(0, bobY), 3, 2);
+    ctx.fillRect(13, rightLegY + rightH + Math.min(0, bobY), 3, 2);
+  }
+
+  // Slate-gray armored torso + yellow oval bat emblem + gold utility belt
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(8, ty, 8, 6);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(9, ty, 6, 5);
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(8, ty + 4, 8, 1);
+  if (dir === 'down') {
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(10, ty + 1, 4, 2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(11, ty + 1, 2, 1);
+  }
+
+  // Arms & black gloves
+  if (isSit) {
+    ctx.fillStyle = '#334155';
+    if (dir === 'up') {
+      ctx.fillRect(6, ty - 1 + lTap, 2, 4);
+      ctx.fillRect(16, ty - 1 + rTap, 2, 4);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(6, ty - 2 + lTap, 2, 2);
+      ctx.fillRect(16, ty - 2 + rTap, 2, 2);
+    } else if (dir === 'down') {
+      ctx.fillRect(6, ty + 1, 2, 4);
+      ctx.fillRect(16, ty + 1, 2, 4);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(8, ty + 4 + lTap, 2, 2);
+      ctx.fillRect(14, ty + 4 + rTap, 2, 2);
+    } else if (dir === 'left') {
+      ctx.fillRect(4, ty + 2 + lTap, 4, 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(3, ty + 2 + lTap, 2, 2);
+    } else {
+      ctx.fillRect(16, ty + 2 + rTap, 4, 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(19, ty + 2 + rTap, 2, 2);
+    }
+  } else {
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(6, leftArmY, 2, 4);
+    ctx.fillRect(16, rightArmY, 2, 4);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(6, leftArmY + 3, 2, 2);
+    ctx.fillRect(16, rightArmY + 3, 2, 2);
+  }
+
+  // Full draped back cape when facing up
+  if (dir === 'up' && !isSit) {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(5, ty, 14, 9);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(7, ty + 1, 10, 7);
+  }
+
+  // Dark cowl head with tall pointed bat ears + peach chin + white slit eyes
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(4, hy, 16, 14);
+  ctx.fillRect(4, hy - 3, 2, 4);
+  ctx.fillRect(18, hy - 3, 2, 4);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(5, hy + 1, 14, 11);
+  if (dir === 'down') {
+    ctx.fillStyle = '#f2c19b';
+    ctx.fillRect(7, hy + 9, 10, 4);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(7, hy + 6, 3, 2);
+    ctx.fillRect(14, hy + 6, 3, 2);
+  } else if (dir === 'left') {
+    ctx.fillStyle = '#f2c19b';
+    ctx.fillRect(5, hy + 9, 5, 4);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(6, hy + 6, 3, 2);
+  } else if (dir === 'right') {
+    ctx.fillStyle = '#f2c19b';
+    ctx.fillRect(14, hy + 9, 5, 4);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(15, hy + 6, 3, 2);
+  }
+  return s;
 }
 
 function drawAvatarFrame(
@@ -26,6 +482,9 @@ function drawAvatarFrame(
   dir: Direction,
   pose: AvatarPose
 ): SpriteSurface {
+  if (cfg.skin && cfg.skin !== 'none') {
+    return drawSuperheroSkinFrame(cfg.skin, dir, pose);
+  }
   // 24x32 logical sprite size (drawn crisp onto 32px tiles)
   const s = createSurface(24, 32);
   const ctx = get2DContext(s);

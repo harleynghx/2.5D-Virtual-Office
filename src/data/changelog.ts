@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.13.2';
+export const CURRENT_VERSION = 'v1.14.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.14.0',
+    date: '2026-12-21',
+    title: 'Superhero Skins (Owner-Only Assignment)',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added 4 custom chibi pixel superhero skins (Captain America, Spider-Man, Hulk, Batman) rendered in both 2D and 2.5D (walking, dancing, waving, and sitting).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Workspace Owner can equip skins in Pixel Avatar Studio or assign/remove skins for any teammate live inside Roles & Access Control (ROLES), enforced by Supabase RLS/RPC.',
+      },
+    ],
+  },
   {
     version: 'v1.13.2',
     date: '2026-12-21',

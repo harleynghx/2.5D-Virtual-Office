@@ -22,6 +22,13 @@ export type Accessory =
   | 'cap'
   | 'beard';
 
+export type AvatarSkin =
+  | 'none'
+  | 'captain_america'
+  | 'spider_man'
+  | 'hulk'
+  | 'batman';
+
 export interface AvatarConfig {
   skinColor: string;
   hairStyle: HairStyle;
@@ -31,6 +38,7 @@ export interface AvatarConfig {
   pantsColor: string;
   accessory: Accessory;
   nameplateColor: string;
+  skin?: AvatarSkin;
 }
 
 export type UserStatus = 'working' | 'idle' | 'meeting' | 'break' | 'dnd';
@@ -55,6 +63,43 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   pantsColor: '#283548',
   accessory: 'none',
   nameplateColor: '#38bdf8',
+  skin: 'none',
+};
+
+export const AVATAR_SKIN_META: Record<
+  AvatarSkin,
+  { label: string; shortLabel: string; badgeBg: string; textColor: string }
+> = {
+  none: {
+    label: 'Default Avatar',
+    shortLabel: 'None',
+    badgeBg: 'rgba(100,116,139,0.2)',
+    textColor: '#cbd5e1',
+  },
+  captain_america: {
+    label: 'Captain America',
+    shortLabel: 'Cap',
+    badgeBg: 'rgba(29,78,216,0.25)',
+    textColor: '#93c5fd',
+  },
+  spider_man: {
+    label: 'Spider-Man',
+    shortLabel: 'Spidey',
+    badgeBg: 'rgba(220,38,38,0.25)',
+    textColor: '#fca5a5',
+  },
+  hulk: {
+    label: 'Hulk',
+    shortLabel: 'Hulk',
+    badgeBg: 'rgba(34,197,94,0.25)',
+    textColor: '#86efac',
+  },
+  batman: {
+    label: 'Batman',
+    shortLabel: 'Batman',
+    badgeBg: 'rgba(234,179,8,0.2)',
+    textColor: '#fde047',
+  },
 };
 
 export const SKIN_PALETTE = [

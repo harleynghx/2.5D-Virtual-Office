@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AVATAR_SKIN_META, type AvatarSkin } from '../types/avatar';
 import { isOwnerRole, type UserProfile, type UserRole } from '../types/backend';
 
 interface RoleManagerModalProps {
@@ -6,6 +7,7 @@ interface RoleManagerModalProps {
   onlineUserIds: Set<string>;
   onLoadProfiles: () => Promise<UserProfile[]>;
   onChangeRole: (userId: string, role: 'admin' | 'member') => Promise<UserProfile>;
+  onChangeSkin: (userId: string, skin: AvatarSkin) => Promise<UserProfile>;
   onLoadInviteCode: () => Promise<string | null>;
   onSaveInviteCode: (code: string | null) => Promise<string | null>;
   onClose: () => void;
@@ -22,6 +24,7 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
   onlineUserIds,
   onLoadProfiles,
   onChangeRole,
+  onChangeSkin,
   onLoadInviteCode,
   onSaveInviteCode,
   onClose,
@@ -76,6 +79,27 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
       setNotice(`${updated.displayName} is now ${updated.role.toUpperCase()}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Role update failed');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleSkinChange = async (userId: string, nextSkin: AvatarSkin) => {
+    setError(null);
+    setNotice(null);
+    setUpdatingId(userId);
+    try {
+      const updated = await onChangeSkin(userId, nextSkin);
+      setProfiles((prev) =>
+        prev.map((p) => (p.id === updated.id ? { ...p, avatar: updated.avatar } : p))
+      );
+      setNotice(
+        nextSkin === 'none'
+          ? `Reset ${updated.displayName} to default avatar`
+          : `Assigned ${AVATAR_SKIN_META[nextSkin].label} skin to ${updated.displayName}`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Skin assignment failed');
     } finally {
       setUpdatingId(null);
     }
@@ -213,6 +237,17 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                             >
                               {p.role}
                             </span>
+                            {p.avatar.skin && p.avatar.skin !== 'none' && (
+                              <span
+                                className="text-[9px] font-pixel px-1.5 py-0.5 rounded border border-white/15 uppercase"
+                                style={{
+                                  backgroundColor: AVATAR_SKIN_META[p.avatar.skin].badgeBg,
+                                  color: AVATAR_SKIN_META[p.avatar.skin].textColor,
+                                }}
+                              >
+                                {AVATAR_SKIN_META[p.avatar.skin].shortLabel}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-400 truncate">
                             {p.roleTitle}
@@ -220,24 +255,44 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                         </div>
                       </div>
 
-                      {canManageRoles && !rowIsOwner && !isSelf ? (
-                        <select
-                          aria-label={`Role for ${p.displayName}`}
-                          disabled={updatingId === p.id}
-                          value={p.role}
-                          onChange={(e) =>
-                            handleRoleChange(p.id, e.target.value as 'admin' | 'member')
-                          }
-                          className="bg-[#1a2030] border border-slate-700 rounded px-2.5 py-1 text-xs font-pixel text-white focus:outline-none focus:border-amber-400 cursor-pointer disabled:opacity-50"
-                        >
-                          <option value="admin">ADMIN</option>
-                          <option value="member">MEMBER</option>
-                        </select>
-                      ) : (
-                        <span className="text-[10px] font-pixel text-slate-500 uppercase">
-                          {rowIsOwner ? 'LOCKED' : isSelf ? 'SELF' : p.role}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2 shrink-0">
+                        {canManageRoles && (
+                          <select
+                            aria-label={`Skin for ${p.displayName}`}
+                            disabled={updatingId === p.id}
+                            value={p.avatar.skin ?? 'none'}
+                            onChange={(e) =>
+                              handleSkinChange(p.id, e.target.value as AvatarSkin)
+                            }
+                            className="bg-[#1a2030] border border-slate-700 rounded px-2 py-1 text-[11px] font-pixel text-amber-200 focus:outline-none focus:border-amber-400 cursor-pointer disabled:opacity-50"
+                          >
+                            {(Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).map((sid) => (
+                              <option key={sid} value={sid}>
+                                {sid === 'none' ? 'NO SKIN' : AVATAR_SKIN_META[sid].label.toUpperCase()}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {canManageRoles && !rowIsOwner && !isSelf ? (
+                          <select
+                            aria-label={`Role for ${p.displayName}`}
+                            disabled={updatingId === p.id}
+                            value={p.role}
+                            onChange={(e) =>
+                              handleRoleChange(p.id, e.target.value as 'admin' | 'member')
+                            }
+                            className="bg-[#1a2030] border border-slate-700 rounded px-2.5 py-1 text-xs font-pixel text-white focus:outline-none focus:border-amber-400 cursor-pointer disabled:opacity-50"
+                          >
+                            <option value="admin">ADMIN</option>
+                            <option value="member">MEMBER</option>
+                          </select>
+                        ) : (
+                          <span className="text-[10px] font-pixel text-slate-500 uppercase">
+                            {rowIsOwner ? 'LOCKED' : isSelf ? 'SELF' : p.role}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })

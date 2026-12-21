@@ -1,6 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
-import { DEFAULT_AVATAR_CONFIG, type AvatarConfig } from '../types/avatar';
+import { DEFAULT_AVATAR_CONFIG, type AvatarConfig, type AvatarSkin } from '../types/avatar';
 import type {
   AuthCredentials,
   OfficeBackend,
@@ -455,6 +455,17 @@ export class SupabaseBackend implements OfficeBackend {
         }
         this.handlers.onProfileRoleUpdated?.(p.userId, p.role);
       })
+      .on('broadcast', { event: 'skin_updated' }, ({ payload }) => {
+        const p = payload as { userId?: string; skin?: AvatarSkin } | null;
+        if (!p?.userId || !p?.skin) return;
+        if (this.profile && p.userId === this.profile.id) {
+          this.profile = {
+            ...this.profile,
+            avatar: { ...this.profile.avatar, skin: p.skin },
+          };
+        }
+        this.handlers.onProfileSkinUpdated?.(p.userId, p.skin);
+      })
       .on('broadcast', { event: 'chat_deleted' }, ({ payload }) => {
         const p = payload as { messageId?: string } | null;
         if (p?.messageId) {
@@ -465,12 +476,28 @@ export class SupabaseBackend implements OfficeBackend {
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'profiles' },
         (payload) => {
-          const r = payload.new as { id?: string; role?: UserRole } | null;
-          if (!r?.id || !r?.role) return;
-          if (this.profile && r.id === this.profile.id && this.profile.role !== r.role) {
-            this.profile = { ...this.profile, role: r.role };
+          const r = payload.new as { id?: string; role?: UserRole; avatar?: AvatarConfig } | null;
+          if (!r?.id) return;
+          if (r.role) {
+            if (this.profile && r.id === this.profile.id && this.profile.role !== r.role) {
+              this.profile = { ...this.profile, role: r.role };
+            }
+            this.handlers.onProfileRoleUpdated?.(r.id, r.role);
           }
-          this.handlers.onProfileRoleUpdated?.(r.id, r.role);
+          const nextSkin = r.avatar?.skin;
+          if (nextSkin) {
+            if (
+              this.profile &&
+              r.id === this.profile.id &&
+              (this.profile.avatar.skin ?? 'none') !== nextSkin
+            ) {
+              this.profile = {
+                ...this.profile,
+                avatar: { ...this.profile.avatar, skin: nextSkin },
+              };
+            }
+            this.handlers.onProfileSkinUpdated?.(r.id, nextSkin);
+          }
         }
       )
       .on(
@@ -978,6 +1005,27 @@ export class SupabaseBackend implements OfficeBackend {
       payload: { userId: updated.id, role: updated.role },
     });
     this.handlers.onProfileRoleUpdated?.(updated.id, updated.role);
+    return updated;
+  }
+
+  async setUserSkin(userId: string, skin: AvatarSkin): Promise<UserProfile> {
+    const { data, error } = await this.client.rpc('set_user_skin', {
+      p_target_user_id: userId,
+      p_skin: skin,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? 'Failed to assign skin');
+    }
+    const updated = mapProfileRow(data as DbProfileRow);
+    if (this.profile && updated.id === this.profile.id) {
+      this.profile = updated;
+    }
+    this.channel?.send({
+      type: 'broadcast',
+      event: 'skin_updated',
+      payload: { userId: updated.id, skin },
+    });
+    this.handlers.onProfileSkinUpdated?.(updated.id, skin);
     return updated;
   }
 

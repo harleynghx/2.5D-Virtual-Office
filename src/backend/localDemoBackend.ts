@@ -1,5 +1,5 @@
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
-import type { AvatarConfig } from '../types/avatar';
+import type { AvatarConfig, AvatarSkin } from '../types/avatar';
 import {
   isAdminRole,
   isOwnerRole,
@@ -57,6 +57,7 @@ type BroadcastBody =
   | { kind: 'chat'; senderId: string; message: ChatMessage }
   | { kind: 'chat_deleted'; senderId: string; messageId: string }
   | { kind: 'role_updated'; senderId: string; userId: string; role: UserRole }
+  | { kind: 'skin_updated'; senderId: string; userId: string; skin: AvatarSkin }
   | { kind: 'dart_scores'; senderId: string; scores: DartScore[] }
   | {
       kind: 'jukebox';
@@ -539,6 +540,32 @@ export class LocalDemoBackend implements OfficeBackend {
         this.handlers.onProfileRoleUpdated?.(msg.userId, msg.role);
         break;
       }
+      case 'skin_updated': {
+        const peer = this.peers.get(msg.userId);
+        if (peer) {
+          this.peers.set(msg.userId, {
+            ...peer,
+            avatar: { ...peer.avatar, skin: msg.skin },
+          });
+          this.emitPresence();
+        }
+        if (this.profile && msg.userId === this.profile.id) {
+          this.profile = {
+            ...this.profile,
+            avatar: { ...this.profile.avatar, skin: msg.skin },
+          };
+          sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
+          if (this.localPresence) {
+            this.localPresence = {
+              ...this.localPresence,
+              avatar: { ...this.localPresence.avatar, skin: msg.skin },
+            };
+            void this.updatePresence(this.localPresence);
+          }
+        }
+        this.handlers.onProfileSkinUpdated?.(msg.userId, msg.skin);
+        break;
+      }
       case 'dart_scores':
         this.handlers.onDartScoresUpdated?.(msg.scores);
         break;
@@ -809,6 +836,41 @@ export class LocalDemoBackend implements OfficeBackend {
       roleTitle: nextPeer.roleTitle,
       role: nextPeer.role,
       avatar: nextPeer.avatar,
+    };
+  }
+
+  async setUserSkin(userId: string, skin: AvatarSkin): Promise<UserProfile> {
+    if (!this.profile || !isOwnerRole(this.profile.role)) {
+      throw new Error('Only workspace owners can assign skins');
+    }
+    const peer = this.peers.get(userId);
+    if (!peer && userId !== this.profile.id) {
+      throw new Error('User not currently online in demo mode');
+    }
+    const nextAvatar: AvatarConfig = {
+      ...(peer ? peer.avatar : this.profile.avatar),
+      skin,
+    };
+    if (peer) {
+      this.peers.set(userId, { ...peer, avatar: nextAvatar });
+      this.emitPresence();
+    }
+    if (userId === this.profile.id) {
+      this.profile = { ...this.profile, avatar: nextAvatar };
+      sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
+      if (this.localPresence) {
+        this.localPresence = { ...this.localPresence, avatar: nextAvatar };
+        await this.updatePresence(this.localPresence);
+      }
+    }
+    this.post({ kind: 'skin_updated', senderId: this.profile.id, userId, skin });
+    this.handlers.onProfileSkinUpdated?.(userId, skin);
+    return {
+      id: userId,
+      displayName: peer ? peer.displayName : this.profile.displayName,
+      roleTitle: peer ? peer.roleTitle : this.profile.roleTitle,
+      role: peer ? peer.role : this.profile.role,
+      avatar: nextAvatar,
     };
   }
 

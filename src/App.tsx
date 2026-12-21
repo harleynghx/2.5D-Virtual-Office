@@ -26,11 +26,12 @@ import {
   saveLocalSpot,
   tileCenterPx,
 } from './engine/simulation';
-import type {
-  AvatarConfig,
-  EmoteId,
-  HeldItem,
-  UserStatus,
+import {
+  AVATAR_SKIN_META,
+  type AvatarConfig,
+  type EmoteId,
+  type HeldItem,
+  type UserStatus,
 } from './types/avatar';
 import {
   isAdminRole,
@@ -283,6 +284,28 @@ export const App: React.FC = () => {
               setShowRoleManager(false);
             }
             showToast(`Your role was updated to ${nextRole.toUpperCase()}`);
+          }
+        },
+        onProfileSkinUpdated: (userId, nextSkin) => {
+          if (userId === activeProfile.id) {
+            setProfile((prev) =>
+              prev ? { ...prev, avatar: { ...prev.avatar, skin: nextSkin } } : prev
+            );
+            setLocalPresence((prev) => {
+              if (!prev || (prev.avatar.skin ?? 'none') === nextSkin) return prev;
+              const next = {
+                ...prev,
+                avatar: { ...prev.avatar, skin: nextSkin },
+                lastSeen: Date.now(),
+              };
+              backend.updatePresence(next).catch(() => {});
+              return next;
+            });
+            showToast(
+              nextSkin === 'none'
+                ? 'Skin reset to default avatar'
+                : `Skin updated to ${AVATAR_SKIN_META[nextSkin].label}!`
+            );
           }
         },
         onDartScoresUpdated: (scores) => {
@@ -882,6 +905,7 @@ export const App: React.FC = () => {
           onlineUserIds={new Set(peerList.map((p) => p.userId))}
           onLoadProfiles={() => backend.listProfiles()}
           onChangeRole={(userId, role) => backend.setUserRole(userId, role)}
+          onChangeSkin={(userId, skin) => backend.setUserSkin(userId, skin)}
           onLoadInviteCode={() => backend.getInviteCode()}
           onSaveInviteCode={(code) => backend.setInviteCode(code)}
           onClose={() => setShowRoleManager(false)}

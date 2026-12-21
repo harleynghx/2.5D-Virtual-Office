@@ -1,4 +1,4 @@
-import type { AvatarConfig } from './avatar';
+import type { AvatarConfig, AvatarSkin } from './avatar';
 import type {
   DeskAssignment,
   DeskCustomization,
@@ -66,6 +66,7 @@ export interface OfficeEventHandlers {
   onChatMessage?: (message: ChatMessage) => void;
   onChatMessageDeleted?: (messageId: string) => void;
   onProfileRoleUpdated?: (userId: string, role: UserRole) => void;
+  onProfileSkinUpdated?: (userId: string, skin: AvatarSkin) => void;
   onWhiteboardStrokeSaved?: (stroke: WhiteboardStroke) => void;
   onWhiteboardStickiesUpdated?: (stickies: WhiteboardSticky[]) => void;
   onDartScoresUpdated?: (scores: DartScore[]) => void;
@@ -86,6 +87,7 @@ export interface OfficeBackend {
   setDemoRole?(role: UserRole): Promise<UserProfile>;
   listProfiles(): Promise<UserProfile[]>;
   setUserRole(userId: string, role: 'admin' | 'member'): Promise<UserProfile>;
+  setUserSkin(userId: string, skin: AvatarSkin): Promise<UserProfile>;
   getInviteCode(): Promise<string | null>;
   setInviteCode(code: string | null): Promise<string | null>;
 
