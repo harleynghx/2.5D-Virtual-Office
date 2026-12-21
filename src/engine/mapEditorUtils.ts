@@ -359,3 +359,18 @@ export function mergeSideBySideLayout(
     spawn: { x: oldOffice.spawn.x, y: oldOffice.spawn.y },
   };
 }
+
+const TILE_ROTATION_PAIRS: Partial<Record<TileType, TileType>> = {
+  wall_front: 'wall_side',
+  wall_side: 'wall_front',
+  window: 'window_side',
+  window_side: 'window',
+  divider_blue: 'divider_blue_v',
+  divider_blue_v: 'divider_blue',
+  divider_amber: 'divider_amber_v',
+  divider_amber_v: 'divider_amber',
+};
+
+export function rotateTileOrientation(tile: TileType): TileType | null {
+  return TILE_ROTATION_PAIRS[tile] ?? null;
+}

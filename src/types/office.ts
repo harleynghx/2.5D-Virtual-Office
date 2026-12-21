@@ -11,9 +11,13 @@ export type TileType =
   | 'floor_lounge'
   | 'wall_top'
   | 'wall_front'
+  | 'wall_side'
   | 'window'
+  | 'window_side'
   | 'divider_blue'
-  | 'divider_amber';
+  | 'divider_blue_v'
+  | 'divider_amber'
+  | 'divider_amber_v';
 
 export type FurnitureType =
   | 'desk_slot'

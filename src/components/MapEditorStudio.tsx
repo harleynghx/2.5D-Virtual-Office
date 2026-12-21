@@ -34,6 +34,7 @@ import {
   MIN_MAP_HEIGHT,
   MIN_MAP_WIDTH,
   resizeOfficeLayout,
+  rotateTileOrientation,
   snapTileCoord,
 } from '../engine/mapEditorUtils';
 import { renderOfficeScene, type EditorPreview } from '../engine/renderer';
@@ -428,6 +429,21 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         soundEngine.playSfx('uiClick');
         return;
       }
+      if (
+        modeRef.current === 'brush' ||
+        modeRef.current === 'rect_fill' ||
+        modeRef.current === 'wall_box'
+      ) {
+        const rotated = rotateTileOrientation(activeTileRef.current);
+        if (rotated) {
+          activeTileRef.current = rotated;
+          setActiveTile(rotated);
+          soundEngine.playSfx('uiClick');
+          const label = TILE_CHOICES.find((t) => t.id === rotated)?.label ?? rotated;
+          flashStatus(`Rotated tile: ${label}`);
+        }
+        return;
+      }
       const cur = draftRef.current;
       const targetIds =
         selectedIdsRef.current.length > 0
@@ -438,7 +454,21 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               return hit ? [hit.id] : [];
             })()
           : [];
-      if (targetIds.length === 0) return;
+      if (targetIds.length === 0) {
+        if (fallbackFx !== undefined && fallbackFy !== undefined) {
+          const tx = Math.floor(fallbackFx);
+          const ty = Math.floor(fallbackFy);
+          const tile = cur.tiles[ty]?.[tx];
+          const rotated = tile ? rotateTileOrientation(tile) : null;
+          if (rotated) {
+            commitLayout(applyTileList(cur, [{ x: tx, y: ty }], rotated));
+            soundEngine.playSfx('uiClick');
+            const label = TILE_CHOICES.find((t) => t.id === rotated)?.label ?? rotated;
+            flashStatus(`Rotated tile: ${label}`);
+          }
+        }
+        return;
+      }
 
       const idSet = new Set(targetIds);
       const next = cloneLayout(cur);
@@ -1213,6 +1243,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         const hit = findTopFurnitureAt(cur, pt.fx, pt.fy);
         if (hit) {
           setSelection([hit.id]);
+          handleRotateAction(pt.fx, pt.fy);
+        } else {
           handleRotateAction(pt.fx, pt.fy);
         }
         return;
@@ -1995,9 +2027,20 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                     style={{ imageRendering: 'pixelated' }}
                   />
                 </div>
-                <div>
-                  <div className="text-[11px] font-pixel text-amber-300">
-                    {TILE_CHOICES.find((t) => t.id === activeTile)?.label ?? activeTile}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-pixel text-amber-300 truncate">
+                      {TILE_CHOICES.find((t) => t.id === activeTile)?.label ?? activeTile}
+                    </div>
+                    {rotateTileOrientation(activeTile) && (
+                      <button
+                        type="button"
+                        onClick={() => handleRotateAction()}
+                        className="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[9px] font-pixel text-amber-200 cursor-pointer shrink-0"
+                      >
+                        ROTATE [R]
+                      </button>
+                    )}
                   </div>
                   <div className="text-[10px] text-slate-400">
                     {mode === 'brush'
@@ -2035,7 +2078,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 {mode === 'spawn'
                   ? 'Click any walkable floor tile to move the green SPAWN point.'
                   : mode === 'rotate'
-                  ? 'Click any furniture item on the map to rotate it 90°.'
+                  ? 'Click any furniture, wall, window, or divider on the map to rotate it 90°.'
                   : mode === 'delete'
                   ? 'Click or drag across objects to erase them. Tip: Right-click any object in any tool to instant-delete!'
                   : 'Drag a box on empty floor to multi-select for move/delete • Shift+click to add • Ctrl+A select all • Right-drag or Space+drag to pan.'}

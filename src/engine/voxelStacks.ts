@@ -191,6 +191,48 @@ export function getTileStack(tile: TileType): SpriteStack | null {
         m.box(0, 0, 20, 32, 8, 2, '#fbbf24');
         return m;
       });
+    case 'wall_side':
+      return getOrBake('tile:wall_side', () => {
+        const m = new VoxelModel(12, 32, 44);
+        m.box(0, 0, 0, 12, 32, 4, '#2b3642'); // baseboard
+        m.box(0, 0, 4, 11, 32, 14, '#485869'); // wainscot
+        m.box(0, 0, 18, 12, 32, 2, '#cfd6e0'); // chair rail
+        m.box(0, 0, 20, 11, 32, 22, '#697b8e'); // main wall
+        m.box(0, 0, 42, 12, 32, 2, '#3a4756'); // crown cap
+        return m;
+      });
+    case 'window_side':
+      return getOrBake('tile:window_side', () => {
+        const m = new VoxelModel(12, 32, 44);
+        m.box(0, 0, 0, 12, 32, 4, '#2b3642');
+        m.box(0, 0, 4, 11, 32, 14, '#485869');
+        m.box(0, 0, 18, 12, 32, 2, '#cbd5e1');
+        m.box(0, 0, 20, 11, 32, 22, '#697b8e');
+        m.box(0, 0, 42, 12, 32, 2, '#3a4756');
+        // Vertical window cutout + glass
+        m.box(1, 3, 18, 10, 26, 21, '#243040');
+        m.box(2, 5, 20, 8, 10, 17, '#7dd3fc');
+        m.box(2, 17, 20, 8, 10, 17, '#7dd3fc');
+        m.box(2, 15, 20, 8, 2, 17, '#334155');
+        m.box(2, 5, 28, 8, 22, 2, '#334155');
+        return m;
+      });
+    case 'divider_blue_v':
+      return getOrBake('tile:div_blue_v', () => {
+        const m = new VoxelModel(8, 32, 22);
+        m.box(0, 0, 0, 8, 32, 3, '#1e293b');
+        m.box(1, 0, 3, 6, 32, 17, '#3b5998');
+        m.box(0, 0, 20, 8, 32, 2, '#60a5fa');
+        return m;
+      });
+    case 'divider_amber_v':
+      return getOrBake('tile:div_amber_v', () => {
+        const m = new VoxelModel(8, 32, 22);
+        m.box(0, 0, 0, 8, 32, 3, '#451a03');
+        m.box(1, 0, 3, 6, 32, 17, '#b45309');
+        m.box(0, 0, 20, 8, 32, 2, '#fbbf24');
+        return m;
+      });
     default:
       return null;
   }

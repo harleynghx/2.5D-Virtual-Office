@@ -200,6 +200,79 @@ function buildTiles(): Record<TileType, SpriteSurface> {
       ctx.fillStyle = '#78350f';
       ctx.fillRect(0, 22, 32, 2);
     }),
+
+    wall_side: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = 'rgba(15,23,42,0.2)';
+      ctx.fillRect(22, 0, 4, 32);
+      ctx.fillStyle = '#2b3642';
+      ctx.fillRect(10, 0, 12, 32);
+      ctx.fillStyle = '#3a4756';
+      ctx.fillRect(10, 0, 2, 32);
+      ctx.fillStyle = '#697b8e';
+      ctx.fillRect(12, 0, 5, 32);
+      ctx.fillStyle = '#cfd6e0';
+      ctx.fillRect(17, 0, 1, 32);
+      ctx.fillStyle = '#485869';
+      ctx.fillRect(18, 0, 3, 32);
+      ctx.fillStyle = '#283245';
+      ctx.fillRect(21, 0, 1, 32);
+    }),
+
+    window_side: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = 'rgba(15,23,42,0.2)';
+      ctx.fillRect(22, 0, 4, 32);
+      ctx.fillStyle = '#2b3642';
+      ctx.fillRect(10, 0, 12, 32);
+      ctx.fillStyle = '#697b8e';
+      ctx.fillRect(12, 0, 8, 32);
+      // Vertical window frame + glass panes
+      ctx.fillStyle = '#243040';
+      ctx.fillRect(11, 3, 10, 26);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(13, 5, 6, 10);
+      ctx.fillRect(13, 17, 6, 10);
+      // Sky gleam
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(14, 6, 2, 4);
+      ctx.fillRect(14, 18, 2, 4);
+      // Sill edge
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(20, 2, 2, 28);
+    }),
+
+    divider_blue_v: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = 'rgba(15,23,42,0.22)';
+      ctx.fillRect(21, 0, 4, 32);
+      ctx.fillStyle = '#1e40af';
+      ctx.fillRect(11, 0, 10, 32);
+      ctx.fillStyle = '#3b82f6';
+      ctx.fillRect(13, 0, 5, 32);
+      ctx.fillStyle = '#60a5fa';
+      ctx.fillRect(13, 0, 2, 32);
+      ctx.fillStyle = '#172554';
+      ctx.fillRect(19, 0, 2, 32);
+    }),
+
+    divider_amber_v: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = 'rgba(15,23,42,0.22)';
+      ctx.fillRect(21, 0, 4, 32);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(11, 0, 10, 32);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(13, 0, 5, 32);
+      ctx.fillStyle = '#fcd34d';
+      ctx.fillRect(13, 0, 2, 32);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(19, 0, 2, 32);
+    }),
   };
 }
 

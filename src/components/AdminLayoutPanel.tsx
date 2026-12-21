@@ -46,9 +46,13 @@ export const TILE_CHOICES: { id: TileType; label: string }[] = [
   { id: 'floor_carpet_blue', label: 'Blue Carpet' },
   { id: 'floor_carpet_amber', label: 'Amber Carpet' },
   { id: 'divider_blue', label: 'Blue Divider' },
+  { id: 'divider_blue_v', label: 'Blue Div (V)' },
   { id: 'divider_amber', label: 'Amber Divider' },
+  { id: 'divider_amber_v', label: 'Amber Div (V)' },
   { id: 'wall_front', label: 'Wall Front' },
+  { id: 'wall_side', label: 'Side Wall' },
   { id: 'window', label: 'Window' },
+  { id: 'window_side', label: 'Side Window' },
   { id: 'wall_top', label: 'Wall Block' },
 ];
 

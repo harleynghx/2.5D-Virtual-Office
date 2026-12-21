@@ -4,9 +4,13 @@ import { TILE_SIZE, type FurnitureItem, type OfficeLayout, type TileType } from 
 const BLOCKING_TILES = new Set<TileType>([
   'wall_top',
   'wall_front',
+  'wall_side',
   'window',
+  'window_side',
   'divider_blue',
+  'divider_blue_v',
   'divider_amber',
+  'divider_amber_v',
 ]);
 
 export function isBaseTileBlocking(layout: OfficeLayout, tx: number, ty: number): boolean {

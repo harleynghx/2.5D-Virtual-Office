@@ -188,9 +188,13 @@ function getCachedFloorSurface(
       const tile = row[tx];
       const baseTile =
         tile === 'wall_front' ||
+        tile === 'wall_side' ||
         tile === 'window' ||
+        tile === 'window_side' ||
         tile === 'divider_blue' ||
-        tile === 'divider_amber'
+        tile === 'divider_blue_v' ||
+        tile === 'divider_amber' ||
+        tile === 'divider_amber_v'
           ? atlas.tiles.floor_check
           : tile === 'wall_top'
           ? null

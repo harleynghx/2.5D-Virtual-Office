@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.12.1';
+export const CURRENT_VERSION = 'v1.12.2';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.12.2',
+    date: '2026-12-21',
+    title: 'Rotatable Walls, Windows & Dividers',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added vertical Side Wall, Side Window, Blue Div (V), and Amber Div (V) tiles for both 2D and 2.5D views.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Press R while painting walls/windows/dividers (or click placed tiles with the ROTATE tool) to flip between horizontal and vertical orientations.',
+      },
+    ],
+  },
   {
     version: 'v1.12.1',
     date: '2026-12-21',
