@@ -299,17 +299,49 @@ export function getAutoWallStack(family: AutoWallFamily, mask: number): SpriteSt
       if (mask & 2) drawSeg(20, 10, 12, 12); // E
       if (mask & 4) drawSeg(10, 20, 12, 12); // S
       if (mask & 8) drawSeg(0, 10, 12, 12); // W
+    } else if (family === 'glass') {
+      const N = (mask & 1) !== 0;
+      const E = (mask & 2) !== 0;
+      const S = (mask & 4) !== 0;
+      const W = (mask & 8) !== 0;
+      const isStraightH = !N && !S && E && W;
+      const isStraightV = N && S && !E && !W;
+      const isJunction = (N || S) && (E || W);
+
+      if (isStraightH) {
+        // One continuous horizontal glass pane (no middle post)
+        m.box(0, 13, 0, 32, 6, 3, '#334155');
+        m.box(0, 13, 3, 32, 6, 18, '#7dd3fc');
+        m.box(0, 13, 21, 32, 6, 18, '#bae6fd');
+        m.box(8, 13, 22, 6, 6, 5, '#e0f2fe');
+        m.box(0, 13, 39, 32, 6, 3, '#64748b');
+      } else if (isStraightV) {
+        // One continuous vertical glass pane (no middle post)
+        m.box(13, 0, 0, 6, 32, 3, '#334155');
+        m.box(13, 0, 3, 6, 32, 18, '#7dd3fc');
+        m.box(13, 0, 21, 6, 32, 18, '#bae6fd');
+        m.box(13, 8, 22, 6, 6, 5, '#e0f2fe');
+        m.box(13, 0, 39, 6, 32, 3, '#64748b');
+      } else {
+        if (N) drawSeg(13, 0, 6, 14);
+        if (E) drawSeg(18, 13, 14, 6);
+        if (S) drawSeg(13, 18, 6, 14);
+        if (W) drawSeg(0, 13, 14, 6);
+        if (isJunction) {
+          m.box(12, 12, 0, 8, 8, 39, '#475569');
+          m.box(12, 12, 39, 8, 8, 3, '#64748b');
+        } else {
+          // Doorway end-cap post
+          m.box(13, 13, 0, 6, 6, 39, '#475569');
+          m.box(13, 13, 39, 6, 6, 3, '#64748b');
+        }
+      }
     } else {
       if (mask & 1) drawSeg(12, 0, 8, 13); // N
       if (mask & 2) drawSeg(19, 12, 13, 8); // E
       if (mask & 4) drawSeg(12, 19, 8, 13); // S
       if (mask & 8) drawSeg(0, 12, 13, 8); // W
-      if (family === 'glass') {
-        m.box(12, 12, 0, 8, 8, 39, '#475569');
-        m.box(12, 12, 39, 8, 8, 3, '#64748b');
-      } else {
-        drawSeg(12, 12, 8, 8);
-      }
+      drawSeg(12, 12, 8, 8);
     }
 
     return m;

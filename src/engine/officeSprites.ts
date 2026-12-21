@@ -1203,47 +1203,96 @@ export function getAutoWallSprite(family: AutoWallFamily, mask: number): SpriteS
   };
 
   if (family === 'glass') {
+    const isStraightH = !N && !S && E && W;
+    const isStraightV = N && S && !E && !W;
+    const isJunction = (N || S) && (E || W);
+    const isEndCap = !isStraightH && !isStraightV && !isJunction;
+
     // Soft floor shadow
     ctx.fillStyle = 'rgba(15,23,42,0.18)';
-    ctx.fillRect(11, 15, 14, 10);
-    if (W) ctx.fillRect(0, 21, 16, 4);
-    if (E) ctx.fillRect(16, 21, 16, 4);
-    if (N) ctx.fillRect(21, 0, 4, 16);
-    if (S) ctx.fillRect(21, 16, 4, 16);
-
-    // Outer aluminum frame (10px thick, centered 11..21)
-    drawArms(11, 10, '#334155');
-    // Cyan glass core (6px thick)
-    drawArms(13, 6, '#7dd3fc');
-    // Upper light tint
-    drawArms(13, 3, '#bae6fd');
-
-    // Glint streaks along connected arms
-    ctx.fillStyle = '#f0f9ff';
-    if (W) {
-      ctx.fillRect(4, 14, 3, 2);
-      ctx.fillRect(6, 16, 2, 1);
-    }
-    if (E) {
-      ctx.fillRect(24, 14, 3, 2);
-      ctx.fillRect(26, 16, 2, 1);
-    }
-    if (N) {
-      ctx.fillRect(14, 4, 2, 3);
-      ctx.fillRect(16, 6, 1, 2);
-    }
-    if (S) {
-      ctx.fillRect(14, 24, 2, 3);
-      ctx.fillRect(16, 26, 1, 2);
+    if (isStraightH) {
+      ctx.fillRect(0, 21, 32, 4);
+    } else if (isStraightV) {
+      ctx.fillRect(21, 0, 4, 32);
+    } else {
+      ctx.fillRect(11, 15, 14, 10);
+      if (W) ctx.fillRect(0, 21, 16, 4);
+      if (E) ctx.fillRect(16, 21, 16, 4);
+      if (N) ctx.fillRect(21, 0, 4, 16);
+      if (S) ctx.fillRect(21, 16, 4, 16);
     }
 
-    // Center aluminum junction post
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(11, 11, 10, 10);
-    ctx.fillStyle = '#64748b';
-    ctx.fillRect(12, 12, 8, 8);
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(12, 12, 8, 2);
+    if (isStraightH) {
+      // Seamless horizontal glass sheet (edge-to-edge, no middle post)
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 11, 32, 10);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(0, 13, 32, 6);
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(0, 13, 32, 3);
+      ctx.fillStyle = '#f0f9ff';
+      ctx.fillRect(10, 14, 3, 2);
+      ctx.fillRect(12, 16, 2, 1);
+    } else if (isStraightV) {
+      // Seamless vertical glass sheet (edge-to-edge, no middle post)
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(11, 0, 10, 32);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(13, 0, 6, 32);
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(13, 0, 3, 32);
+      ctx.fillStyle = '#f0f9ff';
+      ctx.fillRect(14, 10, 2, 3);
+      ctx.fillRect(16, 12, 1, 2);
+    } else {
+      // Outer aluminum frame (10px thick, centered 11..21)
+      drawArms(11, 10, '#334155');
+      // Cyan glass core (6px thick)
+      drawArms(13, 6, '#7dd3fc');
+      // Upper light tint
+      drawArms(13, 3, '#bae6fd');
+
+      // Glint streaks along connected arms
+      ctx.fillStyle = '#f0f9ff';
+      if (W) {
+        ctx.fillRect(4, 14, 3, 2);
+        ctx.fillRect(6, 16, 2, 1);
+      }
+      if (E) {
+        ctx.fillRect(24, 14, 3, 2);
+        ctx.fillRect(26, 16, 2, 1);
+      }
+      if (N) {
+        ctx.fillRect(14, 4, 2, 3);
+        ctx.fillRect(16, 6, 1, 2);
+      }
+      if (S) {
+        ctx.fillRect(14, 24, 2, 3);
+        ctx.fillRect(16, 26, 1, 2);
+      }
+
+      if (isJunction) {
+        // Slim aluminum corner/intersection post
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(12, 12, 8, 8);
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(13, 13, 6, 6);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(13, 13, 6, 2);
+      } else if (isEndCap) {
+        // Slim 3px aluminum end-cap at doorway edge
+        ctx.fillStyle = '#475569';
+        if (N || S) {
+          ctx.fillRect(11, 14, 10, 3);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(12, 14, 8, 1);
+        } else {
+          ctx.fillRect(14, 11, 3, 10);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(14, 12, 1, 8);
+        }
+      }
+    }
   } else if (family === 'divider_blue') {
     drawArms(11, 10, '#1e40af');
     drawArms(13, 6, '#3b82f6');

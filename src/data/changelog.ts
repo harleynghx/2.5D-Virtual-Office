@@ -12,9 +12,20 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.13.0';
+export const CURRENT_VERSION = 'v1.13.1';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.13.1',
+    date: '2026-12-21',
+    title: 'Seamless Continuous Glass Walls',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Straight runs of Glass Wall tiles now fuse into one big continuous sheet of glass in both 2D and 2.5D, with slim aluminum posts only at corners, intersections, and doorway ends.',
+      },
+    ],
+  },
   {
     version: 'v1.13.0',
     date: '2026-12-21',
