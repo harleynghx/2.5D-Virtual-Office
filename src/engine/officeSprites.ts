@@ -851,18 +851,11 @@ function makeDeskSprite(): SpriteSurface {
   // Front lip
   ctx.fillStyle = '#6b4423';
   ctx.fillRect(2, 20, 60, 5);
-  // Desktop surface
+  // Desktop surface (clean by default; mat/keyboard/monitor render from DeskCustomization)
   ctx.fillStyle = '#9c6635';
   ctx.fillRect(2, 4, 60, 17);
   ctx.fillStyle = '#b37942';
   ctx.fillRect(4, 6, 56, 13);
-  // Desk mat + keyboard
-  ctx.fillStyle = '#1e293b';
-  ctx.fillRect(18, 13, 24, 6);
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillRect(21, 14, 14, 3);
-  ctx.fillStyle = '#cbd5e1';
-  ctx.fillRect(37, 14, 3, 3);
   return s;
 }
 

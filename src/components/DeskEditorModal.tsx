@@ -134,8 +134,8 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
               ) : (
                 <>
                   <p className="text-xs text-slate-300">
-                    Claiming this desk sets your nameplate, turns on your monitors, and lets you
-                    decorate your personal desk zone.
+                    Claiming this desk sets your nameplate and lets you add monitors, lamp, plant,
+                    mug, plushie, rug, and sticky note from this menu.
                   </p>
                   <button
                     type="button"
@@ -162,6 +162,7 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                     }
                     className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
                   >
+                    <option value="none">None (Clean Table)</option>
                     <option value="single">Single Display</option>
                     <option value="dual">Dual Monitors</option>
                     <option value="ultrawide">Ultrawide Curved</option>

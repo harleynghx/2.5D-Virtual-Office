@@ -845,10 +845,6 @@ function renderClassic2D(
           const ox = Math.round(-cw / 2);
           const oy = Math.round(-ch / 2 + topOff);
           ctx.drawImage(spr as CanvasImageSource, ox, oy);
-          if (pType === 'desk_slot') {
-            const mon = atlas.monitors.dual_on;
-            if (mon) ctx.drawImage(mon as CanvasImageSource, ox + 14, oy - 6);
-          }
         }
       }
       ctx.restore();
@@ -939,10 +935,20 @@ function renderClassic2D(
           const assignment = assignmentByDesk.get(item.id);
           const custom = deskCustomizations[item.id];
           const isOccupied = Boolean(deskOccupied.get(item.id));
-          const monitorStyle = custom?.monitorStyle ?? 'dual';
-          const monitorLit = isOccupied || Boolean(assignment);
-          const monSpr = atlas.monitors[`${monitorStyle}_${monitorLit ? 'on' : 'off'}`];
-          if (monSpr) c.drawImage(monSpr as CanvasImageSource, drawOriginX + 14, drawOriginY - 6);
+          const monitorStyle = custom?.monitorStyle ?? 'none';
+          if (monitorStyle !== 'none') {
+            // Desk mat + keyboard + mouse (only when a monitor setup is selected)
+            c.fillStyle = '#1e293b';
+            c.fillRect(drawOriginX + 18, drawOriginY + 13, 24, 6);
+            c.fillStyle = '#94a3b8';
+            c.fillRect(drawOriginX + 21, drawOriginY + 14, 14, 3);
+            c.fillStyle = '#cbd5e1';
+            c.fillRect(drawOriginX + 37, drawOriginY + 14, 3, 3);
+
+            const monitorLit = isOccupied || Boolean(assignment);
+            const monSpr = atlas.monitors[`${monitorStyle}_${monitorLit ? 'on' : 'off'}`];
+            if (monSpr) c.drawImage(monSpr as CanvasImageSource, drawOriginX + 14, drawOriginY - 6);
+          }
 
           if (custom?.lampStyle && custom.lampStyle !== 'none') {
             const lampSpr = atlas.lamps[custom.lampStyle];
@@ -1164,7 +1170,7 @@ function renderClassic2D(
       if (item.type === 'desk_slot') {
         const custom = deskCustomizations[item.id];
         const isLit = deskOccupied.get(item.id) || assignmentByDesk.has(item.id);
-        if (isLit) {
+        if (isLit && (custom?.monitorStyle ?? 'none') !== 'none') {
           drawGlow(
             (item.x + item.w / 2) * TILE_SIZE,
             (item.y + item.h / 2) * TILE_SIZE - 4,

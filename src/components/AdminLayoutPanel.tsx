@@ -132,27 +132,17 @@ export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string
     ctx.drawImage(back as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
   } else if (ft === 'desk_slot') {
     const deskSpr = atlas.furniture.desk_slot;
-    const monSpr = atlas.monitors.dual_on;
     if (deskSpr) {
-      const scratch = document.createElement('canvas');
-      scratch.width = deskSpr.width;
-      scratch.height = deskSpr.height + 10;
-      const sctx = scratch.getContext('2d');
-      if (sctx) {
-        sctx.imageSmoothingEnabled = false;
-        sctx.drawImage(deskSpr as CanvasImageSource, 0, 8);
-        if (monSpr) sctx.drawImage(monSpr as CanvasImageSource, 14, 2);
-      }
       const rot = dir ? dirToTurnRad(dir) : 0;
       const rotatedSide = dir === 'left' || dir === 'right';
-      const bw = rotatedSide ? scratch.height : scratch.width;
-      const bh = rotatedSide ? scratch.width : scratch.height;
+      const bw = rotatedSide ? deskSpr.height : deskSpr.width;
+      const bh = rotatedSide ? deskSpr.width : deskSpr.height;
       const fit = Math.min((W - 8) / bw, (H - 6) / bh);
       ctx.save();
       ctx.translate(W / 2, H / 2);
       ctx.rotate(rot);
       ctx.scale(fit, fit);
-      ctx.drawImage(scratch, -scratch.width / 2, -scratch.height / 2);
+      ctx.drawImage(deskSpr as CanvasImageSource, -deskSpr.width / 2, -deskSpr.height / 2);
       ctx.restore();
     }
   } else {

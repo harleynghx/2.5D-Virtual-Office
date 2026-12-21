@@ -76,7 +76,7 @@ export interface OfficeLayout {
   spawn: { x: number; y: number };
 }
 
-export type MonitorStyle = 'single' | 'dual' | 'ultrawide' | 'retro';
+export type MonitorStyle = 'none' | 'single' | 'dual' | 'ultrawide' | 'retro';
 export type LampStyle = 'none' | 'warm' | 'green' | 'neon';
 export type DeskPlantStyle = 'none' | 'succulent' | 'bonsai' | 'cactus';
 export type MugStyle = 'none' | 'coffee' | 'tea' | 'matcha';
@@ -112,10 +112,10 @@ export const DEFAULT_DESK_CUSTOMIZATION = (
 ): DeskCustomization => ({
   deskId,
   ownerId,
-  monitorStyle: 'dual',
-  lampStyle: 'warm',
-  plantStyle: 'succulent',
-  mugStyle: 'coffee',
+  monitorStyle: 'none',
+  lampStyle: 'none',
+  plantStyle: 'none',
+  mugStyle: 'none',
   plushieStyle: 'none',
   chairColor: '#3b82f6',
   rugColor: 'none',

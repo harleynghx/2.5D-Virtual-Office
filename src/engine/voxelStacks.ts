@@ -224,10 +224,10 @@ export function getDeskStack(
   custom: DeskCustomization | undefined,
   lit: boolean
 ): SpriteStack {
-  const mon = custom?.monitorStyle ?? 'dual';
-  const lamp = custom?.lampStyle ?? 'warm';
-  const plant = custom?.plantStyle ?? 'succulent';
-  const mug = custom?.mugStyle ?? 'coffee';
+  const mon = custom?.monitorStyle ?? 'none';
+  const lamp = custom?.lampStyle ?? 'none';
+  const plant = custom?.plantStyle ?? 'none';
+  const mug = custom?.mugStyle ?? 'none';
   const plush = custom?.plushieStyle ?? 'none';
   const key = `desk:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}`;
 
@@ -239,30 +239,32 @@ export function getDeskStack(
     // Tabletop
     m.box(1, 2, 14, 58, 26, 3, '#9c6635');
     m.box(2, 3, 17, 56, 24, 1, '#b37942');
-    // Desk mat + keyboard
-    m.box(18, 13, 18, 24, 10, 1, '#1e293b');
-    m.box(21, 15, 19, 14, 5, 1, '#94a3b8');
+    if (mon !== 'none') {
+      // Desk mat + keyboard
+      m.box(18, 13, 18, 24, 10, 1, '#1e293b');
+      m.box(21, 15, 19, 14, 5, 1, '#94a3b8');
 
-    // Monitor setup
-    const scr = lit ? '#38bdf8' : '#1e293b';
-    if (mon === 'single') {
-      m.box(27, 6, 18, 6, 4, 4, '#334155');
-      m.box(19, 5, 21, 22, 3, 10, '#475569');
-      m.box(20, 8, 22, 20, 1, 8, scr);
-    } else if (mon === 'dual') {
-      m.box(19, 6, 18, 4, 3, 4, '#334155');
-      m.box(37, 6, 18, 4, 3, 4, '#334155');
-      m.box(13, 5, 21, 16, 3, 10, '#475569');
-      m.box(31, 5, 21, 16, 3, 10, '#475569');
-      m.box(14, 8, 22, 14, 1, 8, scr);
-      m.box(32, 8, 22, 14, 1, 8, lit ? '#34d399' : '#1e293b');
-    } else if (mon === 'ultrawide') {
-      m.box(27, 6, 18, 6, 4, 4, '#334155');
-      m.box(13, 5, 21, 34, 3, 10, '#475569');
-      m.box(14, 8, 22, 32, 1, 8, lit ? '#a78bfa' : '#1e293b');
-    } else {
-      m.box(20, 4, 18, 20, 12, 12, '#d6d3d1');
-      m.box(22, 16, 20, 16, 1, 8, lit ? '#4ade80' : '#1c1917');
+      // Monitor setup
+      const scr = lit ? '#38bdf8' : '#1e293b';
+      if (mon === 'single') {
+        m.box(27, 6, 18, 6, 4, 4, '#334155');
+        m.box(19, 5, 21, 22, 3, 10, '#475569');
+        m.box(20, 8, 22, 20, 1, 8, scr);
+      } else if (mon === 'dual') {
+        m.box(19, 6, 18, 4, 3, 4, '#334155');
+        m.box(37, 6, 18, 4, 3, 4, '#334155');
+        m.box(13, 5, 21, 16, 3, 10, '#475569');
+        m.box(31, 5, 21, 16, 3, 10, '#475569');
+        m.box(14, 8, 22, 14, 1, 8, scr);
+        m.box(32, 8, 22, 14, 1, 8, lit ? '#34d399' : '#1e293b');
+      } else if (mon === 'ultrawide') {
+        m.box(27, 6, 18, 6, 4, 4, '#334155');
+        m.box(13, 5, 21, 34, 3, 10, '#475569');
+        m.box(14, 8, 22, 32, 1, 8, lit ? '#a78bfa' : '#1e293b');
+      } else {
+        m.box(20, 4, 18, 20, 12, 12, '#d6d3d1');
+        m.box(22, 16, 20, 16, 1, 8, lit ? '#4ade80' : '#1c1917');
+      }
     }
 
     // Lamp

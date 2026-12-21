@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.12.0';
+export const CURRENT_VERSION = 'v1.12.1';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.12.1',
+    date: '2026-12-21',
+    title: 'Clean Empty Desks by Default',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Desks now start completely clean and empty by default (no monitor, keyboard, lamp, plant, or mug) in both 2D and 2.5D.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added "None (Clean Table)" option to Monitor Setup in the Personal Desk menu so users can fully customize what goes on their table.',
+      },
+    ],
+  },
   {
     version: 'v1.12.0',
     date: '2026-12-21',
