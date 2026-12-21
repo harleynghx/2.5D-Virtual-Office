@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.13.1';
+export const CURRENT_VERSION = 'v1.13.2';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.13.2',
+    date: '2026-12-21',
+    title: 'Flush Cross-Wall Connections',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Glass walls and dividers now extend flush straight into the face of solid walls, windows, and other partitions in both 2D and 2.5D with zero gap.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Solid walls and dividers no longer sprout unwanted + stubs when a different wall type (like a Glass Wall) connects to their side.',
+      },
+    ],
+  },
   {
     version: 'v1.13.1',
     date: '2026-12-21',

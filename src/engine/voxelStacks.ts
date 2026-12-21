@@ -348,6 +348,35 @@ export function getAutoWallStack(family: AutoWallFamily, mask: number): SpriteSt
   });
 }
 
+export function getWallBridgeStack(
+  family: 'glass' | 'divider_blue' | 'divider_amber',
+  dir: 'n' | 'e' | 's' | 'w'
+): SpriteStack {
+  return getOrBake(`wallbridge:${family}:${dir}`, () => {
+    const H = family === 'glass' ? 42 : 22;
+    const isNS = dir === 'n' || dir === 's';
+    const thick = family === 'glass' ? 6 : 8;
+    const w = isNS ? thick : 14;
+    const d = isNS ? 14 : thick;
+    const m = new VoxelModel(w, d, H);
+    if (family === 'glass') {
+      m.box(0, 0, 0, w, d, 3, '#334155');
+      m.box(0, 0, 3, w, d, 18, '#7dd3fc');
+      m.box(0, 0, 21, w, d, 18, '#bae6fd');
+      m.box(0, 0, 39, w, d, 3, '#64748b');
+    } else if (family === 'divider_blue') {
+      m.box(0, 0, 0, w, d, 3, '#1e293b');
+      m.box(0, 0, 3, w, d, 17, '#3b5998');
+      m.box(0, 0, 20, w, d, 2, '#60a5fa');
+    } else {
+      m.box(0, 0, 0, w, d, 3, '#451a03');
+      m.box(0, 0, 3, w, d, 17, '#b45309');
+      m.box(0, 0, 20, w, d, 2, '#fbbf24');
+    }
+    return m;
+  });
+}
+
 export function getChairStack(color: string, dir: Direction): SpriteStack {
   return getOrBake(`chair:${color}:${dir}`, () => {
     const m = new VoxelModel(26, 26, 24);

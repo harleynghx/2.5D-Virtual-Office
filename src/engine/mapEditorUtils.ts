@@ -411,6 +411,25 @@ const WALL_CONNECT_TILES = new Set<TileType>([
   'glass_wall_v',
 ]);
 
+const SOLID_WALL_TILES = new Set<TileType>([
+  'wall_top',
+  'wall_front',
+  'wall_side',
+  'window',
+  'window_side',
+]);
+
+const THIN_FACE_TILES = new Set<TileType>([
+  'wall_front',
+  'wall_side',
+  'window',
+  'window_side',
+  'divider_blue',
+  'divider_blue_v',
+  'divider_amber',
+  'divider_amber_v',
+]);
+
 export function getAutoWallFamily(tile: TileType): AutoWallFamily | null {
   switch (tile) {
     case 'glass_wall':
@@ -435,9 +454,18 @@ export function getAutoWallMask(
   ty: number,
   tile: TileType
 ): number {
+  const family = getAutoWallFamily(tile);
   const connects = (x: number, y: number): boolean => {
     const t = layout.tiles[y]?.[x];
-    return Boolean(t && WALL_CONNECT_TILES.has(t));
+    if (!t) return false;
+    if (family === 'wall_side') return SOLID_WALL_TILES.has(t);
+    if (family === 'divider_blue') {
+      return t === 'divider_blue' || t === 'divider_blue_v' || SOLID_WALL_TILES.has(t);
+    }
+    if (family === 'divider_amber') {
+      return t === 'divider_amber' || t === 'divider_amber_v' || SOLID_WALL_TILES.has(t);
+    }
+    return WALL_CONNECT_TILES.has(t);
   };
   let mask = 0;
   if (connects(tx, ty - 1)) mask |= 1; // N
@@ -450,5 +478,35 @@ export function getAutoWallMask(
       ? 2 | 8
       : 1 | 4;
   }
+  return mask;
+}
+
+export function getWallFaceBridgeMask(
+  layout: OfficeLayout,
+  tx: number,
+  ty: number,
+  tile: TileType
+): number {
+  const family = getAutoWallFamily(tile);
+  if (family !== 'glass' && family !== 'divider_blue' && family !== 'divider_amber') {
+    return 0;
+  }
+  const needsBridge = (x: number, y: number): boolean => {
+    const nt = layout.tiles[y]?.[x];
+    if (!nt || nt === 'wall_top') return false;
+    if (getAutoWallFamily(nt) === family) return false;
+    if (family === 'glass') return THIN_FACE_TILES.has(nt);
+    return (
+      nt === 'wall_front' ||
+      nt === 'wall_side' ||
+      nt === 'window' ||
+      nt === 'window_side'
+    );
+  };
+  let mask = 0;
+  if (needsBridge(tx, ty - 1)) mask |= 1; // N
+  if (needsBridge(tx + 1, ty)) mask |= 2; // E
+  if (needsBridge(tx, ty + 1)) mask |= 4; // S
+  if (needsBridge(tx - 1, ty)) mask |= 8; // W
   return mask;
 }

@@ -21,7 +21,11 @@ import {
   type CameraState,
   type ViewMode,
 } from './camera';
-import { getAutoWallFamily, getAutoWallMask } from './mapEditorUtils';
+import {
+  getAutoWallFamily,
+  getAutoWallMask,
+  getWallFaceBridgeMask,
+} from './mapEditorUtils';
 import { getAutoWallSprite, getChairSpritePair, getOfficeSpriteAtlas } from './officeSprites';
 import { getChairSeatAnchor, type Particle, type SimPlayer } from './simulation';
 import { createSurface, get2DContext, type SpriteSurface } from './spriteCompiler';
@@ -34,6 +38,7 @@ import {
   getFurnitureStack,
   getSeatedAvatarInChairStack,
   getTileStack,
+  getWallBridgeStack,
 } from './voxelStacks';
 
 export { getZoomScale, ZOOM_STEPS, type CameraState, type ViewMode };
@@ -688,6 +693,51 @@ function renderClassic2D(
         ? getAutoWallSprite(autoFam, getAutoWallMask(layout, tx, ty, tile))
         : atlas.tiles[tile] ?? atlas.tiles.floor_check;
       ctx.drawImage(sprite as CanvasImageSource, tx * TILE_SIZE, ty * TILE_SIZE);
+    }
+  }
+
+  // Cross-type wall face bridges (drawn after base tiles so they sit flush on neighbor wall faces)
+  for (let ty = minTy; ty <= maxTy; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const tile = row[tx];
+      const fam = getAutoWallFamily(tile);
+      if (fam !== 'glass' && fam !== 'divider_blue' && fam !== 'divider_amber') continue;
+      const bMask = getWallFaceBridgeMask(layout, tx, ty, tile);
+      if (bMask === 0) continue;
+
+      const ox = tx * TILE_SIZE;
+      const oy = ty * TILE_SIZE;
+      const cOuter =
+        fam === 'glass' ? '#334155' : fam === 'divider_blue' ? '#1e40af' : '#b45309';
+      const cMid =
+        fam === 'glass' ? '#7dd3fc' : fam === 'divider_blue' ? '#3b82f6' : '#f59e0b';
+      const cHi =
+        fam === 'glass' ? '#bae6fd' : fam === 'divider_blue' ? '#60a5fa' : '#fcd34d';
+      const hiThick = fam === 'glass' ? 3 : 2;
+      const hiOff = fam === 'glass' ? 13 : 15;
+
+      const drawStub = (bx: number, by: number, bw: number, bh: number, vert: boolean) => {
+        ctx.fillStyle = cOuter;
+        ctx.fillRect(bx, by, bw, bh);
+        if (vert) {
+          ctx.fillStyle = cMid;
+          ctx.fillRect(bx + 2, by, 6, bh);
+          ctx.fillStyle = cHi;
+          ctx.fillRect(ox + hiOff, by, hiThick, bh);
+        } else {
+          ctx.fillStyle = cMid;
+          ctx.fillRect(bx, by + 2, bw, 6);
+          ctx.fillStyle = cHi;
+          ctx.fillRect(bx, oy + hiOff, bw, hiThick);
+        }
+      };
+
+      if (bMask & 1) drawStub(ox + 11, oy - 12, 10, 12, true); // N
+      if (bMask & 4) drawStub(ox + 11, oy + 32, 10, 12, true); // S
+      if (bMask & 8) drawStub(ox - 12, oy + 11, 12, 10, false); // W
+      if (bMask & 2) drawStub(ox + 32, oy + 11, 12, 10, false); // E
     }
   }
 
@@ -1365,6 +1415,30 @@ function renderDiorama25D(
             shadow: tile !== 'wall_top',
           }),
       });
+
+      if (autoFam === 'glass' || autoFam === 'divider_blue' || autoFam === 'divider_amber') {
+        const bMask = getWallFaceBridgeMask(layout, tx, ty, tile);
+        if (bMask !== 0) {
+          const bridgeDirs: Array<{ bit: number; dir: 'n' | 'e' | 's' | 'w'; bx: number; by: number }> = [
+            { bit: 1, dir: 'n', bx: wx, by: ty * TILE_SIZE - 6 },
+            { bit: 2, dir: 'e', bx: (tx + 1) * TILE_SIZE + 6, by: wy },
+            { bit: 4, dir: 's', bx: wx, by: (ty + 1) * TILE_SIZE + 6 },
+            { bit: 8, dir: 'w', bx: tx * TILE_SIZE - 6, by: wy },
+          ];
+          for (const br of bridgeDirs) {
+            if ((bMask & br.bit) === 0) continue;
+            const bridgeStack = getWallBridgeStack(autoFam, br.dir);
+            stackItems.push({
+              depth: floorDepth(br.bx, br.by),
+              subLayer: 1,
+              draw: () =>
+                drawSpriteStack(ctx, bridgeStack, br.bx, br.by, 0, 0, camera, width, height, {
+                  shadow: false,
+                }),
+            });
+          }
+        }
+      }
     }
   }
 
