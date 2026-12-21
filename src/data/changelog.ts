@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.12.2';
+export const CURRENT_VERSION = 'v1.12.3';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.12.3',
+    date: '2026-12-21',
+    title: 'Glass Wall Tiles',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added sleek Glass Wall and Glass Wall (V) tiles for both 2D and 2.5D views (great for meeting rooms and modern offices).',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Works with R tile rotation, ROTATE tool, BRUSH, RECT FILL, and WALL BOX.',
+      },
+    ],
+  },
   {
     version: 'v1.12.2',
     date: '2026-12-21',

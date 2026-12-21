@@ -194,7 +194,9 @@ function getCachedFloorSurface(
         tile === 'divider_blue' ||
         tile === 'divider_blue_v' ||
         tile === 'divider_amber' ||
-        tile === 'divider_amber_v'
+        tile === 'divider_amber_v' ||
+        tile === 'glass_wall' ||
+        tile === 'glass_wall_v'
           ? atlas.tiles.floor_check
           : tile === 'wall_top'
           ? null

@@ -233,6 +233,32 @@ export function getTileStack(tile: TileType): SpriteStack | null {
         m.box(0, 0, 20, 8, 32, 2, '#fbbf24');
         return m;
       });
+    case 'glass_wall':
+      return getOrBake('tile:glass_wall', () => {
+        const m = new VoxelModel(32, 8, 42);
+        m.box(0, 0, 0, 32, 8, 3, '#334155');
+        m.box(0, 1, 3, 2, 6, 36, '#475569');
+        m.box(30, 1, 3, 2, 6, 36, '#475569');
+        m.box(2, 2, 3, 28, 4, 18, '#7dd3fc');
+        m.box(2, 2, 21, 28, 4, 18, '#bae6fd');
+        m.box(6, 2, 24, 6, 4, 5, '#e0f2fe');
+        m.box(20, 2, 12, 6, 4, 5, '#e0f2fe');
+        m.box(0, 0, 39, 32, 8, 3, '#64748b');
+        return m;
+      });
+    case 'glass_wall_v':
+      return getOrBake('tile:glass_wall_v', () => {
+        const m = new VoxelModel(8, 32, 42);
+        m.box(0, 0, 0, 8, 32, 3, '#334155');
+        m.box(1, 0, 3, 6, 2, 36, '#475569');
+        m.box(1, 30, 3, 6, 2, 36, '#475569');
+        m.box(2, 2, 3, 4, 28, 18, '#7dd3fc');
+        m.box(2, 2, 21, 4, 28, 18, '#bae6fd');
+        m.box(2, 6, 24, 4, 6, 5, '#e0f2fe');
+        m.box(2, 20, 12, 4, 6, 5, '#e0f2fe');
+        m.box(0, 0, 39, 8, 32, 3, '#64748b');
+        return m;
+      });
     default:
       return null;
   }

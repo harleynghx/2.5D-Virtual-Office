@@ -273,6 +273,67 @@ function buildTiles(): Record<TileType, SpriteSurface> {
       ctx.fillStyle = '#78350f';
       ctx.fillRect(19, 0, 2, 32);
     }),
+
+    glass_wall: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      // Soft floor shadow
+      ctx.fillStyle = 'rgba(15,23,42,0.18)';
+      ctx.fillRect(0, 23, 32, 4);
+      // Bottom aluminum track
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 21, 32, 3);
+      // Glass pane body
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(0, 7, 32, 14);
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(0, 7, 32, 6);
+      // White diagonal sheen streaks
+      ctx.fillStyle = '#f0f9ff';
+      ctx.fillRect(5, 8, 3, 2);
+      ctx.fillRect(4, 10, 3, 2);
+      ctx.fillRect(3, 12, 2, 2);
+      ctx.fillRect(21, 9, 3, 2);
+      ctx.fillRect(20, 11, 3, 2);
+      // Center aluminum mullion
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(15, 7, 2, 14);
+      // Top aluminum cap
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(0, 5, 32, 3);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(0, 5, 32, 1);
+    }),
+
+    glass_wall_v: makeTile((ctx) => {
+      ctx.fillStyle = '#d3d7df';
+      ctx.fillRect(0, 0, 32, 32);
+      // Soft floor shadow
+      ctx.fillStyle = 'rgba(15,23,42,0.18)';
+      ctx.fillRect(21, 0, 4, 32);
+      // Side aluminum frame rails
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(11, 0, 10, 32);
+      // Vertical glass panes
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(12, 0, 8, 32);
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(12, 0, 4, 32);
+      // Specular white reflection streaks
+      ctx.fillStyle = '#f0f9ff';
+      ctx.fillRect(13, 4, 2, 3);
+      ctx.fillRect(14, 7, 2, 2);
+      ctx.fillRect(13, 20, 2, 3);
+      ctx.fillRect(14, 23, 2, 2);
+      // Mid mullion
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(11, 15, 10, 2);
+      // Metallic highlight edges
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(11, 0, 2, 32);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(11, 0, 1, 32);
+    }),
   };
 }
 

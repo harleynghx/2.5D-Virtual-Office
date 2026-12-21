@@ -11,6 +11,8 @@ const BLOCKING_TILES = new Set<TileType>([
   'divider_blue_v',
   'divider_amber',
   'divider_amber_v',
+  'glass_wall',
+  'glass_wall_v',
 ]);
 
 export function isBaseTileBlocking(layout: OfficeLayout, tx: number, ty: number): boolean {

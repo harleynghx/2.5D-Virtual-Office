@@ -17,7 +17,9 @@ export type TileType =
   | 'divider_blue'
   | 'divider_blue_v'
   | 'divider_amber'
-  | 'divider_amber_v';
+  | 'divider_amber_v'
+  | 'glass_wall'
+  | 'glass_wall_v';
 
 export type FurnitureType =
   | 'desk_slot'

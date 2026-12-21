@@ -369,6 +369,8 @@ const TILE_ROTATION_PAIRS: Partial<Record<TileType, TileType>> = {
   divider_blue_v: 'divider_blue',
   divider_amber: 'divider_amber_v',
   divider_amber_v: 'divider_amber',
+  glass_wall: 'glass_wall_v',
+  glass_wall_v: 'glass_wall',
 };
 
 export function rotateTileOrientation(tile: TileType): TileType | null {

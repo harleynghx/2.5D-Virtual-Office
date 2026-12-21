@@ -53,6 +53,8 @@ export const TILE_CHOICES: { id: TileType; label: string }[] = [
   { id: 'wall_side', label: 'Side Wall' },
   { id: 'window', label: 'Window' },
   { id: 'window_side', label: 'Side Window' },
+  { id: 'glass_wall', label: 'Glass Wall' },
+  { id: 'glass_wall_v', label: 'Glass Wall (V)' },
   { id: 'wall_top', label: 'Wall Block' },
 ];
 

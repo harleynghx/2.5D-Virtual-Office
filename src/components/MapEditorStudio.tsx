@@ -1039,7 +1039,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         } else if (key === '4' || key === 'w') {
           setMode('wall_box');
           setCatalogTab('tiles');
-          if (!activeTileRef.current.startsWith('wall_') && !activeTileRef.current.startsWith('divider_') && activeTileRef.current !== 'window') {
+          if (
+            !activeTileRef.current.startsWith('wall_') &&
+            !activeTileRef.current.startsWith('divider_') &&
+            !activeTileRef.current.startsWith('glass_wall') &&
+            activeTileRef.current !== 'window' &&
+            activeTileRef.current !== 'window_side'
+          ) {
             setActiveTile('wall_top');
           }
         } else if (key === '5' || key === 'x') {
@@ -1843,7 +1849,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                           btn.id === 'wall_box' &&
                           !activeTile.startsWith('wall_') &&
                           !activeTile.startsWith('divider_') &&
-                          activeTile !== 'window'
+                          !activeTile.startsWith('glass_wall') &&
+                          activeTile !== 'window' &&
+                          activeTile !== 'window_side'
                         ) {
                           setActiveTile('wall_top');
                         }
