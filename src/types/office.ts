@@ -31,6 +31,7 @@ export type FurnitureType =
   | 'kitchen_counter'
   | 'sofa'
   | 'bookshelf'
+  | 'shelf'
   | 'plant'
   | 'whiteboard'
   | 'jukebox'

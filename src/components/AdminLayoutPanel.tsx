@@ -64,6 +64,7 @@ export const FURNITURE_CHOICES: FurnitureType[] = [
   'conf_table',
   'sofa',
   'bookshelf',
+  'shelf',
   'plant',
   'coffee_machine',
   'vending_machine',

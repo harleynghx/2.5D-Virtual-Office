@@ -19,6 +19,7 @@ export const FURNITURE_SPECS: Record<FurnitureType, FurnitureFootprintSpec> = {
   kitchen_counter: { w: 2, h: 1, walkable: false, label: 'Kitchen Counter', interactive: false },
   sofa: { w: 3, h: 1, walkable: false, label: 'Lounge Sofa', interactive: true },
   bookshelf: { w: 2, h: 1, walkable: false, label: 'Bookshelf', interactive: false },
+  shelf: { w: 1, h: 1, walkable: false, label: 'Shelf', interactive: false },
   plant: { w: 1, h: 1, walkable: false, label: 'Potted Plant', interactive: false },
   whiteboard: { w: 2, h: 1, walkable: false, label: 'Shared Whiteboard', interactive: true },
   jukebox: { w: 1, h: 1, walkable: false, label: 'Lo-fi Jukebox', interactive: true },

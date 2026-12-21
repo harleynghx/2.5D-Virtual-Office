@@ -12,9 +12,20 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.14.3';
+export const CURRENT_VERSION = 'v1.14.4';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.14.4',
+    date: '2026-12-21',
+    title: 'Normal Shelf Furniture',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added a rotatable 1×1 open storage Shelf in both 2D and 2.5D, available in the Layout Editor and Map Editor.',
+      },
+    ],
+  },
   {
     version: 'v1.14.3',
     date: '2026-12-21',

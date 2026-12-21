@@ -697,6 +697,37 @@ function buildFurniture(): Record<string, SpriteSurface> {
     return s;
   })();
 
+  // Normal open storage Shelf (32x44)
+  map.shelf = (() => {
+    const s = createSurface(32, 44);
+    const ctx = get2DContext(s);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15,23,42,0.24)';
+    ctx.fillRect(3, 38, 26, 4);
+    // Subtle open-frame back crossbars
+    ctx.fillStyle = 'rgba(30,41,59,0.35)';
+    ctx.fillRect(6, 13, 20, 1);
+    ctx.fillRect(6, 22, 20, 1);
+    ctx.fillRect(6, 31, 20, 1);
+    // Sleek dark slate side uprights
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(3, 4, 3, 36);
+    ctx.fillRect(26, 4, 3, 36);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(5, 4, 1, 36);
+    ctx.fillRect(26, 4, 1, 36);
+    // 4 clean warm oak shelf planks
+    for (const sy of [6, 15, 24, 33]) {
+      ctx.fillStyle = '#c89158';
+      ctx.fillRect(4, sy, 24, 2);
+      ctx.fillStyle = '#9a6534';
+      ctx.fillRect(4, sy + 2, 24, 2);
+      ctx.fillStyle = 'rgba(15,23,42,0.2)';
+      ctx.fillRect(6, sy + 4, 20, 1);
+    }
+    return s;
+  })();
+
   // Potted Plant (32x42)
   map.plant = compilePixelGrid({
     scale: 2,

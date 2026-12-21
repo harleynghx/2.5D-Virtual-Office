@@ -145,6 +145,7 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
     case 'filing_cabinet':
       return -8;
     case 'floor_lamp':
+    case 'shelf':
       return -12;
     case 'conf_table':
     case 'ping_pong':
