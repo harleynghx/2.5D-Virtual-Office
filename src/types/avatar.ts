@@ -27,7 +27,11 @@ export type AvatarSkin =
   | 'captain_america'
   | 'spider_man'
   | 'hulk'
-  | 'batman';
+  | 'batman'
+  | 'darth_vader'
+  | 'luke_skywalker'
+  | 'yoda'
+  | 'stormtrooper';
 
 export interface AvatarConfig {
   skinColor: string;
@@ -99,6 +103,30 @@ export const AVATAR_SKIN_META: Record<
     shortLabel: 'Batman',
     badgeBg: 'rgba(234,179,8,0.2)',
     textColor: '#fde047',
+  },
+  darth_vader: {
+    label: 'Darth Vader',
+    shortLabel: 'Vader',
+    badgeBg: 'rgba(220,38,38,0.28)',
+    textColor: '#f87171',
+  },
+  luke_skywalker: {
+    label: 'Luke Skywalker',
+    shortLabel: 'Luke',
+    badgeBg: 'rgba(56,189,248,0.25)',
+    textColor: '#7dd3fc',
+  },
+  yoda: {
+    label: 'Yoda',
+    shortLabel: 'Yoda',
+    badgeBg: 'rgba(74,222,128,0.25)',
+    textColor: '#86efac',
+  },
+  stormtrooper: {
+    label: 'Stormtrooper',
+    shortLabel: 'Trooper',
+    badgeBg: 'rgba(226,232,240,0.22)',
+    textColor: '#f1f5f9',
   },
 };
 

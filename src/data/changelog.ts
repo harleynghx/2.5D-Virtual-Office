@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.15.3';
+export const CURRENT_VERSION = 'v1.16.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.16.0',
+    date: '2026-12-21',
+    title: 'Star Wars Skins & Iconic Hero Weapons',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added 4 cute chibi Star Wars skins: Darth Vader (red lightsaber), Luke Skywalker (blue lightsaber), Yoda (green mini-lightsaber & long ears), and Stormtrooper (E-11 blaster).',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'All hero skins now spawn with their iconic weapons/tools: Cap Vibranium shield (even when seated), Spidey web-shooter burst, Hulk smash fists, Batman golden Batarang, lightsabers, and blaster.',
+      },
+    ],
+  },
   {
     version: 'v1.15.3',
     date: '2026-12-21',

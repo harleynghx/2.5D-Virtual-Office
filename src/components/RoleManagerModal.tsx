@@ -45,12 +45,9 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
   const canManageRoles = isOwnerRole(currentUser.role);
 
   const heroSkinThumbs = useMemo(() => {
-    const ids: Exclude<AvatarSkin, 'none'>[] = [
-      'captain_america',
-      'spider_man',
-      'hulk',
-      'batman',
-    ];
+    const ids = (Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).filter(
+      (k): k is Exclude<AvatarSkin, 'none'> => k !== 'none'
+    );
     return Object.fromEntries(
       ids.map((sid) => [sid, getAvatarPreviewUrl({ ...DEFAULT_AVATAR_CONFIG, skin: sid })])
     ) as Record<Exclude<AvatarSkin, 'none'>, string>;

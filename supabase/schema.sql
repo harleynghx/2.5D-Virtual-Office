@@ -632,7 +632,7 @@ begin
     raise exception 'Only workspace owners can assign skins';
   end if;
 
-  if p_skin not in ('none', 'captain_america', 'spider_man', 'hulk', 'batman') then
+  if p_skin not in ('none', 'captain_america', 'spider_man', 'hulk', 'batman', 'darth_vader', 'luke_skywalker', 'yoda', 'stormtrooper') then
     raise exception 'Invalid skin: %', p_skin;
   end if;
 
