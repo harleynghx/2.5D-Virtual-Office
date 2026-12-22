@@ -62,6 +62,7 @@ export const App: React.FC = () => {
   const [backend, setBackend] = useState<OfficeBackend>(() => createBackend(false));
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
+  const [snapshotLoaded, setSnapshotLoaded] = useState(false);
 
   const [layout, setLayout] = useState<OfficeLayout>(() => createDefaultOfficeLayout());
   const [peers, setPeers] = useState<Record<string, PresenceState>>({});
@@ -162,22 +163,10 @@ export const App: React.FC = () => {
     const activeProfile = profileRef.current;
     if (!profileId || !activeProfile) return;
 
+    setSnapshotLoaded(false);
     const defaultLayout = createDefaultOfficeLayout();
     const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
-    const savedSpot = loadSavedLocalSpot(
-      activeProfile.id,
-      defaultLayout.width,
-      defaultLayout.height
-    );
-    cameraRef.current = {
-      ...loadInitialCameraState(
-        (defaultLayout.width * 32) / 2,
-        (defaultLayout.height * 32) / 2
-      ),
-      zoomIndex: 0,
-    };
-    setZoomIndex(0);
-    setViewMode(cameraRef.current.viewMode);
+    const savedSpot = loadSavedLocalSpot(activeProfile.id, 96, 64);
 
     const initialPresence: PresenceState = {
       userId: activeProfile.id,
@@ -339,6 +328,17 @@ export const App: React.FC = () => {
       })
       .then((snap) => {
         if (cancelled) return;
+        const maxX = Math.max(48, (snap.layout.width - 1.5) * 32);
+        const maxY = Math.max(80, (snap.layout.height - 1.5) * 32);
+        cameraRef.current = {
+          ...loadInitialCameraState(
+            (snap.layout.width * 32) / 2,
+            (snap.layout.height * 32) / 2
+          ),
+          zoomIndex: 0,
+        };
+        setZoomIndex(0);
+        setViewMode(cameraRef.current.viewMode);
         setLayout(snap.layout);
         setDeskAssignments(snap.deskAssignments);
         setDeskCustomizations(snap.deskCustomizations);
@@ -346,16 +346,25 @@ export const App: React.FC = () => {
         setWhiteboardStrokes(snap.whiteboardStrokes);
         setWhiteboardStickies(snap.whiteboardStickies);
         setDartScores(snap.dartScores);
-        if (
+        const clampedX = Math.max(48, Math.min(maxX, initialPresence.x));
+        const clampedY = Math.max(80, Math.min(maxY, initialPresence.y));
+        const chairMissing = Boolean(
           initialPresence.sittingChairId &&
-          !snap.layout.furniture.some(
-            (f) => f.type === 'chair' && f.id === initialPresence.sittingChairId
-          )
-        ) {
-          canvasHandleRef.current?.standUpLocal();
+            !snap.layout.furniture.some(
+              (f) => f.type === 'chair' && f.id === initialPresence.sittingChairId
+            )
+        );
+        if (clampedX !== initialPresence.x || clampedY !== initialPresence.y || chairMissing) {
+          if (chairMissing) canvasHandleRef.current?.standUpLocal();
           setLocalPresence((prev) => {
             if (!prev) return prev;
-            const next = { ...prev, sittingChairId: null, lastSeen: Date.now() };
+            const next: PresenceState = {
+              ...prev,
+              x: clampedX,
+              y: clampedY,
+              sittingChairId: chairMissing ? null : prev.sittingChairId,
+              lastSeen: Date.now(),
+            };
             saveLocalSpot(next.userId, {
               x: next.x,
               y: next.y,
@@ -368,9 +377,11 @@ export const App: React.FC = () => {
             return next;
           });
         }
+        setSnapshotLoaded(true);
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Failed to connect');
+        if (!cancelled) setSnapshotLoaded(true);
       });
 
     return () => {
@@ -628,6 +639,14 @@ export const App: React.FC = () => {
     );
   }
 
+  if (!snapshotLoaded) {
+    return (
+      <div className="h-screen w-screen bg-[#0d1017] flex items-center justify-center font-pixel text-sm text-amber-300">
+        LOADING OFFICE MAP...
+      </div>
+    );
+  }
+
   const activeDeskItem = deskModalId
     ? layout.furniture.find((f) => f.id === deskModalId)
     : undefined;
@@ -714,6 +733,8 @@ export const App: React.FC = () => {
             setProfile(null);
             setLocalPresence(null);
             setPeers({});
+            setSnapshotLoaded(false);
+            setLayout(createDefaultOfficeLayout());
             setConnectionStatus('connected');
           }}
           mode={backend.mode}

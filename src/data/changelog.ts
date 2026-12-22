@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.16.1';
+export const CURRENT_VERSION = 'v1.16.2';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.16.2',
+    date: '2026-12-22',
+    title: 'Instant Full-Map Load',
+    changes: [
+      {
+        tag: 'FIX',
+        text: 'Waits for the live office map snapshot before mounting the canvas so the small default map no longer flashes before the full map loads.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Preserves saved player positions across large expanded maps (up to 96×64) and clamps cleanly to the loaded map bounds.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Automatically recomputes camera fit scale and centers the view whenever map dimensions change.',
+      },
+    ],
+  },
   {
     version: 'v1.16.1',
     date: '2026-12-22',

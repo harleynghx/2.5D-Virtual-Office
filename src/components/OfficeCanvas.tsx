@@ -303,6 +303,22 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     }
   }, [peers, localUserId]);
 
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    cameraRef.current.baseScale = computeFitScale(
+      cameraRef.current,
+      layout.width * TILE_SIZE,
+      layout.height * TILE_SIZE,
+      container.clientWidth,
+      container.clientHeight
+    );
+    if (cameraRef.current.zoomIndex === 0 && !cameraFollowRef.current) {
+      cameraRef.current.x = (layout.width * TILE_SIZE) / 2;
+      cameraRef.current.y = (layout.height * TILE_SIZE) / 2;
+    }
+  }, [layout.width, layout.height, cameraRef]);
+
   const runFitOffice = () => {
     const container = containerRef.current;
     if (!container) return;
