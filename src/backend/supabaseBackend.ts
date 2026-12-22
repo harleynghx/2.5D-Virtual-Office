@@ -1,8 +1,17 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
-import { DEFAULT_AVATAR_CONFIG, type AvatarConfig, type AvatarSkin } from '../types/avatar';
+import {
+  DEFAULT_AVATAR_CONFIG,
+  type AvatarConfig,
+  type AvatarSkin,
+  type Direction,
+  type EmoteId,
+  type HeldItem,
+  type UserStatus,
+} from '../types/avatar';
 import type {
   AuthCredentials,
+  ConnectionStatus,
   OfficeBackend,
   OfficeEventHandlers,
   OfficeSnapshot,
@@ -44,6 +53,99 @@ function mapProfileRow(row: DbProfileRow): UserProfile {
   };
 }
 
+interface CompactPresenceWire {
+  u: string;
+  n: string;
+  rt: string;
+  r: UserRole;
+  av: AvatarConfig;
+  st: {
+    s: UserStatus;
+    c: string;
+    h: HeldItem;
+    e: EmoteId | null;
+  };
+  p: {
+    x: number;
+    y: number;
+    d: Direction;
+    ch: string | null;
+  };
+  t: number;
+}
+
+function encodePresenceWire(state: PresenceState): CompactPresenceWire {
+  return {
+    u: state.userId,
+    n: state.displayName,
+    rt: state.roleTitle,
+    r: state.role,
+    av: state.avatar,
+    st: {
+      s: state.status,
+      c: state.customStatus,
+      h: state.heldItem,
+      e: state.activeEmote,
+    },
+    p: {
+      x: Math.round(state.x),
+      y: Math.round(state.y),
+      d: state.dir,
+      ch: state.sittingChairId,
+    },
+    t: state.lastSeen,
+  };
+}
+
+function decodePresenceWire(raw: unknown): PresenceState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj.u === 'string') {
+    const st = (obj.st && typeof obj.st === 'object' ? obj.st : {}) as Record<string, unknown>;
+    const p = (obj.p && typeof obj.p === 'object' ? obj.p : {}) as Record<string, unknown>;
+    const av = obj.av && typeof obj.av === 'object' ? (obj.av as Partial<AvatarConfig>) : {};
+    return {
+      userId: obj.u,
+      displayName: typeof obj.n === 'string' ? obj.n : 'Teammate',
+      roleTitle: typeof obj.rt === 'string' ? obj.rt : 'Team Member',
+      role: (obj.r as UserRole) ?? 'member',
+      avatar: { ...DEFAULT_AVATAR_CONFIG, ...av },
+      status: (st.s as UserStatus) ?? 'working',
+      customStatus: typeof st.c === 'string' ? st.c : '',
+      heldItem: (st.h as HeldItem) ?? 'none',
+      activeEmote: (st.e as EmoteId | null) ?? null,
+      x: typeof p.x === 'number' ? p.x : 0,
+      y: typeof p.y === 'number' ? p.y : 0,
+      dir: (p.d as Direction) ?? 'down',
+      sittingChairId: typeof p.ch === 'string' ? p.ch : null,
+      lastSeen: typeof obj.t === 'number' ? obj.t : Date.now(),
+    };
+  }
+
+  if (typeof obj.userId === 'string') {
+    const av = obj.avatar && typeof obj.avatar === 'object' ? (obj.avatar as Partial<AvatarConfig>) : {};
+    return {
+      userId: obj.userId,
+      displayName: typeof obj.displayName === 'string' ? obj.displayName : 'Teammate',
+      roleTitle: typeof obj.roleTitle === 'string' ? obj.roleTitle : 'Team Member',
+      role: (obj.role as UserRole) ?? 'member',
+      avatar: { ...DEFAULT_AVATAR_CONFIG, ...av },
+      status: (obj.status as UserStatus) ?? 'working',
+      customStatus: typeof obj.customStatus === 'string' ? obj.customStatus : '',
+      heldItem: (obj.heldItem as HeldItem) ?? 'none',
+      activeEmote: (obj.activeEmote as EmoteId | null) ?? null,
+      x: typeof obj.x === 'number' ? obj.x : 0,
+      y: typeof obj.y === 'number' ? obj.y : 0,
+      dir: (obj.dir as Direction) ?? 'down',
+      sittingChairId: typeof obj.sittingChairId === 'string' ? obj.sittingChairId : null,
+      lastSeen: typeof obj.lastSeen === 'number' ? obj.lastSeen : Date.now(),
+    };
+  }
+
+  return null;
+}
+
 export class SupabaseBackend implements OfficeBackend {
   readonly mode = 'supabase' as const;
   private client: SupabaseClient;
@@ -56,15 +158,195 @@ export class SupabaseBackend implements OfficeBackend {
   private leaveTimers = new Map<string, number>();
   private keepaliveTimer: number | null = null;
   private lifecycleCleanup: (() => void) | null = null;
+  private authUnsubscribe: (() => void) | null = null;
+
+  // Presence coalescing & rate-limiting
+  private lastTrackAt = 0;
+  private trackFlushTimer: number | null = null;
+  private trackDirty = false;
+  private readonly MIN_TRACK_INTERVAL_MS = 2500;
+
+  // Reconnection & channel lifecycle
+  private connectionStatus: ConnectionStatus = 'connected';
+  private channelGen = 0;
+  private reconnectTimer: number | null = null;
+  private reconnectAttempt = 0;
+  private isReconnecting = false;
+  private intentionalDisconnect = false;
+  private hasSubscribedOnce = false;
 
   constructor(url: string, anonKey: string) {
     this.client = createClient(url, anonKey, {
       realtime: {
+        worker: typeof Worker !== 'undefined',
+        heartbeatIntervalMs: 15000,
+        timeout: 15000,
+        reconnectAfterMs: (tries: number) =>
+          [1000, 2000, 4000, 8000, 10000][Math.min(tries - 1, 4)],
+        heartbeatCallback: (status) => {
+          this.handleHeartbeatStatus(status);
+        },
         params: {
           eventsPerSecond: 20,
         },
       },
     });
+  }
+
+  private isChannelJoined(): boolean {
+    return this.channel?.state === 'joined';
+  }
+
+  private setConnectionStatus(next: ConnectionStatus): void {
+    if (this.connectionStatus === next) return;
+    this.connectionStatus = next;
+    this.handlers.onConnectionStatusChange?.(next);
+  }
+
+  private handleHeartbeatStatus(status: string): void {
+    if (!this.profile || this.intentionalDisconnect) return;
+    if (status === 'timeout' || status === 'disconnected') {
+      this.setConnectionStatus(navigator.onLine ? 'reconnecting' : 'offline');
+      this.scheduleReconnect(1000);
+    } else if (status === 'ok' && this.isChannelJoined()) {
+      this.setConnectionStatus('connected');
+    }
+  }
+
+  private async trackNow(): Promise<void> {
+    if (!this.latestPresence || !this.channel || !this.isChannelJoined()) {
+      this.trackDirty = true;
+      return;
+    }
+    if (this.trackFlushTimer !== null) {
+      window.clearTimeout(this.trackFlushTimer);
+      this.trackFlushTimer = null;
+    }
+    this.trackDirty = false;
+    this.lastTrackAt = Date.now();
+    try {
+      await this.channel.track(
+        encodePresenceWire({ ...this.latestPresence, lastSeen: this.lastTrackAt })
+      );
+    } catch {
+      this.trackDirty = true;
+    }
+  }
+
+  private scheduleTrack(forceImmediate = false): void {
+    if (!this.latestPresence) return;
+    if (!this.isChannelJoined()) {
+      this.trackDirty = true;
+      if (!this.intentionalDisconnect && navigator.onLine) {
+        this.scheduleReconnect(800);
+      }
+      return;
+    }
+    const elapsed = Date.now() - this.lastTrackAt;
+    if (forceImmediate || elapsed >= this.MIN_TRACK_INTERVAL_MS) {
+      void this.trackNow();
+      return;
+    }
+    this.trackDirty = true;
+    if (this.trackFlushTimer === null) {
+      this.trackFlushTimer = window.setTimeout(() => {
+        this.trackFlushTimer = null;
+        if (this.trackDirty) void this.trackNow();
+      }, this.MIN_TRACK_INTERVAL_MS - elapsed);
+    }
+  }
+
+  private sendBroadcast(event: string, payload: unknown): void {
+    if (!this.channel || !this.isChannelJoined()) {
+      if (!this.intentionalDisconnect && this.profile && navigator.onLine && !this.isReconnecting) {
+        this.scheduleReconnect(500);
+      }
+      return;
+    }
+    void this.channel.send({
+      type: 'broadcast',
+      event,
+      payload,
+    });
+  }
+
+  private scheduleReconnect(explicitDelayMs?: number): void {
+    if (this.intentionalDisconnect || !this.profile || this.isReconnecting) return;
+    if (this.reconnectTimer !== null) return;
+    if (!navigator.onLine) {
+      this.setConnectionStatus('offline');
+      return;
+    }
+    this.setConnectionStatus('reconnecting');
+    const base =
+      explicitDelayMs ?? Math.min(15000, 1500 * Math.pow(1.6, this.reconnectAttempt));
+    const jitter = Math.floor(Math.random() * 400);
+    this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 8);
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.rebuildChannel(false);
+    }, base + jitter);
+  }
+
+  private async rebuildChannel(manual: boolean): Promise<void> {
+    if (this.intentionalDisconnect || !this.profile) return;
+    if (this.isReconnecting && !manual) return;
+    this.isReconnecting = true;
+    this.setConnectionStatus(navigator.onLine ? 'reconnecting' : 'offline');
+
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.trackFlushTimer !== null) {
+      window.clearTimeout(this.trackFlushTimer);
+      this.trackFlushTimer = null;
+    }
+
+    try {
+      const { data: sessionData } = await this.client.auth.getSession();
+      let session = sessionData.session;
+      if (session?.expires_at && session.expires_at * 1000 - Date.now() < 120_000) {
+        const { data: refreshed } = await this.client.auth.refreshSession();
+        if (refreshed.session) session = refreshed.session;
+      }
+      if (session?.access_token) {
+        await this.client.realtime.setAuth(session.access_token);
+      }
+    } catch {
+      // Proceed to rebuild channel even if auth refresh threw transiently
+    }
+
+    if (this.intentionalDisconnect || !this.profile) {
+      this.isReconnecting = false;
+      return;
+    }
+
+    const old = this.channel;
+    this.channel = null;
+    this.channelGen++;
+    if (old) {
+      await Promise.race([
+        this.client.removeChannel(old).catch(() => {}),
+        new Promise<void>((r) => window.setTimeout(r, 1500)),
+      ]);
+    }
+
+    if (this.intentionalDisconnect || !this.profile) {
+      this.isReconnecting = false;
+      return;
+    }
+
+    if (!this.client.realtime.isConnected()) {
+      this.client.realtime.connect();
+    }
+
+    await this.attachAndSubscribeChannel(true);
+    this.isReconnecting = false;
+
+    if (!this.isChannelJoined() && !this.intentionalDisconnect) {
+      this.scheduleReconnect();
+    }
   }
 
   async restoreSession(): Promise<UserProfile | null> {
@@ -273,19 +555,7 @@ export class SupabaseBackend implements OfficeBackend {
     }
   }
 
-  async connect(
-    profile: UserProfile,
-    initialPresence: PresenceState,
-    handlers: OfficeEventHandlers
-  ): Promise<OfficeSnapshot> {
-    await this.disconnect();
-    this.profile = profile;
-    this.handlers = handlers;
-    this.latestPresence = { ...initialPresence, lastSeen: Date.now() };
-    this.activePeers.clear();
-    this.activePeers.set(profile.id, this.latestPresence);
-    this.lastKnownPeers.set(profile.id, this.latestPresence);
-
+  private async fetchSnapshot(): Promise<OfficeSnapshot> {
     const [
       layoutRes,
       assignRes,
@@ -375,35 +645,83 @@ export class SupabaseBackend implements OfficeBackend {
       createdAt: r.created_at,
     }));
 
-    // Subscribe to Realtime channel (Presence + Broadcast + Postgres Changes)
-    this.channel = this.client.channel('office:main', {
+    return {
+      layout,
+      deskAssignments,
+      deskCustomizations,
+      chatMessages,
+      whiteboardStrokes,
+      whiteboardStickies,
+      dartScores,
+    };
+  }
+
+  private async resyncColdState(): Promise<void> {
+    if (this.intentionalDisconnect || !this.profile) return;
+    try {
+      const snap = await this.fetchSnapshot();
+      if (this.intentionalDisconnect) return;
+      this.handlers.onLayoutUpdated?.(snap.layout);
+      this.handlers.onDeskAssignmentsUpdated?.(snap.deskAssignments);
+      for (const custom of Object.values(snap.deskCustomizations)) {
+        this.handlers.onDeskCustomizationUpdated?.(custom);
+      }
+      this.handlers.onChatHistorySync?.(snap.chatMessages);
+      for (const stroke of snap.whiteboardStrokes) {
+        this.handlers.onWhiteboardStrokeSaved?.(stroke);
+      }
+      this.handlers.onWhiteboardStickiesUpdated?.(snap.whiteboardStickies);
+      this.handlers.onDartScoresUpdated?.(snap.dartScores);
+    } catch {
+      // Ignore transient cold-state resync errors
+    }
+  }
+
+  private async attachAndSubscribeChannel(waitForFirstSubscribe: boolean): Promise<void> {
+    const profile = this.profile;
+    if (!profile) return;
+
+    const myGen = ++this.channelGen;
+    const ch = this.client.channel('office:main', {
       config: {
         presence: { key: profile.id },
         broadcast: { self: false },
       },
     });
+    this.channel = ch;
 
-    this.channel
+    ch
+      .on('system', {}, (payload: { status?: string; extension?: string; message?: string }) => {
+        if (myGen !== this.channelGen || this.intentionalDisconnect) return;
+        if (payload?.status === 'error' && payload?.extension === 'system') {
+          console.warn('[Realtime system error]', payload.message);
+          const msg = (payload.message ?? '').toLowerCase();
+          const delay = msg.includes('rate limit') || msg.includes('presence') ? 5000 : 1500;
+          this.setConnectionStatus(navigator.onLine ? 'reconnecting' : 'offline');
+          this.scheduleReconnect(delay);
+        }
+      })
       .on('presence', { event: 'sync' }, () => {
-        if (!this.channel) return;
-        const raw = this.channel.presenceState<PresenceState>();
+        if (myGen !== this.channelGen || !this.channel) return;
+        const raw = this.channel.presenceState<Record<string, unknown>>();
         const presentIds = new Set<string>();
 
         for (const [key, list] of Object.entries(raw)) {
           if (list && list.length > 0) {
-            const latest = list[list.length - 1];
+            const decoded = decodePresenceWire(list[list.length - 1]);
+            if (!decoded) continue;
             presentIds.add(key);
             const timer = this.leaveTimers.get(key);
             if (timer !== undefined) {
               window.clearTimeout(timer);
               this.leaveTimers.delete(key);
             }
-            this.activePeers.set(key, latest);
-            this.lastKnownPeers.set(key, latest);
+            this.activePeers.set(key, decoded);
+            this.lastKnownPeers.set(key, decoded);
           }
         }
 
-        // Grace window (4.5s) prevents flickering/vanishing on tab throttle or WS reconnects
+        // Grace window (8s) prevents flickering/vanishing on tab throttle or WS reconnects
         for (const uid of this.activePeers.keys()) {
           if (uid === this.profile?.id || presentIds.has(uid)) continue;
           if (!this.leaveTimers.has(uid)) {
@@ -412,7 +730,7 @@ export class SupabaseBackend implements OfficeBackend {
               if (this.activePeers.delete(uid)) {
                 this.emitActivePeers();
               }
-            }, 4500);
+            }, 8000);
             this.leaveTimers.set(uid, tid);
           }
         }
@@ -656,52 +974,179 @@ export class SupabaseBackend implements OfficeBackend {
 
     await new Promise<void>((resolve) => {
       let resolved = false;
-      this.channel!.subscribe(async (status) => {
+      const done = () => {
+        if (!resolved) {
+          resolved = true;
+          resolve();
+        }
+      };
+
+      const timeoutId = waitForFirstSubscribe
+        ? window.setTimeout(() => {
+            done();
+          }, 6000)
+        : null;
+
+      ch.subscribe((status, err) => {
+        if (myGen !== this.channelGen || this.intentionalDisconnect) {
+          if (timeoutId !== null) window.clearTimeout(timeoutId);
+          done();
+          return;
+        }
         if (status === 'SUBSCRIBED') {
-          const stateToTrack = this.latestPresence ?? initialPresence;
-          await this.channel?.track({ ...stateToTrack, lastSeen: Date.now() });
-          if (!resolved) {
-            resolved = true;
-            resolve();
+          if (timeoutId !== null) window.clearTimeout(timeoutId);
+          if (this.reconnectTimer !== null) {
+            window.clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
           }
+          this.reconnectAttempt = 0;
+          this.isReconnecting = false;
+          this.setConnectionStatus('connected');
+          void this.trackNow();
+          if (this.hasSubscribedOnce) {
+            void this.resyncColdState();
+          }
+          this.hasSubscribedOnce = true;
+          done();
+        } else if (
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT' ||
+          status === 'CLOSED'
+        ) {
+          if (timeoutId !== null) window.clearTimeout(timeoutId);
+          if (err) {
+            console.warn('[Realtime channel status]', status, err);
+          }
+          this.setConnectionStatus(navigator.onLine ? 'reconnecting' : 'offline');
+          this.scheduleReconnect();
+          done();
         }
       });
+
+      if (!waitForFirstSubscribe) done();
     });
+  }
 
-    // Periodic presence keepalive (0.04 Hz) + immediate re-track on wake/reconnect
+  async connect(
+    profile: UserProfile,
+    initialPresence: PresenceState,
+    handlers: OfficeEventHandlers
+  ): Promise<OfficeSnapshot> {
+    await this.disconnect();
+    this.intentionalDisconnect = false;
+    this.hasSubscribedOnce = false;
+    this.reconnectAttempt = 0;
+    this.profile = profile;
+    this.handlers = handlers;
+    this.latestPresence = { ...initialPresence, lastSeen: Date.now() };
+    this.activePeers.clear();
+    this.activePeers.set(profile.id, this.latestPresence);
+    this.lastKnownPeers.set(profile.id, this.latestPresence);
+
+    const snap = await this.fetchSnapshot();
+    await this.attachAndSubscribeChannel(true);
+
+    // Keep Realtime WebSocket auth token fresh on token refreshes
+    const { data: authListener } = this.client.auth.onAuthStateChange(
+      (event, session) => {
+        if (
+          session?.access_token &&
+          (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')
+        ) {
+          void this.client.realtime.setAuth(session.access_token);
+        }
+      }
+    );
+    this.authUnsubscribe = () => {
+      authListener.subscription.unsubscribe();
+    };
+
+    // 15s connection health watchdog (only re-tracks when dirty or after 90s idle)
     this.keepaliveTimer = window.setInterval(() => {
-      if (this.channel && this.latestPresence) {
-        void this.channel.track({ ...this.latestPresence, lastSeen: Date.now() });
+      if (this.intentionalDisconnect || !this.profile) return;
+      if (!navigator.onLine) {
+        this.setConnectionStatus('offline');
+        return;
       }
-    }, 25000);
+      if (!this.isChannelJoined() || !this.client.realtime.isConnected()) {
+        this.scheduleReconnect(500);
+        return;
+      }
+      if (this.trackDirty || (!document.hidden && Date.now() - this.lastTrackAt >= 90_000)) {
+        this.scheduleTrack(false);
+      }
+    }, 15000);
 
-    const retrackNow = () => {
-      if (this.channel && this.latestPresence && !document.hidden) {
-        void this.channel.track({ ...this.latestPresence, lastSeen: Date.now() });
+    const onOffline = () => {
+      this.setConnectionStatus('offline');
+    };
+    const onOnline = () => {
+      this.reconnectAttempt = 0;
+      if (!this.isChannelJoined()) {
+        this.scheduleReconnect(300);
       }
     };
-    window.addEventListener('online', retrackNow);
-    document.addEventListener('visibilitychange', retrackNow);
+    const onWake = () => {
+      if (document.hidden || this.intentionalDisconnect || !this.profile) return;
+      if (!navigator.onLine) {
+        this.setConnectionStatus('offline');
+        return;
+      }
+      if (!this.isChannelJoined() || !this.client.realtime.isConnected()) {
+        this.reconnectAttempt = 0;
+        this.scheduleReconnect(200);
+      } else if (this.trackDirty || Date.now() - this.lastTrackAt > 30_000) {
+        this.scheduleTrack(false);
+      }
+    };
+
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+    window.addEventListener('pageshow', onWake);
     this.lifecycleCleanup = () => {
-      window.removeEventListener('online', retrackNow);
-      document.removeEventListener('visibilitychange', retrackNow);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('pageshow', onWake);
     };
 
-    return {
-      layout,
-      deskAssignments,
-      deskCustomizations,
-      chatMessages,
-      whiteboardStrokes,
-      whiteboardStickies,
-      dartScores,
-    };
+    return snap;
+  }
+
+  async reconnect(): Promise<void> {
+    this.reconnectAttempt = 0;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    await this.rebuildChannel(true);
   }
 
   async disconnect(): Promise<void> {
+    this.intentionalDisconnect = true;
+    this.channelGen++;
+    this.isReconnecting = false;
+    this.hasSubscribedOnce = false;
+
     if (this.keepaliveTimer !== null) {
       window.clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;
+    }
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.trackFlushTimer !== null) {
+      window.clearTimeout(this.trackFlushTimer);
+      this.trackFlushTimer = null;
+    }
+    this.trackDirty = false;
+    if (this.authUnsubscribe) {
+      this.authUnsubscribe();
+      this.authUnsubscribe = null;
     }
     if (this.lifecycleCleanup) {
       this.lifecycleCleanup();
@@ -714,58 +1159,49 @@ export class SupabaseBackend implements OfficeBackend {
     this.activePeers.clear();
 
     if (this.channel) {
-      if (this.profile) {
+      const ch = this.channel;
+      this.channel = null;
+      if (this.profile && ch.state === 'joined') {
         try {
-          await this.channel.send({
+          await ch.send({
             type: 'broadcast',
             event: 'explicit_leave',
             payload: { userId: this.profile.id },
           });
-          await this.channel.untrack();
+          await ch.untrack();
         } catch {
           // Ignore teardown transport errors
         }
       }
-      await this.client.removeChannel(this.channel);
-      this.channel = null;
+      try {
+        await this.client.removeChannel(ch);
+      } catch {
+        // Ignore teardown transport errors
+      }
     }
   }
 
   async updatePresence(state: PresenceState): Promise<void> {
     this.latestPresence = { ...state, lastSeen: Date.now() };
-    await this.channel?.track(this.latestPresence);
+    this.activePeers.set(state.userId, this.latestPresence);
+    this.lastKnownPeers.set(state.userId, this.latestPresence);
+    this.scheduleTrack(false);
   }
 
   broadcastWalkTarget(payload: WalkTargetPayload): void {
-    this.channel?.send({
-      type: 'broadcast',
-      event: 'walk_target',
-      payload,
-    });
+    this.sendBroadcast('walk_target', payload);
   }
 
   broadcastVelocity(payload: VelocityPayload): void {
-    this.channel?.send({
-      type: 'broadcast',
-      event: 'vel_update',
-      payload,
-    });
+    this.sendBroadcast('vel_update', payload);
   }
 
   broadcastEmote(payload: EmotePayload): void {
-    this.channel?.send({
-      type: 'broadcast',
-      event: 'emote',
-      payload,
-    });
+    this.sendBroadcast('emote', payload);
   }
 
   broadcastWhiteboardBatch(payload: WhiteboardBatchPayload): void {
-    this.channel?.send({
-      type: 'broadcast',
-      event: 'wb_batch',
-      payload,
-    });
+    this.sendBroadcast('wb_batch', payload);
   }
 
   broadcastJukeboxState(state: {
@@ -773,11 +1209,7 @@ export class SupabaseBackend implements OfficeBackend {
     trackIndex: number;
     updatedBy: string;
   }): void {
-    this.channel?.send({
-      type: 'broadcast',
-      event: 'jukebox_state',
-      payload: state,
-    });
+    this.sendBroadcast('jukebox_state', state);
   }
 
   async saveLayout(layout: OfficeLayout): Promise<void> {
@@ -915,7 +1347,7 @@ export class SupabaseBackend implements OfficeBackend {
       .delete()
       .neq('id', '00000000-0000-0000-0000-000000000000');
     if (error) throw new Error(error.message);
-    this.channel?.send({ type: 'broadcast', event: 'wb_clear', payload: {} });
+    this.sendBroadcast('wb_clear', {});
     this.handlers.onWhiteboardCleared?.();
   }
 
@@ -1014,11 +1446,7 @@ export class SupabaseBackend implements OfficeBackend {
       throw new Error(error?.message ?? 'Failed to update user role');
     }
     const updated = mapProfileRow(data as DbProfileRow);
-    this.channel?.send({
-      type: 'broadcast',
-      event: 'role_updated',
-      payload: { userId: updated.id, role: updated.role },
-    });
+    this.sendBroadcast('role_updated', { userId: updated.id, role: updated.role });
     this.handlers.onProfileRoleUpdated?.(updated.id, updated.role);
     return updated;
   }
@@ -1035,11 +1463,7 @@ export class SupabaseBackend implements OfficeBackend {
     if (this.profile && updated.id === this.profile.id) {
       this.profile = updated;
     }
-    this.channel?.send({
-      type: 'broadcast',
-      event: 'skin_updated',
-      payload: { userId: updated.id, skin },
-    });
+    this.sendBroadcast('skin_updated', { userId: updated.id, skin });
     this.handlers.onProfileSkinUpdated?.(updated.id, skin);
     return updated;
   }
@@ -1050,11 +1474,7 @@ export class SupabaseBackend implements OfficeBackend {
       .delete()
       .eq('id', messageId);
     if (error) throw new Error(error.message);
-    this.channel?.send({
-      type: 'broadcast',
-      event: 'chat_deleted',
-      payload: { messageId },
-    });
+    this.sendBroadcast('chat_deleted', { messageId });
     this.handlers.onChatMessageDeleted?.(messageId);
   }
 

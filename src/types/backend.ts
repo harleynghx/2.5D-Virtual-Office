@@ -18,6 +18,8 @@ import type {
 
 export type UserRole = 'owner' | 'admin' | 'member';
 
+export type ConnectionStatus = 'connected' | 'reconnecting' | 'offline';
+
 export function isAdminRole(role: UserRole): boolean {
   return role === 'owner' || role === 'admin';
 }
@@ -64,6 +66,7 @@ export interface OfficeEventHandlers {
   onDeskAssignmentsUpdated?: (assignments: DeskAssignment[]) => void;
   onDeskCustomizationUpdated?: (customization: DeskCustomization) => void;
   onChatMessage?: (message: ChatMessage) => void;
+  onChatHistorySync?: (messages: ChatMessage[]) => void;
   onChatMessageDeleted?: (messageId: string) => void;
   onProfileRoleUpdated?: (userId: string, role: UserRole) => void;
   onProfileSkinUpdated?: (userId: string, skin: AvatarSkin) => void;
@@ -71,6 +74,7 @@ export interface OfficeEventHandlers {
   onWhiteboardStickiesUpdated?: (stickies: WhiteboardSticky[]) => void;
   onDartScoresUpdated?: (scores: DartScore[]) => void;
   onJukeboxState?: (state: { playing: boolean; trackIndex: number; updatedBy: string }) => void;
+  onConnectionStatusChange?: (status: ConnectionStatus) => void;
 }
 
 export interface OfficeBackend {
@@ -95,6 +99,7 @@ export interface OfficeBackend {
   // Room Connection & Snapshot
   connect(profile: UserProfile, initialPresence: PresenceState, handlers: OfficeEventHandlers): Promise<OfficeSnapshot>;
   disconnect(): Promise<void>;
+  reconnect(): Promise<void>;
 
   // Path 1: Ephemeral Presence
   updatePresence(state: PresenceState): Promise<void>;

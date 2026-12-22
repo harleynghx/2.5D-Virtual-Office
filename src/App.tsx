@@ -36,6 +36,7 @@ import {
 import {
   isAdminRole,
   isOwnerRole,
+  type ConnectionStatus,
   type OfficeBackend,
   type UserProfile,
   type UserRole,
@@ -87,6 +88,7 @@ export const App: React.FC = () => {
 
   // Local presence state mirror
   const [localPresence, setLocalPresence] = useState<PresenceState | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connected');
 
   // Modals
   const [showAvatarModal, setShowAvatarModal] = useState(false);
@@ -269,6 +271,19 @@ export const App: React.FC = () => {
         },
         onChatMessageDeleted: (messageId) => {
           setChatMessages((prev) => prev.filter((m) => m.id !== messageId));
+        },
+        onChatHistorySync: (msgs) => {
+          if (cancelled) return;
+          setChatMessages((prev) => {
+            const byId = new Map(prev.map((m) => [m.id, m]));
+            for (const m of msgs) byId.set(m.id, m);
+            return Array.from(byId.values())
+              .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+              .slice(-120);
+          });
+        },
+        onConnectionStatusChange: (st) => {
+          if (!cancelled) setConnectionStatus(st);
         },
         onProfileRoleUpdated: (userId, nextRole) => {
           if (userId === activeProfile.id) {
@@ -699,8 +714,13 @@ export const App: React.FC = () => {
             setProfile(null);
             setLocalPresence(null);
             setPeers({});
+            setConnectionStatus('connected');
           }}
           mode={backend.mode}
+          connectionStatus={connectionStatus}
+          onReconnect={() => {
+            void backend.reconnect();
+          }}
         />
 
         {adminEditMode && isAdminRole(profile.role) && (
@@ -726,6 +746,42 @@ export const App: React.FC = () => {
             }}
             onCancel={() => setAdminEditMode(false)}
           />
+        )}
+
+        {backend.mode === 'supabase' && connectionStatus !== 'connected' && (
+          <div
+            className={`fixed top-12 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full border shadow-xl flex items-center gap-2.5 text-[11px] font-pixel ${
+              connectionStatus === 'offline'
+                ? 'bg-red-950/95 border-red-400/70 text-red-200'
+                : 'bg-amber-950/95 border-amber-400/70 text-amber-200'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                connectionStatus === 'offline'
+                  ? 'bg-red-400'
+                  : 'bg-amber-400 animate-pulse'
+              }`}
+            />
+            <span>
+              {connectionStatus === 'offline'
+                ? 'Offline — waiting for network...'
+                : 'Reconnecting to office...'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void backend.reconnect();
+              }}
+              className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                connectionStatus === 'offline'
+                  ? 'bg-red-500/25 hover:bg-red-500/40 border-red-300/60 text-red-100'
+                  : 'bg-amber-500/25 hover:bg-amber-500/40 border-amber-300/60 text-amber-100'
+              }`}
+            >
+              {connectionStatus === 'offline' ? 'RECONNECT' : 'RETRY NOW'}
+            </button>
+          </div>
         )}
 
         {toast && (

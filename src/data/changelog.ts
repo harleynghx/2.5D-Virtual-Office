@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.16.0';
+export const CURRENT_VERSION = 'v1.16.1';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.16.1',
+    date: '2026-12-22',
+    title: 'Rock-Solid Connectivity & Auto-Reconnect',
+    changes: [
+      {
+        tag: 'FIX',
+        text: 'Fixed Supabase Presence rate-limit disconnects (ClientPresenceRateLimitReached) with a 2.5s presence coalescer and compact 8-key payload.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Added automatic WebSocket channel self-healing, Web Worker background heartbeats, JWT auto-refresh, cold-state resync on reconnect, and eliminated silent HTTP broadcast fallbacks.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Fixed remote players freezing after refreshes (velSeq reset lockout), dropped stop-packet decay, idle position reconciliation, and added a live Connection Status banner with 1-click Reconnect.',
+      },
+    ],
+  },
   {
     version: 'v1.16.0',
     date: '2026-12-21',

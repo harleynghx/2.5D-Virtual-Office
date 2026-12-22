@@ -43,6 +43,7 @@ export interface SimPlayer {
   targetX: number | null;
   targetY: number | null;
   lastSeq: number;
+  lastVelAt: number;
   speechText: string | null;
   speechExpiresAt: number;
 }
@@ -122,6 +123,7 @@ export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
     targetX: null,
     targetY: null,
     lastSeq: 0,
+    lastVelAt: 0,
     speechText: null,
     speechExpiresAt: 0,
   };
@@ -272,8 +274,9 @@ export function applyRemoteVelocity(
   remote: SimPlayer,
   payload: VelocityPayload
 ): void {
-  if (payload.seq < remote.lastSeq) return;
+  if (payload.seq < remote.lastSeq && remote.lastSeq - payload.seq <= 50) return;
   remote.lastSeq = payload.seq;
+  remote.lastVelAt = performance.now();
   remote.path = [];
   remote.vx = payload.vx;
   remote.vy = payload.vy;
@@ -337,7 +340,12 @@ export function stepRemotePlayer(
     return;
   }
 
-  const movingByVel = remote.vx !== 0 || remote.vy !== 0;
+  let movingByVel = remote.vx !== 0 || remote.vy !== 0;
+  if (movingByVel && remote.lastVelAt > 0 && now - remote.lastVelAt > 1400) {
+    remote.vx = 0;
+    remote.vy = 0;
+    movingByVel = false;
+  }
   if (movingByVel) {
     const nx = remote.x + remote.vx * dt;
     if (canOccupyPoint(layout, nx, remote.y)) remote.x = nx;

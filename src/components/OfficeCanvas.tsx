@@ -226,7 +226,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   } | null>(null);
   const keysDownRef = useRef<Set<string>>(new Set());
   const lastVelVectorRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
-  const velSeqRef = useRef(0);
+  const velSeqRef = useRef(Date.now() * 10);
   const lastHeartbeatRef = useRef(0);
   const lastFootstepRef = useRef(0);
   const lastInputTimeRef = useRef(Date.now());
@@ -283,6 +283,15 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         existing.heldItem = p.heldItem;
         if (p.sittingChairId !== existing.sittingChairId && !existing.isMoving) {
           existing.sittingChairId = p.sittingChairId;
+        }
+        if (
+          !existing.isMoving &&
+          existing.path.length === 0 &&
+          Math.hypot(p.x - existing.x, p.y - existing.y) > 4
+        ) {
+          existing.targetX = p.x;
+          existing.targetY = p.y;
+          existing.dir = p.dir;
         }
         lastKnownRemoteRef.current.set(uid, existing);
       }
@@ -386,11 +395,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         if (!r) {
           const cached = lastKnownRemoteRef.current.get(payload.userId);
           if (!cached) return;
+          cached.lastSeq = 0;
           remoteSimsRef.current.set(payload.userId, cached);
           r = cached;
         }
-        if (payload.seq < r.lastSeq) return;
+        if (payload.seq < r.lastSeq && r.lastSeq - payload.seq <= 50) return;
         r.lastSeq = payload.seq;
+        r.lastVelAt = performance.now();
         r.path = [];
         r.vx = payload.vx;
         r.vy = payload.vy;
@@ -637,7 +648,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       window.removeEventListener('pagehide', persistSpot);
       window.removeEventListener('beforeunload', persistSpot);
     };
-  });
+  }, [cameraRef, handleRef]);
 
   const interactWithFurniture = (item: FurnitureItem) => {
     const me = localSimRef.current;
@@ -1216,11 +1227,15 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', startLoop);
+    window.addEventListener('pageshow', startLoop);
     if (!document.hidden) startLoop();
 
     return () => {
       stopLoop();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', startLoop);
+      window.removeEventListener('pageshow', startLoop);
       ro.disconnect();
     };
   }, [cameraRef]);

@@ -392,6 +392,7 @@ export class LocalDemoBackend implements OfficeBackend {
         : readJson<DartScore[]>(SCORES_KEY, []);
 
     this.emitPresence();
+    this.handlers.onConnectionStatusChange?.('connected');
 
     return {
       layout,
@@ -431,6 +432,18 @@ export class LocalDemoBackend implements OfficeBackend {
 
   async disconnect(): Promise<void> {
     this.disconnectSync();
+  }
+
+  async reconnect(): Promise<void> {
+    this.handlers.onConnectionStatusChange?.('connected');
+    if (this.localPresence && this.profile) {
+      this.localPresence = { ...this.localPresence, lastSeen: Date.now() };
+      this.post({
+        kind: 'presence_ping',
+        senderId: this.profile.id,
+        state: this.localPresence,
+      });
+    }
   }
 
   private post(body: BroadcastBody): void {

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { STATUS_META, type UserStatus } from '../types/avatar';
-import { isAdminRole, type UserRole } from '../types/backend';
+import { isAdminRole, type ConnectionStatus, type UserRole } from '../types/backend';
 import type { ChatMessage, PresenceState } from '../types/realtime';
 import { IconChat, IconHistory, IconSearch, IconUsers } from './PixelIcons';
 
@@ -21,6 +21,8 @@ interface RightSidebarProps {
   hasUnseenChangelog?: boolean;
   onSignOut: () => void;
   mode: 'demo' | 'supabase';
+  connectionStatus?: ConnectionStatus;
+  onReconnect?: () => void;
 }
 
 export const RightSidebar: React.FC<RightSidebarProps> = ({
@@ -40,6 +42,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   hasUnseenChangelog,
   onSignOut,
   mode,
+  connectionStatus = 'connected',
+  onReconnect,
 }) => {
   const [draft, setDraft] = useState('');
   const [statusFilter, setStatusFilter] = useState<UserStatus | null>(null);
@@ -147,9 +151,34 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           <div className="font-pixel text-xs font-bold text-[#f5c84c] tracking-wide">
             VIRTUAL OFFICE
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            {peers.length} {peers.length === 1 ? 'teammate' : 'teammates'} online •{' '}
-            <span className="uppercase">{mode}</span>
+          <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+            <span>
+              {peers.length} {peers.length === 1 ? 'teammate' : 'teammates'} online •{' '}
+              <span className="uppercase">{mode}</span>
+            </span>
+            {mode === 'supabase' && (
+              <>
+                <span
+                  className={`w-2 h-2 rounded-full inline-block shrink-0 ${
+                    connectionStatus === 'connected'
+                      ? 'bg-emerald-400'
+                      : connectionStatus === 'reconnecting'
+                      ? 'bg-amber-400 animate-pulse'
+                      : 'bg-red-400'
+                  }`}
+                  title={`Realtime: ${connectionStatus}`}
+                />
+                {connectionStatus !== 'connected' && onReconnect && (
+                  <button
+                    type="button"
+                    onClick={onReconnect}
+                    className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/50 cursor-pointer"
+                  >
+                    RECONNECT
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-1.5">
