@@ -17,6 +17,7 @@ interface RightSidebarProps {
   onSendChat: (text: string) => void;
   onDeleteChat: (messageId: string) => void;
   onFocusPlayer: (player: PresenceState) => void;
+  onChallengePlayer?: (player: PresenceState) => void;
   onOpenChangelog: () => void;
   hasUnseenChangelog?: boolean;
   onSignOut: () => void;
@@ -38,6 +39,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onSendChat,
   onDeleteChat,
   onFocusPlayer,
+  onChallengePlayer,
   onOpenChangelog,
   hasUnseenChangelog,
   onSignOut,
@@ -350,15 +352,38 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         {p.customStatus || p.roleTitle}
                       </div>
                     </div>
-                    <span
-                      className="text-[10px] font-pixel px-1.5 py-0.5 rounded shrink-0"
-                      style={{
-                        backgroundColor: meta.badgeBg,
-                        color: meta.textColor,
-                      }}
-                    >
-                      {meta.label}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!isMe && onChallengePlayer && (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onChallengePlayer(p);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              onChallengePlayer(p);
+                            }
+                          }}
+                          title={`Challenge ${p.displayName} to a duel`}
+                          className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[10px] font-pixel cursor-pointer"
+                        >
+                          ⚔
+                        </span>
+                      )}
+                      <span
+                        className="text-[10px] font-pixel px-1.5 py-0.5 rounded shrink-0"
+                        style={{
+                          backgroundColor: meta.badgeBg,
+                          color: meta.textColor,
+                        }}
+                      >
+                        {meta.label}
+                      </span>
+                    </div>
                   </button>
                 );
               })

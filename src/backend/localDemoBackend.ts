@@ -20,7 +20,12 @@ import type {
   ChatMessage,
   DamagePayload,
   DartScore,
+  DuelEndPayload,
+  DuelInvitePayload,
+  DuelResponsePayload,
   EmotePayload,
+  HealthPackPickupPayload,
+  HealthPackSpawnPayload,
   PresenceState,
   RespawnPayload,
   VelocityPayload,
@@ -69,7 +74,12 @@ type BroadcastBody =
     }
   | { kind: 'attack'; senderId: string; payload: AttackPayload }
   | { kind: 'damage'; senderId: string; payload: DamagePayload }
-  | { kind: 'respawn'; senderId: string; payload: RespawnPayload };
+  | { kind: 'respawn'; senderId: string; payload: RespawnPayload }
+  | { kind: 'duel_invite'; senderId: string; payload: DuelInvitePayload }
+  | { kind: 'duel_response'; senderId: string; payload: DuelResponsePayload }
+  | { kind: 'duel_end'; senderId: string; payload: DuelEndPayload }
+  | { kind: 'hp_pack_spawn'; senderId: string; payload: HealthPackSpawnPayload }
+  | { kind: 'hp_pack_pickup'; senderId: string; payload: HealthPackPickupPayload };
 
 type BroadcastEnvelope = BroadcastBody & {
   msgId?: string;
@@ -604,6 +614,21 @@ export class LocalDemoBackend implements OfficeBackend {
       case 'respawn':
         this.handlers.onRespawn?.(msg.payload);
         break;
+      case 'duel_invite':
+        this.handlers.onDuelInvite?.(msg.payload);
+        break;
+      case 'duel_response':
+        this.handlers.onDuelResponse?.(msg.payload);
+        break;
+      case 'duel_end':
+        this.handlers.onDuelEnd?.(msg.payload);
+        break;
+      case 'hp_pack_spawn':
+        this.handlers.onHealthPackSpawn?.(msg.payload);
+        break;
+      case 'hp_pack_pickup':
+        this.handlers.onHealthPackPickup?.(msg.payload);
+        break;
     }
   }
 
@@ -670,6 +695,31 @@ export class LocalDemoBackend implements OfficeBackend {
   broadcastRespawn(payload: RespawnPayload): void {
     if (!this.profile) return;
     this.post({ kind: 'respawn', senderId: this.profile.id, payload });
+  }
+
+  broadcastDuelInvite(payload: DuelInvitePayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'duel_invite', senderId: this.profile.id, payload });
+  }
+
+  broadcastDuelResponse(payload: DuelResponsePayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'duel_response', senderId: this.profile.id, payload });
+  }
+
+  broadcastDuelEnd(payload: DuelEndPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'duel_end', senderId: this.profile.id, payload });
+  }
+
+  broadcastHealthPackSpawn(payload: HealthPackSpawnPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'hp_pack_spawn', senderId: this.profile.id, payload });
+  }
+
+  broadcastHealthPackPickup(payload: HealthPackPickupPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'hp_pack_pickup', senderId: this.profile.id, payload });
   }
 
   async saveLayout(layout: OfficeLayout): Promise<void> {

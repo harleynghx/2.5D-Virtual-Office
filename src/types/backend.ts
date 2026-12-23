@@ -9,7 +9,12 @@ import type {
   ChatMessage,
   DamagePayload,
   DartScore,
+  DuelEndPayload,
+  DuelInvitePayload,
+  DuelResponsePayload,
   EmotePayload,
+  HealthPackPickupPayload,
+  HealthPackSpawnPayload,
   PresenceState,
   RespawnPayload,
   VelocityPayload,
@@ -80,6 +85,11 @@ export interface OfficeEventHandlers {
   onAttack?: (payload: AttackPayload) => void;
   onDamage?: (payload: DamagePayload) => void;
   onRespawn?: (payload: RespawnPayload) => void;
+  onDuelInvite?: (payload: DuelInvitePayload) => void;
+  onDuelResponse?: (payload: DuelResponsePayload) => void;
+  onDuelEnd?: (payload: DuelEndPayload) => void;
+  onHealthPackSpawn?: (payload: HealthPackSpawnPayload) => void;
+  onHealthPackPickup?: (payload: HealthPackPickupPayload) => void;
   onConnectionStatusChange?: (status: ConnectionStatus) => void;
 }
 
@@ -119,6 +129,11 @@ export interface OfficeBackend {
   broadcastAttack(payload: AttackPayload): void;
   broadcastDamage(payload: DamagePayload): void;
   broadcastRespawn(payload: RespawnPayload): void;
+  broadcastDuelInvite(payload: DuelInvitePayload): void;
+  broadcastDuelResponse(payload: DuelResponsePayload): void;
+  broadcastDuelEnd(payload: DuelEndPayload): void;
+  broadcastHealthPackSpawn(payload: HealthPackSpawnPayload): void;
+  broadcastHealthPackPickup(payload: HealthPackPickupPayload): void;
 
   // Path 3: Persistent Cold Path
   saveLayout(layout: OfficeLayout): Promise<void>;

@@ -94,6 +94,7 @@ export interface RenderSceneInput {
   nearestPrompt: { item: FurnitureItem; label: string } | null;
   jukeboxPlaying: boolean;
   particles: Particle[];
+  showCombat?: boolean;
   slashes?: ActiveSlashEffect[];
   projectiles?: ActiveProjectile[];
   floatingTexts?: FloatingCombatText[];
@@ -589,6 +590,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     localUserId,
     deskAssignments,
     nearestPrompt,
+    showCombat = false,
     floatingTexts,
     shakeOffset,
     editorPreview,
@@ -715,16 +717,16 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     const nameW = ctx.measureText(nameText).width;
     const pillW = nameW + 20;
     let pillX = Math.round(headScreen.sx - pillW / 2);
-    let pillY = Math.round(headScreen.sy - 26);
+    let pillY = Math.round(headScreen.sy - (showCombat ? 26 : 18));
 
     pillX = Math.max(8, Math.min(width - pillW - 8, pillX));
-    pillY = Math.max(8, Math.min(height - 34, pillY));
+    pillY = Math.max(8, Math.min(height - (showCombat ? 34 : 26), pillY));
 
     for (const prev of placedTags) {
       const overlapsX = pillX < prev.x + prev.w + 4 && pillX + pillW + 4 > prev.x;
-      const overlapsY = Math.abs(pillY - prev.y) < prev.h + 10;
+      const overlapsY = Math.abs(pillY - prev.y) < prev.h + (showCombat ? 10 : 2);
       if (overlapsX && overlapsY) {
-        pillY = Math.max(8, prev.y - 28);
+        pillY = Math.max(8, prev.y - (showCombat ? 28 : 20));
       }
     }
     placedTags.push({ x: pillX, y: pillY, w: pillW, h: 18 });
@@ -746,35 +748,37 @@ export function renderOfficeScene(input: RenderSceneInput): void {
 
     const anchorX = pillX + pillW / 2;
 
-    // HP Bar directly under nameplate pill
-    const maxHp = Math.max(1, p.maxHp || 100);
-    const hpRatio = Math.max(0, Math.min(1, p.hp / maxHp));
-    const ghostRatio = Math.max(hpRatio, Math.min(1, p.displayHp / maxHp));
-    const barW = 54;
-    const barH = 6;
-    const barX = Math.round(anchorX - barW / 2);
-    const barY = pillY + 20;
+    if (showCombat) {
+      // HP Bar directly under nameplate pill
+      const maxHp = Math.max(1, p.maxHp || 100);
+      const hpRatio = Math.max(0, Math.min(1, p.hp / maxHp));
+      const ghostRatio = Math.max(hpRatio, Math.min(1, p.displayHp / maxHp));
+      const barW = 54;
+      const barH = 6;
+      const barX = Math.round(anchorX - barW / 2);
+      const barY = pillY + 20;
 
-    ctx.fillStyle = 'rgba(11, 16, 27, 0.94)';
-    ctx.fillRect(barX, barY, barW, barH);
-    if (ghostRatio > hpRatio) {
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
-      ctx.fillRect(barX + 1, barY + 1, Math.round((barW - 2) * ghostRatio), barH - 2);
+      ctx.fillStyle = 'rgba(11, 16, 27, 0.94)';
+      ctx.fillRect(barX, barY, barW, barH);
+      if (ghostRatio > hpRatio) {
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+        ctx.fillRect(barX + 1, barY + 1, Math.round((barW - 2) * ghostRatio), barH - 2);
+      }
+      const lowPulse = hpRatio <= 0.3 ? 0.72 + 0.28 * Math.sin(now * 0.015) : 1;
+      ctx.fillStyle =
+        hpRatio > 0.6
+          ? '#22c55e'
+          : hpRatio > 0.3
+          ? '#f59e0b'
+          : `rgba(239, 68, 68, ${lowPulse})`;
+      ctx.fillRect(barX + 1, barY + 1, Math.round((barW - 2) * hpRatio), barH - 2);
+
+      ctx.strokeStyle = p.isRegenerating
+        ? 'rgba(74, 222, 128, 0.9)'
+        : 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(barX + 0.5, barY + 0.5, barW - 1, barH - 1);
     }
-    const lowPulse = hpRatio <= 0.3 ? 0.72 + 0.28 * Math.sin(now * 0.015) : 1;
-    ctx.fillStyle =
-      hpRatio > 0.6
-        ? '#22c55e'
-        : hpRatio > 0.3
-        ? '#f59e0b'
-        : `rgba(239, 68, 68, ${lowPulse})`;
-    ctx.fillRect(barX + 1, barY + 1, Math.round((barW - 2) * hpRatio), barH - 2);
-
-    ctx.strokeStyle = p.isRegenerating
-      ? 'rgba(74, 222, 128, 0.9)'
-      : 'rgba(148, 163, 184, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(barX + 0.5, barY + 0.5, barW - 1, barH - 1);
 
     if (p.customStatus) {
       ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
@@ -873,7 +877,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   }
 
   // Floating combat damage & heal numbers
-  if (floatingTexts && floatingTexts.length > 0) {
+  if (showCombat && floatingTexts && floatingTexts.length > 0) {
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1329,13 +1333,13 @@ function renderClassic2D(
     const pose = resolveAvatarPose(p, now);
     const sprite = spriteSet.frames[`${p.dir}_${pose}`];
     const isSit = Boolean(p.sittingChairId);
-    const lunge = now < p.attackAnimUntil ? 4 : 0;
+    const lunge = input.showCombat && now < p.attackAnimUntil ? 4 : 0;
     const lx = lunge ? Math.round(Math.cos(p.attackAngle) * lunge) : 0;
     const ly = lunge ? Math.round(Math.sin(p.attackAngle) * lunge) : 0;
     const drawX = Math.round(p.x - 12 + lx);
     const drawY = Math.round(p.y - (isSit ? 26 : 28) + ly);
-    const hitFlash = now < p.hitFlashUntil;
-    const spawnProtected = now < p.spawnProtectedUntil;
+    const hitFlash = Boolean(input.showCombat && now < p.hitFlashUntil);
+    const spawnProtected = Boolean(input.showCombat && now < p.spawnProtectedUntil);
 
     let sortY = p.y;
     if (p.sittingChairId) {
@@ -1807,9 +1811,9 @@ function renderDiorama25D(
     const spriteSet = getAvatarSpriteSet(p.avatar);
     const pose = resolveAvatarPose(p, now);
     const heldSpr = p.heldItem !== 'none' ? atlas.heldItems[p.heldItem] ?? null : null;
-    const hitFlash = now < p.hitFlashUntil;
-    const spawnProtected = now < p.spawnProtectedUntil;
-    const lunge = now < p.attackAnimUntil ? 4 : 0;
+    const hitFlash = Boolean(input.showCombat && now < p.hitFlashUntil);
+    const spawnProtected = Boolean(input.showCombat && now < p.spawnProtectedUntil);
+    const lunge = input.showCombat && now < p.attackAnimUntil ? 4 : 0;
     const lx = lunge ? Math.cos(p.attackAngle) * lunge : 0;
     const ly = lunge ? Math.sin(p.attackAngle) * lunge : 0;
 
