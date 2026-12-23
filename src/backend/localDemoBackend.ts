@@ -16,10 +16,13 @@ import type {
   OfficeLayout,
 } from '../types/office';
 import type {
+  AttackPayload,
   ChatMessage,
+  DamagePayload,
   DartScore,
   EmotePayload,
   PresenceState,
+  RespawnPayload,
   VelocityPayload,
   WalkTargetPayload,
   WhiteboardBatchPayload,
@@ -63,7 +66,10 @@ type BroadcastBody =
       kind: 'jukebox';
       senderId: string;
       state: { playing: boolean; trackIndex: number; updatedBy: string };
-    };
+    }
+  | { kind: 'attack'; senderId: string; payload: AttackPayload }
+  | { kind: 'damage'; senderId: string; payload: DamagePayload }
+  | { kind: 'respawn'; senderId: string; payload: RespawnPayload };
 
 type BroadcastEnvelope = BroadcastBody & {
   msgId?: string;
@@ -589,6 +595,15 @@ export class LocalDemoBackend implements OfficeBackend {
       case 'jukebox':
         this.handlers.onJukeboxState?.(msg.state);
         break;
+      case 'attack':
+        this.handlers.onAttack?.(msg.payload);
+        break;
+      case 'damage':
+        this.handlers.onDamage?.(msg.payload);
+        break;
+      case 'respawn':
+        this.handlers.onRespawn?.(msg.payload);
+        break;
     }
   }
 
@@ -640,6 +655,21 @@ export class LocalDemoBackend implements OfficeBackend {
   }): void {
     if (!this.profile) return;
     this.post({ kind: 'jukebox', senderId: this.profile.id, state });
+  }
+
+  broadcastAttack(payload: AttackPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'attack', senderId: this.profile.id, payload });
+  }
+
+  broadcastDamage(payload: DamagePayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'damage', senderId: this.profile.id, payload });
+  }
+
+  broadcastRespawn(payload: RespawnPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'respawn', senderId: this.profile.id, payload });
   }
 
   async saveLayout(layout: OfficeLayout): Promise<void> {

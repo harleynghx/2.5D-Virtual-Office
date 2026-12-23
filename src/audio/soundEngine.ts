@@ -7,7 +7,17 @@ export type SfxName =
   | 'emoteChime'
   | 'pingPongHit'
   | 'dartThud'
-  | 'uiClick';
+  | 'uiClick'
+  | 'punch'
+  | 'lightsaber'
+  | 'blaster'
+  | 'shieldThrow'
+  | 'batarang'
+  | 'webShot'
+  | 'hulkSmash'
+  | 'hitImpact'
+  | 'ko'
+  | 'respawn';
 
 export interface JukeboxTrack {
   id: number;
@@ -163,6 +173,60 @@ class SoundEngine {
       }
       case 'uiClick': {
         this.tone(ctx, now, 620, 520, 0.035, 'sine', 0.04);
+        break;
+      }
+      case 'punch': {
+        this.tone(ctx, now, 190, 60, 0.08, 'triangle', 0.11);
+        const master = ctx.destination;
+        this.playNoiseBurst(ctx, master, now, 0.045, 0.05, 900);
+        break;
+      }
+      case 'lightsaber': {
+        this.tone(ctx, now, 140, 260, 0.09, 'sawtooth', 0.055);
+        this.tone(ctx, now + 0.06, 260, 110, 0.12, 'triangle', 0.065);
+        break;
+      }
+      case 'blaster': {
+        this.tone(ctx, now, 1100, 240, 0.11, 'sawtooth', 0.065);
+        this.tone(ctx, now, 900, 180, 0.09, 'square', 0.03);
+        break;
+      }
+      case 'shieldThrow': {
+        this.tone(ctx, now, 680, 920, 0.12, 'triangle', 0.075);
+        this.tone(ctx, now + 0.02, 1360, 1120, 0.1, 'sine', 0.04);
+        break;
+      }
+      case 'batarang': {
+        this.tone(ctx, now, 540, 320, 0.09, 'triangle', 0.06);
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.06, 0.04, 2200);
+        break;
+      }
+      case 'webShot': {
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.05, 0.06, 3200);
+        this.tone(ctx, now, 420, 780, 0.06, 'sine', 0.055);
+        break;
+      }
+      case 'hulkSmash': {
+        this.tone(ctx, now, 110, 32, 0.28, 'sine', 0.14);
+        this.tone(ctx, now, 95, 38, 0.24, 'triangle', 0.1);
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.18, 0.08, 350);
+        break;
+      }
+      case 'hitImpact': {
+        this.tone(ctx, now, 240, 90, 0.06, 'square', 0.07);
+        this.tone(ctx, now, 170, 65, 0.07, 'triangle', 0.09);
+        break;
+      }
+      case 'ko': {
+        this.tone(ctx, now, 330, 290, 0.14, 'triangle', 0.09);
+        this.tone(ctx, now + 0.12, 260, 210, 0.16, 'triangle', 0.09);
+        this.tone(ctx, now + 0.25, 190, 95, 0.28, 'sawtooth', 0.075);
+        break;
+      }
+      case 'respawn': {
+        this.tone(ctx, now, 440, 440, 0.09, 'triangle', 0.07);
+        this.tone(ctx, now + 0.08, 659.25, 659.25, 0.11, 'triangle', 0.075);
+        this.tone(ctx, now + 0.17, 880, 880, 0.16, 'sine', 0.08);
         break;
       }
     }

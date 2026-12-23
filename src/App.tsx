@@ -11,6 +11,7 @@ import { JukeboxModal } from './components/JukeboxModal';
 import { MapEditorStudio } from './components/MapEditorStudio';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { PingPongModal } from './components/PingPongModal';
+import { RespawnOverlay } from './components/RespawnOverlay';
 import { RightSidebar } from './components/RightSidebar';
 import { RoleManagerModal } from './components/RoleManagerModal';
 import { WhiteboardModal } from './components/WhiteboardModal';
@@ -121,6 +122,13 @@ export const App: React.FC = () => {
   // Full-screen Map Editor Studio state
   const [adminEditMode, setAdminEditMode] = useState(false);
 
+  // Combat death / respawn state
+  const [deathState, setDeathState] = useState<{
+    killerName: string;
+    weaponLabel: string;
+    diedAt: number;
+  } | null>(null);
+
   const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
   const cameraRef = useRef<CameraState>(loadInitialCameraState(14 * 32, 9.5 * 32));
   const [viewMode, setViewMode] = useState<ViewMode>(cameraRef.current.viewMode);
@@ -182,6 +190,9 @@ export const App: React.FC = () => {
       dir: savedSpot?.dir ?? 'down',
       sittingChairId: savedSpot?.sittingChairId ?? null,
       activeEmote: null,
+      hp: 100,
+      maxHp: 100,
+      isDead: false,
       lastSeen: Date.now(),
     };
     setLocalPresence(initialPresence);
@@ -201,6 +212,15 @@ export const App: React.FC = () => {
         },
         onEmote: (payload) => {
           canvasHandleRef.current?.applyRemoteEmote(payload);
+        },
+        onAttack: (payload) => {
+          canvasHandleRef.current?.applyRemoteAttack(payload);
+        },
+        onDamage: (payload) => {
+          canvasHandleRef.current?.applyRemoteDamage(payload);
+        },
+        onRespawn: (payload) => {
+          canvasHandleRef.current?.applyRemoteRespawn(payload);
         },
         onWhiteboardBatch: (batch) => {
           setLiveStrokes((prev) => {
@@ -674,6 +694,12 @@ export const App: React.FC = () => {
           onViewModeChange={(nextMode) => setViewMode(nextMode)}
           onBroadcastWalk={(payload) => backend.broadcastWalkTarget(payload)}
           onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
+          onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
+          onBroadcastDamage={(payload) => backend.broadcastDamage(payload)}
+          onBroadcastRespawn={(payload) => backend.broadcastRespawn(payload)}
+          onLocalDeath={(killerName, weaponLabel) => {
+            setDeathState({ killerName, weaponLabel, diedAt: Date.now() });
+          }}
           onSyncLocalState={(patch) => updateLocalPresence(patch)}
           onInteractFurniture={handleInteractFurniture}
           onStandFromChair={() => {
@@ -995,6 +1021,18 @@ export const App: React.FC = () => {
 
       {showChangelog && (
         <ChangelogModal onClose={() => setShowChangelog(false)} />
+      )}
+
+      {deathState && (
+        <RespawnOverlay
+          killerName={deathState.killerName}
+          weaponLabel={deathState.weaponLabel}
+          diedAt={deathState.diedAt}
+          onRespawn={() => {
+            setDeathState(null);
+            canvasHandleRef.current?.respawnLocal();
+          }}
+        />
       )}
     </div>
   );

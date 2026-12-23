@@ -46,6 +46,19 @@ export interface SimPlayer {
   lastVelAt: number;
   speechText: string | null;
   speechExpiresAt: number;
+  hp: number;
+  maxHp: number;
+  displayHp: number;
+  isDead: boolean;
+  lastDamagedAt: number;
+  isRegenerating: boolean;
+  hitFlashUntil: number;
+  spawnProtectedUntil: number;
+  attackAnimUntil: number;
+  attackAngle: number;
+  slowedUntil: number;
+  knockbackVx: number;
+  knockbackVy: number;
 }
 
 export interface Particle {
@@ -56,7 +69,7 @@ export interface Particle {
   color: string;
   life: number;
   maxLife: number;
-  kind: 'confetti' | 'steam' | 'note';
+  kind: 'confetti' | 'steam' | 'note' | 'spark' | 'heal' | 'web';
   label?: string;
 }
 
@@ -126,10 +139,23 @@ export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
     lastVelAt: 0,
     speechText: null,
     speechExpiresAt: 0,
+    hp: p.hp ?? 100,
+    maxHp: p.maxHp ?? 100,
+    displayHp: p.hp ?? 100,
+    isDead: p.isDead ?? false,
+    lastDamagedAt: 0,
+    isRegenerating: false,
+    hitFlashUntil: 0,
+    spawnProtectedUntil: 0,
+    attackAnimUntil: 0,
+    attackAngle: 0,
+    slowedUntil: 0,
+    knockbackVx: 0,
+    knockbackVy: 0,
   };
 }
 
-function canOccupyPoint(layout: OfficeLayout, px: number, py: number): boolean {
+export function canOccupyPoint(layout: OfficeLayout, px: number, py: number): boolean {
   const halfW = 7;
   const footTop = -6;
   const footBottom = 2;
@@ -167,11 +193,31 @@ export function stepLocalPlayer(
   let stoodUp = false;
   let arrivedTile: TilePoint | null = null;
 
+  if (player.displayHp > player.hp) {
+    player.displayHp = Math.max(player.hp, player.displayHp - 42 * dt);
+  } else {
+    player.displayHp = player.hp;
+  }
+
+  if (player.isDead) {
+    player.vx = 0;
+    player.vy = 0;
+    player.path = [];
+    player.isMoving = false;
+    player.knockbackVx = 0;
+    player.knockbackVy = 0;
+    if (player.speechText && now >= player.speechExpiresAt) {
+      player.speechText = null;
+    }
+    return { moved: false, stoodUp: false, arrivedTile: null };
+  }
+
   if (player.emoteExpiresAt && now >= player.emoteExpiresAt) {
     player.activeEmote = null;
     player.emoteExpiresAt = null;
   }
 
+  const moveSpeed = now < player.slowedUntil ? PLAYER_SPEED * 0.55 : PLAYER_SPEED;
   let vx = inputVx;
   let vy = inputVy;
 
@@ -187,8 +233,8 @@ export function stepLocalPlayer(
       player.emoteExpiresAt = null;
     }
     const len = Math.hypot(vx, vy);
-    vx = (vx / len) * PLAYER_SPEED;
-    vy = (vy / len) * PLAYER_SPEED;
+    vx = (vx / len) * moveSpeed;
+    vy = (vy / len) * moveSpeed;
   } else if (player.path.length > 0) {
     if (player.sittingChairId) {
       player.sittingChairId = null;
@@ -203,7 +249,7 @@ export function stepLocalPlayer(
     const dx = dest.x - player.x;
     const dy = dest.y - player.y;
     const dist = Math.hypot(dx, dy);
-    const stepDist = PLAYER_SPEED * dt;
+    const stepDist = moveSpeed * dt;
 
     if (dist <= stepDist) {
       player.x = dest.x;
@@ -215,8 +261,8 @@ export function stepLocalPlayer(
       vx = 0;
       vy = 0;
     } else {
-      vx = (dx / dist) * PLAYER_SPEED;
-      vy = (dy / dist) * PLAYER_SPEED;
+      vx = (dx / dist) * moveSpeed;
+      vy = (dy / dist) * moveSpeed;
     }
   }
 
@@ -242,6 +288,23 @@ export function stepLocalPlayer(
       player.y = nextY;
     }
     player.walkAnimTime += dt;
+  }
+
+  if (Math.abs(player.knockbackVx) > 0.5 || Math.abs(player.knockbackVy) > 0.5) {
+    const kbx = player.x + player.knockbackVx * dt;
+    if (canOccupyPoint(layout, kbx, player.y)) {
+      player.x = kbx;
+    }
+    const kby = player.y + player.knockbackVy * dt;
+    if (canOccupyPoint(layout, player.x, kby)) {
+      player.y = kby;
+    }
+    const damp = Math.exp(-12 * dt);
+    player.knockbackVx *= damp;
+    player.knockbackVy *= damp;
+  } else {
+    player.knockbackVx = 0;
+    player.knockbackVy = 0;
   }
 
   if (player.speechText && now >= player.speechExpiresAt) {
@@ -295,12 +358,45 @@ export function stepRemotePlayer(
   dt: number,
   now: number
 ): void {
+  if (remote.displayHp > remote.hp) {
+    remote.displayHp = Math.max(remote.hp, remote.displayHp - 42 * dt);
+  } else {
+    remote.displayHp = remote.hp;
+  }
+
   if (remote.emoteExpiresAt && now >= remote.emoteExpiresAt) {
     remote.activeEmote = null;
     remote.emoteExpiresAt = null;
   }
   if (remote.speechText && now >= remote.speechExpiresAt) {
     remote.speechText = null;
+  }
+
+  if (remote.isDead) {
+    remote.isMoving = false;
+    remote.path = [];
+    remote.vx = 0;
+    remote.vy = 0;
+    remote.knockbackVx = 0;
+    remote.knockbackVy = 0;
+    return;
+  }
+
+  if (Math.abs(remote.knockbackVx) > 0.5 || Math.abs(remote.knockbackVy) > 0.5) {
+    const kbx = remote.x + remote.knockbackVx * dt;
+    if (canOccupyPoint(layout, kbx, remote.y)) {
+      remote.x = kbx;
+    }
+    const kby = remote.y + remote.knockbackVy * dt;
+    if (canOccupyPoint(layout, remote.x, kby)) {
+      remote.y = kby;
+    }
+    const damp = Math.exp(-12 * dt);
+    remote.knockbackVx *= damp;
+    remote.knockbackVy *= damp;
+  } else {
+    remote.knockbackVx = 0;
+    remote.knockbackVy = 0;
   }
 
   if (remote.path.length > 0) {

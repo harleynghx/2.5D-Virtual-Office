@@ -5,10 +5,13 @@ import type {
   OfficeLayout,
 } from './office';
 import type {
+  AttackPayload,
   ChatMessage,
+  DamagePayload,
   DartScore,
   EmotePayload,
   PresenceState,
+  RespawnPayload,
   VelocityPayload,
   WalkTargetPayload,
   WhiteboardBatchPayload,
@@ -74,6 +77,9 @@ export interface OfficeEventHandlers {
   onWhiteboardStickiesUpdated?: (stickies: WhiteboardSticky[]) => void;
   onDartScoresUpdated?: (scores: DartScore[]) => void;
   onJukeboxState?: (state: { playing: boolean; trackIndex: number; updatedBy: string }) => void;
+  onAttack?: (payload: AttackPayload) => void;
+  onDamage?: (payload: DamagePayload) => void;
+  onRespawn?: (payload: RespawnPayload) => void;
   onConnectionStatusChange?: (status: ConnectionStatus) => void;
 }
 
@@ -110,6 +116,9 @@ export interface OfficeBackend {
   broadcastEmote(payload: EmotePayload): void;
   broadcastWhiteboardBatch(payload: WhiteboardBatchPayload): void;
   broadcastJukeboxState(state: { playing: boolean; trackIndex: number; updatedBy: string }): void;
+  broadcastAttack(payload: AttackPayload): void;
+  broadcastDamage(payload: DamagePayload): void;
+  broadcastRespawn(payload: RespawnPayload): void;
 
   // Path 3: Persistent Cold Path
   saveLayout(layout: OfficeLayout): Promise<void>;
