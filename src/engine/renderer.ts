@@ -12,6 +12,11 @@ import {
   type LightingMode,
   type OfficeLayout,
 } from '../types/office';
+import type {
+  ActiveProjectile,
+  ActiveSlashEffect,
+  FloatingCombatText,
+} from './combat';
 import { getAvatarSpriteSet, type AvatarPose } from './avatarSprites';
 import {
   getZoomScale,
@@ -89,6 +94,10 @@ export interface RenderSceneInput {
   nearestPrompt: { item: FurnitureItem; label: string } | null;
   jukeboxPlaying: boolean;
   particles: Particle[];
+  slashes?: ActiveSlashEffect[];
+  projectiles?: ActiveProjectile[];
+  floatingTexts?: FloatingCombatText[];
+  shakeOffset?: { x: number; y: number };
   editorPreview?: EditorPreview;
 }
 
@@ -150,6 +159,9 @@ function drawAvatarBillboard(
   wy: number,
   wz: number,
   isSit: boolean,
+  hitFlash: boolean,
+  spawnProtected: boolean,
+  now: number,
   camera: CameraState,
   viewW: number,
   viewH: number
@@ -161,8 +173,28 @@ function drawAvatarBillboard(
   const dx = Math.round(pos.sx - drawW / 2);
   const dy = Math.round(pos.sy - drawH + Math.round((isSit ? 5 : 3) * spriteScale));
 
+  if (spawnProtected) {
+    const pulse = 0.45 + 0.35 * Math.sin(now * 0.015);
+    ctx.save();
+    ctx.strokeStyle = `rgba(56, 189, 248, ${pulse})`;
+    ctx.lineWidth = Math.max(1.5, 1.5 * spriteScale);
+    ctx.beginPath();
+    ctx.ellipse(pos.sx, pos.sy, 11 * spriteScale, 5.5 * spriteScale, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(sprite as CanvasImageSource, dx, dy, drawW, drawH);
+
+  if (hitFlash) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = 'rgba(255, 120, 120, 0.55)';
+    ctx.fillRect(dx + Math.round(4 * spriteScale), dy + Math.round(3 * spriteScale), drawW - Math.round(8 * spriteScale), drawH - Math.round(5 * spriteScale));
+    ctx.restore();
+  }
+
   if (heldSpr) {
     const heldSz = Math.round(8 * spriteScale);
     const hx =
@@ -172,6 +204,139 @@ function drawAvatarBillboard(
     const hy = dy + Math.round(17 * spriteScale);
     ctx.drawImage(heldSpr as CanvasImageSource, hx, hy, heldSz, heldSz);
   }
+}
+
+function drawCombatSlashAtScreen(
+  ctx: CanvasRenderingContext2D,
+  slash: ActiveSlashEffect,
+  sx: number,
+  sy: number,
+  scale: number,
+  now: number,
+  yaw: number,
+  squash: number
+): void {
+  const progress = Math.max(0, Math.min(1, (now - slash.createdAt) / slash.durationMs));
+  if (progress >= 1) return;
+  const alpha = 1 - progress * progress;
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.scale(1, squash);
+  ctx.globalAlpha = alpha;
+
+  if (slash.kind === 'shockwave') {
+    const r = slash.range * (0.25 + progress * 0.85) * scale;
+    ctx.strokeStyle = slash.color;
+    ctx.lineWidth = Math.max(2, (5 - progress * 3.5) * scale);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = slash.glow;
+    ctx.lineWidth = Math.max(1, 2 * scale);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    const screenAngle = slash.angle + yaw;
+    const radius = slash.range * scale * (0.82 + progress * 0.18);
+    const halfArc = slash.arcRad / 2;
+    const startA = screenAngle - halfArc;
+    const endA = screenAngle + halfArc;
+
+    ctx.shadowColor = slash.color;
+    ctx.shadowBlur = 10 * scale;
+    ctx.strokeStyle = slash.color;
+    ctx.lineWidth = Math.max(2.5, (slash.weaponId === 'fists' ? 4 : 7) * (1 - progress * 0.45) * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, startA, endA);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1, 2.2 * (1 - progress * 0.5) * scale);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, startA + 0.1, endA - 0.1);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawCombatProjectileAtScreen(
+  ctx: CanvasRenderingContext2D,
+  proj: ActiveProjectile,
+  sx: number,
+  sy: number,
+  scale: number,
+  yaw: number
+): void {
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  if (proj.weaponId === 'blaster') {
+    const ang = Math.atan2(proj.vy, proj.vx) + yaw;
+    ctx.rotate(ang);
+    ctx.shadowColor = '#ef4444';
+    ctx.shadowBlur = 8 * scale;
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(-9 * scale, -2.5 * scale, 18 * scale, 5 * scale);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-6 * scale, -1 * scale, 12 * scale, 2 * scale);
+  } else if (proj.weaponId === 'cap_shield') {
+    const r = 7.5 * scale;
+    ctx.rotate(proj.spin);
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2563eb';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-1 * scale, -1 * scale, 2 * scale, 2 * scale);
+  } else if (proj.weaponId === 'batarang') {
+    ctx.rotate(proj.spin);
+    ctx.shadowColor = '#facc15';
+    ctx.shadowBlur = 6 * scale;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.moveTo(-7 * scale, -3 * scale);
+    ctx.lineTo(0, 1 * scale);
+    ctx.lineTo(7 * scale, -3 * scale);
+    ctx.lineTo(4 * scale, 3 * scale);
+    ctx.lineTo(0, 1.5 * scale);
+    ctx.lineTo(-4 * scale, 3 * scale);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = Math.max(1, 1.4 * scale);
+    ctx.stroke();
+  } else {
+    // Web-shooter silk orb
+    ctx.fillStyle = '#f8fafc';
+    ctx.shadowColor = '#cbd5e1';
+    ctx.shadowBlur = 5 * scale;
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.2 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = Math.max(1, scale);
+    ctx.stroke();
+  }
+
+  ctx.restore();
 }
 
 function getCanonicalTopOffset(type: FurnitureItem['type']): number {
@@ -419,13 +584,24 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     dpr,
     now,
     layout,
-    camera,
+    camera: rawCamera,
     players,
     localUserId,
     deskAssignments,
     nearestPrompt,
+    floatingTexts,
+    shakeOffset,
     editorPreview,
   } = input;
+
+  const camera =
+    shakeOffset && (shakeOffset.x !== 0 || shakeOffset.y !== 0)
+      ? {
+          ...rawCamera,
+          x: rawCamera.x + shakeOffset.x,
+          y: rawCamera.y + shakeOffset.y,
+        }
+      : rawCamera;
 
   const zoom = getZoomScale(camera);
   const flat = isCameraFlat(camera);
@@ -436,6 +612,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   }
   const deskOccupied = new Map<string, boolean>();
   for (const p of players) {
+    if (p.isDead) continue;
     if (p.sittingChairId) {
       const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
       if (chair?.meta?.pairedDeskId) {
@@ -453,6 +630,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   if (flat) {
     renderClassic2D({
       ...input,
+      camera,
       zoom,
       assignmentByDesk,
       deskOccupied,
@@ -460,6 +638,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   } else {
     renderDiorama25D({
       ...input,
+      camera,
       zoom,
       assignmentByDesk,
       deskOccupied,
@@ -518,10 +697,11 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     ctx.fillText(label, pos.sx, pos.sy + 0.5);
   }
 
-  // Players: nameplates (with overlap separation), status dots, custom status, emotes, speech bubbles
+  // Players: nameplates (with overlap separation), HP bars, status dots, custom status, emotes, speech bubbles
   const placedTags: { x: number; y: number; w: number; h: number }[] = [];
 
   for (const p of players) {
+    if (p.isDead) continue;
     const headScreen = toScreen(
       p.x,
       p.y - (flat ? 32 : 0),
@@ -535,16 +715,16 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     const nameW = ctx.measureText(nameText).width;
     const pillW = nameW + 20;
     let pillX = Math.round(headScreen.sx - pillW / 2);
-    let pillY = Math.round(headScreen.sy - 18);
+    let pillY = Math.round(headScreen.sy - 26);
 
     pillX = Math.max(8, Math.min(width - pillW - 8, pillX));
-    pillY = Math.max(8, Math.min(height - 26, pillY));
+    pillY = Math.max(8, Math.min(height - 34, pillY));
 
     for (const prev of placedTags) {
       const overlapsX = pillX < prev.x + prev.w + 4 && pillX + pillW + 4 > prev.x;
-      const overlapsY = Math.abs(pillY - prev.y) < prev.h + 2;
+      const overlapsY = Math.abs(pillY - prev.y) < prev.h + 10;
       if (overlapsX && overlapsY) {
-        pillY = Math.max(8, prev.y - 20);
+        pillY = Math.max(8, prev.y - 28);
       }
     }
     placedTags.push({ x: pillX, y: pillY, w: pillW, h: 18 });
@@ -565,6 +745,36 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     ctx.fillText(nameText, pillX + 14, pillY + 9.5);
 
     const anchorX = pillX + pillW / 2;
+
+    // HP Bar directly under nameplate pill
+    const maxHp = Math.max(1, p.maxHp || 100);
+    const hpRatio = Math.max(0, Math.min(1, p.hp / maxHp));
+    const ghostRatio = Math.max(hpRatio, Math.min(1, p.displayHp / maxHp));
+    const barW = 54;
+    const barH = 6;
+    const barX = Math.round(anchorX - barW / 2);
+    const barY = pillY + 20;
+
+    ctx.fillStyle = 'rgba(11, 16, 27, 0.94)';
+    ctx.fillRect(barX, barY, barW, barH);
+    if (ghostRatio > hpRatio) {
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+      ctx.fillRect(barX + 1, barY + 1, Math.round((barW - 2) * ghostRatio), barH - 2);
+    }
+    const lowPulse = hpRatio <= 0.3 ? 0.72 + 0.28 * Math.sin(now * 0.015) : 1;
+    ctx.fillStyle =
+      hpRatio > 0.6
+        ? '#22c55e'
+        : hpRatio > 0.3
+        ? '#f59e0b'
+        : `rgba(239, 68, 68, ${lowPulse})`;
+    ctx.fillRect(barX + 1, barY + 1, Math.round((barW - 2) * hpRatio), barH - 2);
+
+    ctx.strokeStyle = p.isRegenerating
+      ? 'rgba(74, 222, 128, 0.9)'
+      : 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX + 0.5, barY + 0.5, barW - 1, barH - 1);
 
     if (p.customStatus) {
       ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
@@ -660,6 +870,27 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       }
       ctx.restore();
     }
+  }
+
+  // Floating combat damage & heal numbers
+  if (floatingTexts && floatingTexts.length > 0) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const ft of floatingTexts) {
+      const alpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
+      const pos = toScreen(ft.x, ft.y - (flat ? 34 : 0), flat ? 0 : 34);
+      ctx.globalAlpha = alpha;
+      ctx.font = ft.isCrit
+        ? '900 15px ui-sans-serif, system-ui, sans-serif'
+        : '800 12px ui-sans-serif, system-ui, sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(9, 13, 22, 0.92)';
+      ctx.strokeText(ft.text, pos.sx, pos.sy);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, pos.sx, pos.sy);
+    }
+    ctx.restore();
   }
 
   // [E] Interact prompt
@@ -1093,12 +1324,18 @@ function renderClassic2D(
   }
 
   for (const p of players) {
+    if (p.isDead) continue;
     const spriteSet = getAvatarSpriteSet(p.avatar);
     const pose = resolveAvatarPose(p, now);
     const sprite = spriteSet.frames[`${p.dir}_${pose}`];
     const isSit = Boolean(p.sittingChairId);
-    const drawX = Math.round(p.x - 12);
-    const drawY = Math.round(p.y - (isSit ? 26 : 28));
+    const lunge = now < p.attackAnimUntil ? 4 : 0;
+    const lx = lunge ? Math.round(Math.cos(p.attackAngle) * lunge) : 0;
+    const ly = lunge ? Math.round(Math.sin(p.attackAngle) * lunge) : 0;
+    const drawX = Math.round(p.x - 12 + lx);
+    const drawY = Math.round(p.y - (isSit ? 26 : 28) + ly);
+    const hitFlash = now < p.hitFlashUntil;
+    const spawnProtected = now < p.spawnProtectedUntil;
 
     let sortY = p.y;
     if (p.sittingChairId) {
@@ -1113,7 +1350,23 @@ function renderClassic2D(
       sortY,
       subLayer: 2,
       draw: (c) => {
+        if (spawnProtected) {
+          c.save();
+          c.strokeStyle = `rgba(56, 189, 248, ${0.45 + 0.35 * Math.sin(now * 0.015)})`;
+          c.lineWidth = 1.5;
+          c.beginPath();
+          c.ellipse(Math.round(p.x), Math.round(p.y - 2), 11, 5, 0, 0, Math.PI * 2);
+          c.stroke();
+          c.restore();
+        }
         c.drawImage(sprite as CanvasImageSource, drawX, drawY);
+        if (hitFlash) {
+          c.save();
+          c.globalCompositeOperation = 'lighter';
+          c.fillStyle = 'rgba(255, 120, 120, 0.55)';
+          c.fillRect(drawX + 4, drawY + 3, 16, 27);
+          c.restore();
+        }
         if (p.heldItem !== 'none') {
           const heldSpr = atlas.heldItems[p.heldItem];
           if (heldSpr) {
@@ -1229,15 +1482,23 @@ function renderClassic2D(
   for (const pt of particles) {
     const alpha = Math.max(0, pt.life / pt.maxLife);
     ctx.globalAlpha = alpha;
-    if (pt.kind === 'note' && pt.label) {
+    if ((pt.kind === 'note' || pt.kind === 'heal') && pt.label) {
       ctx.fillStyle = pt.color;
       ctx.font = 'bold 9px monospace';
       ctx.fillText(pt.label, Math.round(pt.x), Math.round(pt.y));
     } else {
       ctx.fillStyle = pt.color;
-      ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 2, 2);
+      const sz = pt.kind === 'spark' || pt.kind === 'web' ? 3 : 2;
+      ctx.fillRect(Math.round(pt.x), Math.round(pt.y), sz, sz);
     }
     ctx.globalAlpha = 1;
+  }
+
+  for (const slash of input.slashes ?? []) {
+    drawCombatSlashAtScreen(ctx, slash, slash.x, slash.y - 10, 1, now, 0, 1);
+  }
+  for (const proj of input.projectiles ?? []) {
+    drawCombatProjectileAtScreen(ctx, proj, proj.x, proj.y - 12, 1, 0);
   }
 
   if (lighting === 'day') {
@@ -1542,9 +1803,16 @@ function renderDiorama25D(
   }
 
   for (const p of players) {
+    if (p.isDead) continue;
     const spriteSet = getAvatarSpriteSet(p.avatar);
     const pose = resolveAvatarPose(p, now);
     const heldSpr = p.heldItem !== 'none' ? atlas.heldItems[p.heldItem] ?? null : null;
+    const hitFlash = now < p.hitFlashUntil;
+    const spawnProtected = now < p.spawnProtectedUntil;
+    const lunge = now < p.attackAnimUntil ? 4 : 0;
+    const lx = lunge ? Math.cos(p.attackAngle) * lunge : 0;
+    const ly = lunge ? Math.sin(p.attackAngle) * lunge : 0;
+
     if (p.sittingChairId) {
       const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
       if (chair) {
@@ -1562,10 +1830,13 @@ function renderDiorama25D(
               sprite,
               heldSpr,
               screenDir,
-              anchor.x,
-              anchor.y,
+              anchor.x + lx,
+              anchor.y + ly,
               5,
               true,
+              hitFlash,
+              spawnProtected,
+              now,
               camera,
               width,
               height
@@ -1585,10 +1856,13 @@ function renderDiorama25D(
           sprite,
           heldSpr,
           screenDir,
-          p.x,
-          p.y,
+          p.x + lx,
+          p.y + ly,
           0,
           false,
+          hitFlash,
+          spawnProtected,
+          now,
           camera,
           width,
           height
@@ -1601,17 +1875,34 @@ function renderDiorama25D(
     stackItems[i].draw();
   }
 
+  for (const slash of input.slashes ?? []) {
+    const pos = projectWorld(
+      slash.x,
+      slash.y,
+      slash.kind === 'shockwave' ? 2 : 14,
+      camera,
+      width,
+      height
+    );
+    drawCombatSlashAtScreen(ctx, slash, pos.sx, pos.sy, zoom, now, camera.yaw, camera.squash);
+  }
+  for (const proj of input.projectiles ?? []) {
+    const pos = projectWorld(proj.x, proj.y, 16, camera, width, height);
+    drawCombatProjectileAtScreen(ctx, proj, pos.sx, pos.sy, zoom, camera.yaw);
+  }
+
   for (const pt of particles) {
     const alpha = Math.max(0, pt.life / pt.maxLife);
     const pos = projectWorld(pt.x, pt.y, 26, camera, width, height);
     ctx.globalAlpha = alpha;
-    if (pt.kind === 'note' && pt.label) {
+    if ((pt.kind === 'note' || pt.kind === 'heal') && pt.label) {
       ctx.fillStyle = pt.color;
       ctx.font = `bold ${Math.round(10 * zoom)}px monospace`;
       ctx.fillText(pt.label, Math.round(pos.sx), Math.round(pos.sy));
     } else {
       ctx.fillStyle = pt.color;
-      const sz = Math.max(2, Math.round(2 * zoom));
+      const baseSz = pt.kind === 'spark' || pt.kind === 'web' ? 3 : 2;
+      const sz = Math.max(2, Math.round(baseSz * zoom));
       ctx.fillRect(Math.round(pos.sx), Math.round(pos.sy), sz, sz);
     }
     ctx.globalAlpha = 1;

@@ -15,7 +15,58 @@ export interface PresenceState {
   dir: Direction;
   sittingChairId: string | null;
   activeEmote: EmoteId | null;
+  hp?: number;
+  maxHp?: number;
+  isDead?: boolean;
   lastSeen: number;
+}
+
+export type WeaponId =
+  | 'fists'
+  | 'cap_shield'
+  | 'web_shooter'
+  | 'hulk_smash'
+  | 'batarang'
+  | 'saber_red'
+  | 'saber_blue'
+  | 'saber_green'
+  | 'blaster';
+
+export interface AttackPayload {
+  attackId: string;
+  attackerId: string;
+  attackerName: string;
+  weaponId: WeaponId;
+  originX: number;
+  originY: number;
+  targetX: number;
+  targetY: number;
+  angle: number;
+  sentAt: number;
+}
+
+export interface DamagePayload {
+  attackId: string;
+  attackerId: string;
+  attackerName: string;
+  targetId: string;
+  weaponId: WeaponId;
+  amount: number;
+  isCrit: boolean;
+  newHp: number;
+  knockbackX: number;
+  knockbackY: number;
+  killed: boolean;
+  sentAt: number;
+}
+
+export interface RespawnPayload {
+  userId: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  sentAt: number;
 }
 
 export interface WalkTargetPayload {

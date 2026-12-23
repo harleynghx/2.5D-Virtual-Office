@@ -24,10 +24,13 @@ import type {
   OfficeLayout,
 } from '../types/office';
 import type {
+  AttackPayload,
   ChatMessage,
+  DamagePayload,
   DartScore,
   EmotePayload,
   PresenceState,
+  RespawnPayload,
   VelocityPayload,
   WalkTargetPayload,
   WhiteboardBatchPayload,
@@ -64,6 +67,8 @@ interface CompactPresenceWire {
     c: string;
     h: HeldItem;
     e: EmoteId | null;
+    hp?: number;
+    dead?: boolean;
   };
   p: {
     x: number;
@@ -86,6 +91,8 @@ function encodePresenceWire(state: PresenceState): CompactPresenceWire {
       c: state.customStatus,
       h: state.heldItem,
       e: state.activeEmote,
+      hp: state.hp ?? 100,
+      dead: state.isDead ?? false,
     },
     p: {
       x: Math.round(state.x),
@@ -115,6 +122,9 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
       customStatus: typeof st.c === 'string' ? st.c : '',
       heldItem: (st.h as HeldItem) ?? 'none',
       activeEmote: (st.e as EmoteId | null) ?? null,
+      hp: typeof st.hp === 'number' ? st.hp : 100,
+      maxHp: 100,
+      isDead: typeof st.dead === 'boolean' ? st.dead : false,
       x: typeof p.x === 'number' ? p.x : 0,
       y: typeof p.y === 'number' ? p.y : 0,
       dir: (p.d as Direction) ?? 'down',
@@ -135,6 +145,9 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
       customStatus: typeof obj.customStatus === 'string' ? obj.customStatus : '',
       heldItem: (obj.heldItem as HeldItem) ?? 'none',
       activeEmote: (obj.activeEmote as EmoteId | null) ?? null,
+      hp: typeof obj.hp === 'number' ? obj.hp : 100,
+      maxHp: typeof obj.maxHp === 'number' ? obj.maxHp : 100,
+      isDead: typeof obj.isDead === 'boolean' ? obj.isDead : false,
       x: typeof obj.x === 'number' ? obj.x : 0,
       y: typeof obj.y === 'number' ? obj.y : 0,
       dir: (obj.dir as Direction) ?? 'down',
@@ -780,6 +793,32 @@ export class SupabaseBackend implements OfficeBackend {
           payload as { playing: boolean; trackIndex: number; updatedBy: string }
         );
       })
+      .on('broadcast', { event: 'attack' }, ({ payload }) => {
+        this.handlers.onAttack?.(payload as AttackPayload);
+      })
+      .on('broadcast', { event: 'damage' }, ({ payload }) => {
+        const dmg = payload as DamagePayload;
+        if (dmg.targetId) {
+          this.touchPeerFromBroadcast(dmg.targetId, {
+            hp: dmg.newHp,
+            isDead: dmg.killed,
+          });
+        }
+        this.handlers.onDamage?.(dmg);
+      })
+      .on('broadcast', { event: 'respawn' }, ({ payload }) => {
+        const rsp = payload as RespawnPayload;
+        if (rsp.userId) {
+          this.touchPeerFromBroadcast(rsp.userId, {
+            x: rsp.x,
+            y: rsp.y,
+            hp: rsp.hp,
+            maxHp: rsp.maxHp,
+            isDead: false,
+          });
+        }
+        this.handlers.onRespawn?.(rsp);
+      })
       .on('broadcast', { event: 'role_updated' }, ({ payload }) => {
         const p = payload as { userId?: string; role?: UserRole } | null;
         if (!p?.userId || !p?.role) return;
@@ -1210,6 +1249,18 @@ export class SupabaseBackend implements OfficeBackend {
     updatedBy: string;
   }): void {
     this.sendBroadcast('jukebox_state', state);
+  }
+
+  broadcastAttack(payload: AttackPayload): void {
+    this.sendBroadcast('attack', payload);
+  }
+
+  broadcastDamage(payload: DamagePayload): void {
+    this.sendBroadcast('damage', payload);
+  }
+
+  broadcastRespawn(payload: RespawnPayload): void {
+    this.sendBroadcast('respawn', payload);
   }
 
   async saveLayout(layout: OfficeLayout): Promise<void> {
