@@ -42,6 +42,7 @@ export interface AttackPayload {
   targetX: number;
   targetY: number;
   angle: number;
+  duelId?: string;
   sentAt: number;
 }
 
@@ -57,6 +58,7 @@ export interface DamagePayload {
   knockbackX: number;
   knockbackY: number;
   killed: boolean;
+  duelId?: string;
   sentAt: number;
 }
 
@@ -66,6 +68,48 @@ export interface RespawnPayload {
   y: number;
   hp: number;
   maxHp: number;
+  duelId?: string;
+  sentAt: number;
+}
+
+export interface DuelInvitePayload {
+  duelId: string;
+  fromId: string;
+  fromName: string;
+  fromAvatar: AvatarConfig;
+  toId: string;
+  toName: string;
+  sentAt: number;
+}
+
+export interface DuelResponsePayload {
+  duelId: string;
+  accepted: boolean;
+  responderId: string;
+  responderName: string;
+  sentAt: number;
+}
+
+export interface DuelEndPayload {
+  duelId: string;
+  winnerId: string | null;
+  reason: 'ko' | 'forfeit' | 'disconnect';
+  sentAt: number;
+}
+
+export interface HealthPackSpawnPayload {
+  duelId: string;
+  id: string;
+  x: number;
+  y: number;
+  healAmount: number;
+  sentAt: number;
+}
+
+export interface HealthPackPickupPayload {
+  duelId: string;
+  id: string;
+  playerId: string;
   sentAt: number;
 }
 

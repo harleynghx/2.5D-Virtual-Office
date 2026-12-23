@@ -28,7 +28,12 @@ import type {
   ChatMessage,
   DamagePayload,
   DartScore,
+  DuelEndPayload,
+  DuelInvitePayload,
+  DuelResponsePayload,
   EmotePayload,
+  HealthPackPickupPayload,
+  HealthPackSpawnPayload,
   PresenceState,
   RespawnPayload,
   VelocityPayload,
@@ -819,6 +824,21 @@ export class SupabaseBackend implements OfficeBackend {
         }
         this.handlers.onRespawn?.(rsp);
       })
+      .on('broadcast', { event: 'duel_invite' }, ({ payload }) => {
+        this.handlers.onDuelInvite?.(payload as DuelInvitePayload);
+      })
+      .on('broadcast', { event: 'duel_response' }, ({ payload }) => {
+        this.handlers.onDuelResponse?.(payload as DuelResponsePayload);
+      })
+      .on('broadcast', { event: 'duel_end' }, ({ payload }) => {
+        this.handlers.onDuelEnd?.(payload as DuelEndPayload);
+      })
+      .on('broadcast', { event: 'hp_pack_spawn' }, ({ payload }) => {
+        this.handlers.onHealthPackSpawn?.(payload as HealthPackSpawnPayload);
+      })
+      .on('broadcast', { event: 'hp_pack_pickup' }, ({ payload }) => {
+        this.handlers.onHealthPackPickup?.(payload as HealthPackPickupPayload);
+      })
       .on('broadcast', { event: 'role_updated' }, ({ payload }) => {
         const p = payload as { userId?: string; role?: UserRole } | null;
         if (!p?.userId || !p?.role) return;
@@ -1261,6 +1281,26 @@ export class SupabaseBackend implements OfficeBackend {
 
   broadcastRespawn(payload: RespawnPayload): void {
     this.sendBroadcast('respawn', payload);
+  }
+
+  broadcastDuelInvite(payload: DuelInvitePayload): void {
+    this.sendBroadcast('duel_invite', payload);
+  }
+
+  broadcastDuelResponse(payload: DuelResponsePayload): void {
+    this.sendBroadcast('duel_response', payload);
+  }
+
+  broadcastDuelEnd(payload: DuelEndPayload): void {
+    this.sendBroadcast('duel_end', payload);
+  }
+
+  broadcastHealthPackSpawn(payload: HealthPackSpawnPayload): void {
+    this.sendBroadcast('hp_pack_spawn', payload);
+  }
+
+  broadcastHealthPackPickup(payload: HealthPackPickupPayload): void {
+    this.sendBroadcast('hp_pack_pickup', payload);
   }
 
   async saveLayout(layout: OfficeLayout): Promise<void> {

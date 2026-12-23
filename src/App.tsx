@@ -7,12 +7,13 @@ import { BottomToolbar } from './components/BottomToolbar';
 import { ChangelogModal } from './components/ChangelogModal';
 import { DartboardModal } from './components/DartboardModal';
 import { DeskEditorModal } from './components/DeskEditorModal';
+import { DuelArena, type DuelArenaHandle, type DuelParticipant } from './components/DuelArena';
 import { JukeboxModal } from './components/JukeboxModal';
 import { MapEditorStudio } from './components/MapEditorStudio';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { PingPongModal } from './components/PingPongModal';
-import { RespawnOverlay } from './components/RespawnOverlay';
 import { RightSidebar } from './components/RightSidebar';
+import { getWeaponForSkin } from './engine/combat';
 import { RoleManagerModal } from './components/RoleManagerModal';
 import { WhiteboardModal } from './components/WhiteboardModal';
 import { createDefaultOfficeLayout } from './data/defaultOffice';
@@ -52,6 +53,7 @@ import type {
 import type {
   ChatMessage,
   DartScore,
+  DuelInvitePayload,
   PresenceState,
   WhiteboardBatchPayload,
   WhiteboardSticky,
@@ -122,12 +124,26 @@ export const App: React.FC = () => {
   // Full-screen Map Editor Studio state
   const [adminEditMode, setAdminEditMode] = useState(false);
 
-  // Combat death / respawn state
-  const [deathState, setDeathState] = useState<{
-    killerName: string;
-    weaponLabel: string;
-    diedAt: number;
+  // Duel challenge & arena state
+  const [challengeTarget, setChallengeTarget] = useState<PresenceState | null>(null);
+  const [incomingDuel, setIncomingDuel] = useState<DuelInvitePayload | null>(null);
+  const [outgoingDuel, setOutgoingDuel] = useState<{
+    duelId: string;
+    targetId: string;
+    targetName: string;
+    targetAvatar: AvatarConfig;
   } | null>(null);
+  const [activeDuel, setActiveDuel] = useState<{
+    duelId: string;
+    isHost: boolean;
+    opponent: DuelParticipant;
+  } | null>(null);
+
+  const duelArenaHandleRef = useRef<DuelArenaHandle | null>(null);
+  const activeDuelRef = useRef(activeDuel);
+  activeDuelRef.current = activeDuel;
+  const outgoingDuelRef = useRef(outgoingDuel);
+  outgoingDuelRef.current = outgoingDuel;
 
   const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
   const cameraRef = useRef<CameraState>(loadInitialCameraState(14 * 32, 9.5 * 32));
@@ -208,19 +224,73 @@ export const App: React.FC = () => {
           canvasHandleRef.current?.applyRemoteWalk(payload);
         },
         onVelocityUpdate: (payload) => {
+          if (activeDuelRef.current && payload.userId === activeDuelRef.current.opponent.userId) {
+            duelArenaHandleRef.current?.applyRemoteVelocity(payload);
+            return;
+          }
           canvasHandleRef.current?.applyRemoteVel(payload);
         },
         onEmote: (payload) => {
           canvasHandleRef.current?.applyRemoteEmote(payload);
         },
         onAttack: (payload) => {
-          canvasHandleRef.current?.applyRemoteAttack(payload);
+          if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
+            duelArenaHandleRef.current?.applyRemoteAttack(payload);
+          }
         },
         onDamage: (payload) => {
-          canvasHandleRef.current?.applyRemoteDamage(payload);
+          if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
+            duelArenaHandleRef.current?.applyRemoteDamage(payload);
+          }
         },
-        onRespawn: (payload) => {
-          canvasHandleRef.current?.applyRemoteRespawn(payload);
+        onDuelInvite: (payload) => {
+          if (payload.toId !== activeProfile.id) return;
+          if (activeDuelRef.current) {
+            backend.broadcastDuelResponse({
+              duelId: payload.duelId,
+              accepted: false,
+              responderId: activeProfile.id,
+              responderName: activeProfile.displayName,
+              sentAt: Date.now(),
+            });
+            return;
+          }
+          setIncomingDuel(payload);
+          soundEngine.playSfx('emoteChime');
+        },
+        onDuelResponse: (payload) => {
+          const out = outgoingDuelRef.current;
+          if (!out || out.duelId !== payload.duelId) return;
+          setOutgoingDuel(null);
+          if (payload.accepted) {
+            soundEngine.playSfx('respawn');
+            setActiveDuel({
+              duelId: out.duelId,
+              isHost: true,
+              opponent: {
+                userId: out.targetId,
+                displayName: out.targetName,
+                avatar: out.targetAvatar,
+              },
+            });
+          } else {
+            showToast(`${payload.responderName} declined the duel.`);
+          }
+        },
+        onDuelEnd: (payload) => {
+          if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
+            duelArenaHandleRef.current?.applyDuelEnd(payload);
+          }
+        },
+        onHealthPackSpawn: (payload) => {
+          if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
+            duelArenaHandleRef.current?.applyHealthPackSpawn(payload);
+          }
+        },
+        onHealthPackPickup: (payload) => {
+          if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
+            duelArenaHandleRef.current?.applyHealthPackPickup(payload);
+          }
         },
         onWhiteboardBatch: (batch) => {
           setLiveStrokes((prev) => {
@@ -694,14 +764,14 @@ export const App: React.FC = () => {
           onViewModeChange={(nextMode) => setViewMode(nextMode)}
           onBroadcastWalk={(payload) => backend.broadcastWalkTarget(payload)}
           onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
-          onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
-          onBroadcastDamage={(payload) => backend.broadcastDamage(payload)}
-          onBroadcastRespawn={(payload) => backend.broadcastRespawn(payload)}
-          onLocalDeath={(killerName, weaponLabel) => {
-            setDeathState({ killerName, weaponLabel, diedAt: Date.now() });
-          }}
           onSyncLocalState={(patch) => updateLocalPresence(patch)}
           onInteractFurniture={handleInteractFurniture}
+          onChallengePlayer={(peer) => {
+            if (!activeDuel && !outgoingDuel && peer.userId !== profile.id) {
+              setChallengeTarget(peer);
+              soundEngine.playSfx('uiClick');
+            }
+          }}
           onStandFromChair={() => {
             updateLocalPresence({ sittingChairId: null });
           }}
@@ -750,6 +820,12 @@ export const App: React.FC = () => {
           }}
           onFocusPlayer={(p) => {
             canvasHandleRef.current?.focusAt(p.x, p.y);
+          }}
+          onChallengePlayer={(p) => {
+            if (!activeDuel && !outgoingDuel && p.userId !== profile.id) {
+              setChallengeTarget(p);
+              soundEngine.playSfx('uiClick');
+            }
           }}
           onOpenChangelog={openChangelog}
           hasUnseenChangelog={hasUnseenChangelog}
@@ -1023,15 +1099,165 @@ export const App: React.FC = () => {
         <ChangelogModal onClose={() => setShowChangelog(false)} />
       )}
 
-      {deathState && (
-        <RespawnOverlay
-          killerName={deathState.killerName}
-          weaponLabel={deathState.weaponLabel}
-          diedAt={deathState.diedAt}
-          onRespawn={() => {
-            setDeathState(null);
-            canvasHandleRef.current?.respawnLocal();
+      {/* Outgoing duel waiting pill */}
+      {outgoingDuel && !activeDuel && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full border border-amber-400/60 bg-[#0d1422]/95 px-4 py-2 text-xs text-amber-200 shadow-xl">
+          <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+          <span>Waiting for {outgoingDuel.targetName} to accept duel...</span>
+          <button
+            type="button"
+            onClick={() => setOutgoingDuel(null)}
+            className="rounded px-2 py-0.5 text-[10px] font-pixel bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+          >
+            CANCEL
+          </button>
+        </div>
+      )}
+
+      {/* Incoming duel challenge banner */}
+      {incomingDuel && !activeDuel && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 w-full max-w-sm rounded-xl border border-rose-500/60 bg-[#0f1625]/96 p-4 shadow-[0_0_40px_rgba(244,63,94,0.3)]">
+          <div className="flex items-center gap-3">
+            <span className="text-2xl">⚔️</span>
+            <div className="min-w-0">
+              <div className="font-pixel text-xs text-rose-300">DUEL CHALLENGE</div>
+              <div className="text-xs text-slate-200 mt-0.5 truncate">
+                <span className="font-semibold text-white">{incomingDuel.fromName}</span> challenged you to an arena duel!
+              </div>
+            </div>
+          </div>
+          <div className="mt-3.5 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const inv = incomingDuel;
+                setIncomingDuel(null);
+                backend.broadcastDuelResponse({
+                  duelId: inv.duelId,
+                  accepted: true,
+                  responderId: profile.id,
+                  responderName: profile.displayName,
+                  sentAt: Date.now(),
+                });
+                soundEngine.playSfx('respawn');
+                setActiveDuel({
+                  duelId: inv.duelId,
+                  isHost: false,
+                  opponent: {
+                    userId: inv.fromId,
+                    displayName: inv.fromName,
+                    avatar: inv.fromAvatar,
+                  },
+                });
+              }}
+              className="flex-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-2 font-pixel text-[11px] text-slate-950 cursor-pointer"
+            >
+              ACCEPT
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const inv = incomingDuel;
+                setIncomingDuel(null);
+                backend.broadcastDuelResponse({
+                  duelId: inv.duelId,
+                  accepted: false,
+                  responderId: profile.id,
+                  responderName: profile.displayName,
+                  sentAt: Date.now(),
+                });
+              }}
+              className="flex-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-2 font-pixel text-[11px] text-slate-200 cursor-pointer"
+            >
+              DECLINE
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm duel challenge modal */}
+      {challengeTarget && !activeDuel && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+          onClick={() => setChallengeTarget(null)}
+        >
+          <div
+            className="w-full max-w-xs rounded-xl border border-slate-600/80 bg-[#0f1625]/98 p-5 text-center shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-3xl mb-2">⚔️</div>
+            <h3 className="font-pixel text-sm text-amber-300">CHALLENGE TO DUEL</h3>
+            <p className="mt-2 text-xs text-slate-300">
+              Invite <span className="font-semibold text-white">{challengeTarget.displayName}</span> to fight in the Arena?
+            </p>
+            <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
+              Your weapon:{' '}
+              <span className="font-semibold text-amber-300">
+                {getWeaponForSkin(profile.avatar.skin).label}
+              </span>
+            </div>
+            <div className="mt-4 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = challengeTarget;
+                  const duelId = `duel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                  setChallengeTarget(null);
+                  setOutgoingDuel({
+                    duelId,
+                    targetId: target.userId,
+                    targetName: target.displayName,
+                    targetAvatar: target.avatar,
+                  });
+                  backend.broadcastDuelInvite({
+                    duelId,
+                    fromId: profile.id,
+                    fromName: profile.displayName,
+                    fromAvatar: profile.avatar,
+                    toId: target.userId,
+                    toName: target.displayName,
+                    sentAt: Date.now(),
+                  });
+                  showToast(`Duel challenge sent to ${target.displayName}!`);
+                }}
+                className="flex-1 rounded-lg bg-rose-500 hover:bg-rose-400 px-3 py-2 font-pixel text-[11px] text-white cursor-pointer"
+              >
+                SEND DUEL
+              </button>
+              <button
+                type="button"
+                onClick={() => setChallengeTarget(null)}
+                className="flex-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-2 font-pixel text-[11px] text-slate-200 cursor-pointer"
+              >
+                CANCEL
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dedicated Duel Arena */}
+      {activeDuel && (
+        <DuelArena
+          duelId={activeDuel.duelId}
+          isHost={activeDuel.isHost}
+          localPlayer={{
+            userId: profile.id,
+            displayName: profile.displayName,
+            avatar: profile.avatar,
           }}
+          opponent={activeDuel.opponent}
+          onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
+          onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
+          onBroadcastDamage={(payload) => backend.broadcastDamage(payload)}
+          onBroadcastDuelEnd={(payload) => backend.broadcastDuelEnd(payload)}
+          onBroadcastHealthPackSpawn={(payload) => backend.broadcastHealthPackSpawn(payload)}
+          onBroadcastHealthPackPickup={(payload) => backend.broadcastHealthPackPickup(payload)}
+          onExit={() => {
+            setActiveDuel(null);
+            showToast('Returned to the office');
+          }}
+          handleRef={duelArenaHandleRef}
         />
       )}
     </div>

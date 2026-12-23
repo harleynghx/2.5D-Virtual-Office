@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import { FURNITURE_SPECS, getRotatedFootprint } from '../data/defaultOffice';
 import {
@@ -14,24 +14,9 @@ import {
   type ViewMode,
 } from '../engine/camera';
 import {
-  angleToDirection,
-  computeMeleeHits,
-  getWeaponForSkin,
-  MAX_HP,
-  REGEN_DELAY_MS,
-  REGEN_RATE_PER_SEC,
-  rollDamage,
-  SPAWN_PROTECTION_MS,
-  WEAPON_SPECS,
-  type ActiveProjectile,
-  type ActiveSlashEffect,
-  type FloatingCombatText,
-} from '../engine/combat';
-import {
   findAdjacentWalkableTile,
   findPath,
   getChairAtTile,
-  isBaseTileBlocking,
 } from '../engine/pathfinding';
 import {
   renderOfficeScene,
@@ -58,11 +43,8 @@ import {
   type OfficeLayout,
 } from '../types/office';
 import type {
-  AttackPayload,
-  DamagePayload,
   EmotePayload,
   PresenceState,
-  RespawnPayload,
   VelocityPayload,
   WalkTargetPayload,
 } from '../types/realtime';
@@ -81,10 +63,6 @@ export interface OfficeCanvasHandle {
   applyRemoteWalk: (payload: WalkTargetPayload) => void;
   applyRemoteVel: (payload: VelocityPayload) => void;
   applyRemoteEmote: (payload: EmotePayload) => void;
-  applyRemoteAttack: (payload: AttackPayload) => void;
-  applyRemoteDamage: (payload: DamagePayload) => void;
-  applyRemoteRespawn: (payload: RespawnPayload) => void;
-  respawnLocal: () => void;
   standUpLocal: () => void;
 }
 
@@ -105,12 +83,9 @@ interface OfficeCanvasProps {
   onViewModeChange: (nextMode: ViewMode) => void;
   onBroadcastWalk: (payload: WalkTargetPayload) => void;
   onBroadcastVel: (payload: VelocityPayload) => void;
-  onBroadcastAttack?: (payload: AttackPayload) => void;
-  onBroadcastDamage?: (payload: DamagePayload) => void;
-  onBroadcastRespawn?: (payload: RespawnPayload) => void;
-  onLocalDeath?: (killerName: string, weaponLabel: string) => void;
   onSyncLocalState: (patch: Partial<PresenceState>) => void;
   onInteractFurniture: (item: FurnitureItem) => void;
+  onChallengePlayer?: (player: PresenceState) => void;
   onStandFromChair: () => void;
   onLocalEmoteTriggered: (emote: EmoteId) => void;
   adminEditMode: boolean;
@@ -147,12 +122,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   onViewModeChange,
   onBroadcastWalk,
   onBroadcastVel,
-  onBroadcastAttack,
-  onBroadcastDamage,
-  onBroadcastRespawn,
-  onLocalDeath,
   onSyncLocalState,
   onInteractFurniture,
+  onChallengePlayer,
   onStandFromChair,
   onLocalEmoteTriggered,
   adminEditMode,
@@ -210,12 +182,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onViewModeChange,
     onBroadcastWalk,
     onBroadcastVel,
-    onBroadcastAttack,
-    onBroadcastDamage,
-    onBroadcastRespawn,
-    onLocalDeath,
     onSyncLocalState,
     onInteractFurniture,
+    onChallengePlayer,
     onStandFromChair,
     onLocalEmoteTriggered,
     onAdminCanvasClick,
@@ -231,12 +200,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onViewModeChange,
     onBroadcastWalk,
     onBroadcastVel,
-    onBroadcastAttack,
-    onBroadcastDamage,
-    onBroadcastRespawn,
-    onLocalDeath,
     onSyncLocalState,
     onInteractFurniture,
+    onChallengePlayer,
     onStandFromChair,
     onLocalEmoteTriggered,
     onAdminCanvasClick,
@@ -252,24 +218,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const remoteSimsRef = useRef<Map<string, SimPlayer>>(new Map());
   const lastKnownRemoteRef = useRef<Map<string, SimPlayer>>(new Map());
   const particlesRef = useRef<Particle[]>([]);
-  const slashesRef = useRef<ActiveSlashEffect[]>([]);
-  const projectilesRef = useRef<ActiveProjectile[]>([]);
-  const floatingTextsRef = useRef<FloatingCombatText[]>([]);
-  const lastAttackAtRef = useRef<number>(0);
-  const shakeRef = useRef<number>(0);
-  const lastRegenSyncRef = useRef<number>(0);
-  const lastRegenParticleRef = useRef<number>(0);
-  const lastHudSyncRef = useRef<number>(0);
-
-  const [hudState, setHudState] = useState(() => ({
-    hp: localPresence.hp ?? MAX_HP,
-    maxHp: localPresence.maxHp ?? MAX_HP,
-    weaponLabel: getWeaponForSkin(localPresence.avatar.skin).label,
-    cooldownPct: 1,
-    isRegenerating: false,
-    isDead: Boolean(localPresence.isDead),
-  }));
-  const [killFeed, setKillFeed] = useState<Array<{ id: string; text: string; until: number }>>([]);
   const walkMarkerRef = useRef<{ x: number; y: number; until: number } | null>(null);
   const pendingInteractRef = useRef<FurnitureItem | null>(null);
   const hoveredItemRef = useRef<FurnitureItem | null>(null);
@@ -307,223 +255,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     }
   };
 
-  const spawnHitSparks = (wx: number, wy: number, color: string, count = 8) => {
-    for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 45 + Math.random() * 90;
-      particlesRef.current.push({
-        x: wx,
-        y: wy - 12,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 20,
-        color,
-        life: 0.35 + Math.random() * 0.2,
-        maxLife: 0.55,
-        kind: 'spark',
-      });
-    }
-  };
-
-  const pushFloatingText = (
-    x: number,
-    y: number,
-    text: string,
-    color: string,
-    isCrit = false
-  ) => {
-    floatingTextsRef.current.push({
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      x: x + (Math.random() - 0.5) * 12,
-      y: y - 10,
-      vy: isCrit ? -38 : -28,
-      text,
-      color,
-      isCrit,
-      life: 0.85,
-      maxLife: 0.85,
-    });
-  };
-
-  const pushKillFeed = (text: string) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const until = Date.now() + 5500;
-    setKillFeed((prev) => [...prev.slice(-3), { id, text, until }]);
-  };
-
-  const spawnWeaponVisual = (
-    attackId: string,
-    ownerId: string,
-    ownerName: string,
-    weapon: ReturnType<typeof getWeaponForSkin>,
-    ox: number,
-    oy: number,
-    angle: number,
-    isLocalOwned: boolean
-  ) => {
-    const now = performance.now();
-    if (weapon.kind === 'melee' || weapon.kind === 'melee_aoe') {
-      slashesRef.current.push({
-        id: attackId,
-        weaponId: weapon.id,
-        x: ox,
-        y: oy,
-        angle,
-        range: weapon.range,
-        arcRad: weapon.arcRad ?? Math.PI * 0.7,
-        color: weapon.color,
-        glow: weapon.glow,
-        kind: weapon.kind === 'melee_aoe' ? 'shockwave' : 'arc',
-        createdAt: now,
-        durationMs: weapon.kind === 'melee_aoe' ? 300 : 190,
-      });
-    } else {
-      const spd = weapon.speed ?? 360;
-      projectilesRef.current.push({
-        id: `${attackId}-p`,
-        attackId,
-        ownerId,
-        ownerName,
-        weaponId: weapon.id,
-        x: ox + Math.cos(angle) * 12,
-        y: oy + Math.sin(angle) * 12,
-        startX: ox,
-        startY: oy,
-        vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd,
-        speed: spd,
-        maxRange: weapon.range,
-        travelled: 0,
-        returning: false,
-        spin: 0,
-        color: weapon.color,
-        glow: weapon.glow,
-        hitIds: new Set<string>(),
-        isLocalOwned,
-      });
-    }
-  };
-
-  const applyLocalHitOnTarget = (
-    target: SimPlayer,
-    weapon: ReturnType<typeof getWeaponForSkin>,
-    angle: number,
-    attackId: string
-  ) => {
-    const me = localSimRef.current;
-    const now = performance.now();
-    if (target.isDead || now < target.spawnProtectedUntil) return;
-    const { amount, isCrit } = rollDamage(weapon.damage);
-    const nextHp = Math.max(0, target.hp - amount);
-    const killed = nextHp <= 0;
-    const knockbackX = Math.cos(angle) * weapon.knockback;
-    const knockbackY = Math.sin(angle) * weapon.knockback;
-
-    target.hp = nextHp;
-    target.lastDamagedAt = now;
-    target.isRegenerating = false;
-    target.hitFlashUntil = now + 180;
-    target.knockbackVx += knockbackX;
-    target.knockbackVy += knockbackY;
-    if (weapon.slowsTarget) {
-      target.slowedUntil = now + 2200;
-    }
-    if (killed) {
-      target.isDead = true;
-      target.sittingChairId = null;
-      soundEngine.playSfx('ko');
-      spawnHitSparks(target.x, target.y, '#ef4444', 16);
-      pushKillFeed(`${me.displayName} KO'd ${target.displayName} (${weapon.label})`);
-    } else {
-      soundEngine.playSfx('hitImpact');
-      spawnHitSparks(target.x, target.y, weapon.color, 7);
-    }
-
-    pushFloatingText(
-      target.x,
-      target.y,
-      isCrit ? `CRIT -${amount}!` : `-${amount}`,
-      isCrit ? '#fde047' : '#f87171',
-      isCrit
-    );
-
-    callbacksRef.current.onBroadcastDamage?.({
-      attackId,
-      attackerId: me.userId,
-      attackerName: me.displayName,
-      targetId: target.userId,
-      weaponId: weapon.id,
-      amount,
-      isCrit,
-      newHp: nextHp,
-      knockbackX,
-      knockbackY,
-      killed,
-      sentAt: Date.now(),
-    });
-  };
-
-  const performLocalAttack = (targetWx: number, targetWy: number) => {
-    if (propsRef.current.adminEditMode) return;
-    const me = localSimRef.current;
-    if (me.isDead) return;
-
-    const now = performance.now();
-    const weapon = getWeaponForSkin(me.avatar.skin);
-    if (now - lastAttackAtRef.current < weapon.cooldownMs) return;
-
-    lastAttackAtRef.current = now;
-    const angle = Math.atan2(targetWy - me.y, targetWx - me.x);
-    me.dir = angleToDirection(angle);
-    me.attackAnimUntil = now + 180;
-    me.attackAngle = angle;
-
-    if (me.sittingChairId) {
-      me.sittingChairId = null;
-      callbacksRef.current.onStandFromChair();
-    }
-
-    soundEngine.playSfx(weapon.sfx);
-    shakeRef.current = Math.max(shakeRef.current, weapon.shake);
-
-    const attackId = `atk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    callbacksRef.current.onBroadcastAttack?.({
-      attackId,
-      attackerId: me.userId,
-      attackerName: me.displayName,
-      weaponId: weapon.id,
-      originX: me.x,
-      originY: me.y,
-      targetX: targetWx,
-      targetY: targetWy,
-      angle,
-      sentAt: Date.now(),
-    });
-
-    spawnWeaponVisual(
-      attackId,
-      me.userId,
-      me.displayName,
-      weapon,
-      me.x,
-      me.y,
-      angle,
-      true
-    );
-
-    if (weapon.kind === 'melee' || weapon.kind === 'melee_aoe') {
-      const hits = computeMeleeHits(
-        me,
-        Array.from(remoteSimsRef.current.values()),
-        angle,
-        weapon,
-        now
-      );
-      for (const target of hits) {
-        applyLocalHitOnTarget(target, weapon, angle, attackId);
-      }
-    }
-  };
-
   useEffect(() => {
     const me = localSimRef.current;
     me.displayName = localPresence.displayName;
@@ -538,7 +269,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   useEffect(() => {
     const map = remoteSimsRef.current;
     const activeIds = new Set<string>();
-    const now = performance.now();
     for (const [uid, p] of Object.entries(peers)) {
       if (uid === localUserId) continue;
       activeIds.add(uid);
@@ -555,18 +285,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         existing.status = p.status;
         existing.customStatus = p.customStatus;
         existing.heldItem = p.heldItem;
-        if (typeof p.isDead === 'boolean') {
-          if (p.isDead && !existing.isDead) {
-            existing.isDead = true;
-            existing.hp = 0;
-          } else if (!p.isDead && existing.isDead) {
-            existing.isDead = false;
-            existing.hp = p.hp ?? MAX_HP;
-          }
-        }
-        if (typeof p.hp === 'number' && !existing.isDead && now - existing.lastDamagedAt > 1200) {
-          existing.hp = p.hp;
-        }
         if (p.sittingChairId !== existing.sittingChairId && !existing.isMoving) {
           existing.sittingChairId = p.sittingChairId;
         }
@@ -729,169 +447,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         if (payload.emote === 'party') {
           spawnConfetti(r.x, r.y);
         }
-      },
-      applyRemoteAttack: (payload: AttackPayload) => {
-        const r = remoteSimsRef.current.get(payload.attackerId);
-        const now = performance.now();
-        const weapon = WEAPON_SPECS[payload.weaponId] ?? WEAPON_SPECS.fists;
-        if (r) {
-          r.x = payload.originX;
-          r.y = payload.originY;
-          r.dir = angleToDirection(payload.angle);
-          r.attackAnimUntil = now + 180;
-          r.attackAngle = payload.angle;
-          r.sittingChairId = null;
-        }
-        soundEngine.playSfx(weapon.sfx);
-        spawnWeaponVisual(
-          payload.attackId,
-          payload.attackerId,
-          payload.attackerName,
-          weapon,
-          payload.originX,
-          payload.originY,
-          payload.angle,
-          false
-        );
-      },
-      applyRemoteDamage: (payload: DamagePayload) => {
-        const now = performance.now();
-        const weapon = WEAPON_SPECS[payload.weaponId] ?? WEAPON_SPECS.fists;
-        const me = localSimRef.current;
-
-        if (payload.targetId === propsRef.current.localUserId) {
-          if (me.isDead || now < me.spawnProtectedUntil) return;
-          me.hp = Math.max(0, me.hp - payload.amount);
-          me.lastDamagedAt = now;
-          me.isRegenerating = false;
-          me.hitFlashUntil = now + 180;
-          me.knockbackVx += payload.knockbackX;
-          me.knockbackVy += payload.knockbackY;
-          if (weapon.slowsTarget) {
-            me.slowedUntil = now + 2200;
-          }
-          shakeRef.current = Math.max(shakeRef.current, 5.5);
-
-          pushFloatingText(
-            me.x,
-            me.y,
-            payload.isCrit ? `CRIT -${payload.amount}!` : `-${payload.amount}`,
-            payload.isCrit ? '#fde047' : '#ef4444',
-            payload.isCrit
-          );
-
-          if (me.hp <= 0) {
-            me.hp = 0;
-            me.isDead = true;
-            me.sittingChairId = null;
-            me.path = [];
-            soundEngine.playSfx('ko');
-            spawnHitSparks(me.x, me.y, '#ef4444', 18);
-            pushKillFeed(`${payload.attackerName} KO'd ${me.displayName} (${weapon.label})`);
-            callbacksRef.current.onSyncLocalState({
-              hp: 0,
-              isDead: true,
-              sittingChairId: null,
-            });
-            callbacksRef.current.onLocalDeath?.(payload.attackerName, weapon.label);
-          } else {
-            soundEngine.playSfx('hitImpact');
-            spawnHitSparks(me.x, me.y, weapon.color, 7);
-            callbacksRef.current.onSyncLocalState({ hp: Math.round(me.hp) });
-          }
-          return;
-        }
-
-        if (payload.attackerId !== propsRef.current.localUserId) {
-          const target = remoteSimsRef.current.get(payload.targetId);
-          if (target) {
-            target.hp = Math.max(0, payload.newHp);
-            target.lastDamagedAt = now;
-            target.isRegenerating = false;
-            target.hitFlashUntil = now + 180;
-            target.knockbackVx += payload.knockbackX;
-            target.knockbackVy += payload.knockbackY;
-            if (weapon.slowsTarget) {
-              target.slowedUntil = now + 2200;
-            }
-            pushFloatingText(
-              target.x,
-              target.y,
-              payload.isCrit ? `CRIT -${payload.amount}!` : `-${payload.amount}`,
-              payload.isCrit ? '#fde047' : '#f87171',
-              payload.isCrit
-            );
-            if (payload.killed) {
-              target.isDead = true;
-              target.sittingChairId = null;
-              soundEngine.playSfx('ko');
-              spawnHitSparks(target.x, target.y, '#ef4444', 16);
-              pushKillFeed(`${payload.attackerName} KO'd ${target.displayName} (${weapon.label})`);
-            } else {
-              soundEngine.playSfx('hitImpact');
-              spawnHitSparks(target.x, target.y, weapon.color, 7);
-            }
-          }
-        }
-      },
-      applyRemoteRespawn: (payload: RespawnPayload) => {
-        const r = remoteSimsRef.current.get(payload.userId);
-        if (r) {
-          r.x = payload.x;
-          r.y = payload.y;
-          r.hp = payload.hp;
-          r.displayHp = payload.hp;
-          r.maxHp = payload.maxHp;
-          r.isDead = false;
-          r.knockbackVx = 0;
-          r.knockbackVy = 0;
-          r.spawnProtectedUntil = performance.now() + SPAWN_PROTECTION_MS;
-          spawnConfetti(r.x, r.y);
-        }
-      },
-      respawnLocal: () => {
-        const me = localSimRef.current;
-        const curLayout = propsRef.current.layout;
-        const spawnX = curLayout.spawn.x * TILE_SIZE + TILE_SIZE / 2;
-        const spawnY = curLayout.spawn.y * TILE_SIZE + TILE_SIZE * 0.72;
-        me.x = spawnX;
-        me.y = spawnY;
-        me.vx = 0;
-        me.vy = 0;
-        me.path = [];
-        me.sittingChairId = null;
-        me.knockbackVx = 0;
-        me.knockbackVy = 0;
-        me.hp = MAX_HP;
-        me.displayHp = MAX_HP;
-        me.maxHp = MAX_HP;
-        me.isDead = false;
-        me.isRegenerating = false;
-        me.slowedUntil = 0;
-        me.spawnProtectedUntil = performance.now() + SPAWN_PROTECTION_MS;
-
-        cameraRef.current.x = spawnX;
-        cameraRef.current.y = spawnY;
-        soundEngine.playSfx('respawn');
-        spawnConfetti(spawnX, spawnY);
-        pushFloatingText(spawnX, spawnY, 'RESPAWNED', '#34d399', false);
-
-        callbacksRef.current.onBroadcastRespawn?.({
-          userId: me.userId,
-          x: spawnX,
-          y: spawnY,
-          hp: MAX_HP,
-          maxHp: MAX_HP,
-          sentAt: Date.now(),
-        });
-        callbacksRef.current.onSyncLocalState({
-          x: spawnX,
-          y: spawnY,
-          hp: MAX_HP,
-          maxHp: MAX_HP,
-          isDead: false,
-          sittingChairId: null,
-        });
       },
       standUpLocal: () => {
         localSimRef.current.sittingChairId = null;
@@ -1255,15 +810,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
       if (!dragging) return;
       dragging = false;
-      if (movedDist > 6) return;
-      if (e.button !== 0 && e.button !== 2) return;
+      if (movedDist > 6 || e.button !== 0) return;
 
       const { wx, wy, fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
       const layoutNow = propsRef.current.layout;
       if (tx < 0 || ty < 0 || tx >= layoutNow.width || ty >= layoutNow.height) return;
 
       if (propsRef.current.adminEditMode) {
-        if (e.button !== 0) return;
         const toolNow = propsRef.current.adminTool;
         if (toolNow.kind === 'move') {
           callbacksRef.current.onSelectFurniture?.(null);
@@ -1286,46 +839,41 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
 
       const me = localSimRef.current;
-      if (me.isDead) return;
 
-      // Right-click walks to tile
-      if (e.button === 2) {
-        const myTile = pxToTile(me.x, me.y);
-        const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty);
-        if (path.length > 0) {
-          pendingInteractRef.current = null;
-          me.path = path;
-          walkMarkerRef.current = { x: tx, y: ty, until: performance.now() + 1200 };
-          if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
-          callbacksRef.current.onBroadcastWalk({
-            userId: propsRef.current.localUserId,
-            fromX: me.x,
-            fromY: me.y,
-            toTileX: tx,
-            toTileY: ty,
-            sentAt: Date.now(),
-          });
-        }
-        return;
-      }
-
-      // Left-click: prioritize attacking a clicked player, else interact with props, else attack toward cursor
-      let clickedPlayer: SimPlayer | null = null;
-      let bestPlayerDist = Infinity;
-      for (const r of remoteSimsRef.current.values()) {
-        if (r.isDead) continue;
-        if (Math.abs(r.x - wx) <= 22 && wy >= r.y - 36 && wy <= r.y + 12) {
-          const d = Math.hypot(r.x - wx, r.y - 12 - wy);
-          if (d < bestPlayerDist) {
-            bestPlayerDist = d;
-            clickedPlayer = r;
+      // Left-click another player in the office to challenge them to a duel
+      if (callbacksRef.current.onChallengePlayer) {
+        let clickedPlayer: SimPlayer | null = null;
+        let bestDist = Infinity;
+        for (const r of remoteSimsRef.current.values()) {
+          if (Math.abs(r.x - wx) <= 20 && wy >= r.y - 34 && wy <= r.y + 10) {
+            const d = Math.hypot(r.x - wx, r.y - 12 - wy);
+            if (d < bestDist) {
+              bestDist = d;
+              clickedPlayer = r;
+            }
           }
         }
-      }
-
-      if (clickedPlayer) {
-        performLocalAttack(clickedPlayer.x, clickedPlayer.y);
-        return;
+        if (clickedPlayer) {
+          const peer =
+            propsRef.current.peers[clickedPlayer.userId] ?? {
+              userId: clickedPlayer.userId,
+              displayName: clickedPlayer.displayName,
+              roleTitle: clickedPlayer.roleTitle,
+              role: clickedPlayer.role,
+              avatar: clickedPlayer.avatar,
+              status: clickedPlayer.status,
+              customStatus: clickedPlayer.customStatus,
+              heldItem: clickedPlayer.heldItem,
+              x: clickedPlayer.x,
+              y: clickedPlayer.y,
+              dir: clickedPlayer.dir,
+              sittingChairId: clickedPlayer.sittingChairId,
+              activeEmote: clickedPlayer.activeEmote,
+              lastSeen: Date.now(),
+            };
+          callbacksRef.current.onChallengePlayer(peer);
+          return;
+        }
       }
 
       const clickedItem = findTopFurnitureAt(layoutNow, fx, fy);
@@ -1385,7 +933,22 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
-      performLocalAttack(wx, wy);
+      const myTile = pxToTile(me.x, me.y);
+      const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty);
+      if (path.length > 0) {
+        pendingInteractRef.current = null;
+        me.path = path;
+        walkMarkerRef.current = { x: tx, y: ty, until: performance.now() + 1200 };
+        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+        callbacksRef.current.onBroadcastWalk({
+          userId: propsRef.current.localUserId,
+          fromX: me.x,
+          fromY: me.y,
+          toTileX: tx,
+          toTileY: ty,
+          sentAt: Date.now(),
+        });
+      }
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -1546,167 +1109,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         stepRemotePlayer(r, curLayout, dt, now);
       }
 
-      // Step active weapon slashes & shockwaves
-      const slashes = slashesRef.current;
-      for (let i = slashes.length - 1; i >= 0; i--) {
-        if (now - slashes[i].createdAt >= slashes[i].durationMs) {
-          slashes.splice(i, 1);
-        }
-      }
-
-      // Step active projectiles & boomerangs
-      const projs = projectilesRef.current;
-      for (let i = projs.length - 1; i >= 0; i--) {
-        const proj = projs[i];
-        const weapon = WEAPON_SPECS[proj.weaponId] ?? WEAPON_SPECS.fists;
-        proj.spin += dt * 18;
-
-        if (weapon.kind === 'boomerang' && proj.returning) {
-          const owner =
-            proj.ownerId === uid ? me : remoteSimsRef.current.get(proj.ownerId);
-          const tx = owner ? owner.x : proj.startX;
-          const ty = owner ? owner.y : proj.startY;
-          const dx = tx - proj.x;
-          const dy = ty - proj.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 16) {
-            projs.splice(i, 1);
-            continue;
-          }
-          proj.vx = (dx / dist) * proj.speed;
-          proj.vy = (dy / dist) * proj.speed;
-        }
-
-        const stepX = proj.vx * dt;
-        const stepY = proj.vy * dt;
-        proj.x += stepX;
-        proj.y += stepY;
-        proj.travelled += Math.hypot(stepX, stepY);
-
-        const ptx = Math.floor(proj.x / TILE_SIZE);
-        const pty = Math.floor(proj.y / TILE_SIZE);
-        const hitWall = isBaseTileBlocking(curLayout, ptx, pty);
-
-        if (weapon.kind === 'boomerang') {
-          if (!proj.returning && (proj.travelled >= proj.maxRange || hitWall)) {
-            proj.returning = true;
-            proj.hitIds.clear();
-            if (hitWall) spawnHitSparks(proj.x, proj.y, proj.color, 4);
-          } else if (proj.returning && proj.travelled >= proj.maxRange * 2.5) {
-            projs.splice(i, 1);
-            continue;
-          }
-        } else if (hitWall || proj.travelled >= proj.maxRange) {
-          if (hitWall) spawnHitSparks(proj.x, proj.y, proj.color, 5);
-          projs.splice(i, 1);
-          continue;
-        }
-
-        if (proj.isLocalOwned) {
-          let hitRemoved = false;
-          for (const target of remoteSimsRef.current.values()) {
-            if (target.isDead || proj.hitIds.has(target.userId)) continue;
-            if (now < target.spawnProtectedUntil) continue;
-            if (Math.hypot(target.x - proj.x, target.y - 10 - proj.y) <= 22) {
-              proj.hitIds.add(target.userId);
-              const hitAng = Math.atan2(proj.vy, proj.vx);
-              applyLocalHitOnTarget(target, weapon, hitAng, proj.attackId);
-              if (weapon.kind === 'projectile') {
-                projs.splice(i, 1);
-                hitRemoved = true;
-                break;
-              }
-            }
-          }
-          if (hitRemoved) continue;
-        }
-      }
-
-      // Step floating damage / heal numbers
-      const fts = floatingTextsRef.current;
-      for (let i = fts.length - 1; i >= 0; i--) {
-        const ft = fts[i];
-        ft.life -= dt;
-        if (ft.life <= 0) {
-          fts.splice(i, 1);
-          continue;
-        }
-        ft.y += ft.vy * dt;
-      }
-
-      // Out-of-combat health regeneration for local player
-      if (!me.isDead && me.hp < me.maxHp && now - me.lastDamagedAt >= REGEN_DELAY_MS) {
-        me.isRegenerating = true;
-        const prevWhole = Math.floor(me.hp);
-        me.hp = Math.min(me.maxHp, me.hp + REGEN_RATE_PER_SEC * dt);
-        const nowWhole = Math.floor(me.hp);
-
-        if (now - lastRegenParticleRef.current > 450) {
-          lastRegenParticleRef.current = now;
-          particlesRef.current.push({
-            x: me.x + (Math.random() - 0.5) * 14,
-            y: me.y - 20,
-            vx: 0,
-            vy: -16,
-            color: '#4ade80',
-            life: 0.7,
-            maxLife: 0.7,
-            kind: 'heal',
-            label: '+',
-          });
-        }
-
-        if (nowWhole > prevWhole && nowWhole % 5 === 0 && nowWhole < me.maxHp) {
-          pushFloatingText(me.x, me.y, '+5', '#4ade80', false);
-        }
-
-        if (me.hp >= me.maxHp || now - lastRegenSyncRef.current > 800) {
-          lastRegenSyncRef.current = now;
-          callbacksRef.current.onSyncLocalState({ hp: Math.round(me.hp) });
-        }
-      } else {
-        me.isRegenerating = false;
-      }
-
-      // Decay screen shake
-      if (shakeRef.current > 0.1) {
-        shakeRef.current *= Math.exp(-18 * dt);
-      } else {
-        shakeRef.current = 0;
-      }
-
-      // Sync Combat HUD smoothly (~12Hz or on key state changes)
-      if (now - lastHudSyncRef.current > 80) {
-        lastHudSyncRef.current = now;
-        const weapon = getWeaponForSkin(me.avatar.skin);
-        const cdPct = Math.min(1, (now - lastAttackAtRef.current) / weapon.cooldownMs);
-        const nextHp = Math.round(me.hp);
-        setHudState((prev) => {
-          if (
-            prev.hp === nextHp &&
-            prev.maxHp === me.maxHp &&
-            prev.weaponLabel === weapon.label &&
-            Math.abs(prev.cooldownPct - cdPct) < 0.04 &&
-            prev.isRegenerating === me.isRegenerating &&
-            prev.isDead === me.isDead
-          ) {
-            return prev;
-          }
-          return {
-            hp: nextHp,
-            maxHp: me.maxHp,
-            weaponLabel: weapon.label,
-            cooldownPct: cdPct,
-            isRegenerating: me.isRegenerating,
-            isDead: me.isDead,
-          };
-        });
-        setKillFeed((prev) => {
-          const ts = Date.now();
-          return prev.some((k) => ts >= k.until) ? prev.filter((k) => ts < k.until) : prev;
-        });
-      }
-
       ambientTimer += dt;
       if (ambientTimer >= 0.45) {
         ambientTimer = 0;
@@ -1838,14 +1240,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           }
         : undefined;
 
-      const shakeOffset =
-        shakeRef.current > 0.1
-          ? {
-              x: (Math.random() - 0.5) * 2 * shakeRef.current,
-              y: (Math.random() - 0.5) * 2 * shakeRef.current,
-            }
-          : undefined;
-
       renderOfficeScene({
         ctx,
         width: viewW,
@@ -1865,10 +1259,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         nearestPrompt,
         jukeboxPlaying: jbPlaying,
         particles: pts,
-        slashes: slashesRef.current,
-        projectiles: projectilesRef.current,
-        floatingTexts: floatingTextsRef.current,
-        shakeOffset,
         editorPreview,
       });
 
@@ -1982,83 +1372,19 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     >
       <canvas
         ref={canvasRef}
-        onContextMenu={(e) => e.preventDefault()}
         className={`block w-full h-full ${
           adminEditMode && adminTool.kind === 'move' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         }`}
       />
       <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 bg-[#0d1422]/88 border border-[#243247] rounded-full px-3.5 py-1 text-[11px] text-slate-300 hidden md:flex items-center gap-3">
-        <span>WASD / Right-Click Walk</span>
-        <span className="text-slate-600">•</span>
-        <span>Left-Click Attack</span>
+        <span>WASD / Click to Walk</span>
         <span className="text-slate-600">•</span>
         <span>Q/R Turn • V 2D/2.5D</span>
         <span className="text-slate-600">•</span>
         <span>E / Click Props</span>
+        <span className="text-slate-600">•</span>
+        <span>Click Player to Duel</span>
       </div>
-
-      {/* Kill Feed (Top-Left) */}
-      {killFeed.length > 0 && !adminEditMode && (
-        <div className="pointer-events-none absolute top-12 left-3 z-20 flex flex-col gap-1.5">
-          {killFeed.map((entry) => (
-            <div
-              key={entry.id}
-              className="rounded-md border border-red-500/40 bg-[#0d1422]/90 px-2.5 py-1 text-[11px] font-medium text-red-200 shadow-lg"
-            >
-              💀 {entry.text}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Local Combat HUD (Bottom-Left) */}
-      {!adminEditMode && (
-        <div className="pointer-events-none absolute bottom-3 left-3 z-20 w-56 rounded-xl border border-[#243247] bg-[#0d1422]/92 p-3 shadow-xl backdrop-blur-sm">
-          <div className="flex items-center justify-between text-[11px] font-bold">
-            <span className="text-slate-200 tracking-wide">HP</span>
-            <div className="flex items-center gap-1.5">
-              {hudState.isRegenerating && (
-                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-mono text-emerald-300 border border-emerald-500/40">
-                  +REGEN
-                </span>
-              )}
-              <span
-                className={`font-mono ${
-                  hudState.hp > 60
-                    ? 'text-emerald-400'
-                    : hudState.hp > 30
-                    ? 'text-amber-300'
-                    : 'text-red-400'
-                }`}
-              >
-                {hudState.hp} / {hudState.maxHp}
-              </span>
-            </div>
-          </div>
-          <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800 border border-slate-700/80">
-            <div
-              className={`h-full transition-all duration-100 ${
-                hudState.hp > 60
-                  ? 'bg-emerald-500'
-                  : hudState.hp > 30
-                  ? 'bg-amber-400'
-                  : 'bg-red-500'
-              }`}
-              style={{ width: `${Math.max(0, Math.min(100, (hudState.hp / Math.max(1, hudState.maxHp)) * 100))}%` }}
-            />
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-[10px]">
-            <span className="text-slate-400">Weapon</span>
-            <span className="font-semibold text-amber-300">{hudState.weaponLabel}</span>
-          </div>
-          <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className={`h-full ${hudState.cooldownPct >= 1 ? 'bg-sky-400' : 'bg-amber-400/80'}`}
-              style={{ width: `${Math.round(hudState.cooldownPct * 100)}%` }}
-            />
-          </div>
-        </div>
-      )}
       <MapControls
         zoomIndex={zoomIndex}
         viewMode={viewMode}
