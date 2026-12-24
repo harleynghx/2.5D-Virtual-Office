@@ -15,6 +15,7 @@ import type {
 } from '../types/office';
 import type { Direction, HeldItem } from '../types/avatar';
 import type { AutoWallFamily } from './mapEditorUtils';
+import { getOfficePetSpriteSet } from './officePetSprite';
 
 export interface OfficeSpriteAtlas {
   tiles: Record<TileType, SpriteSurface>;
@@ -786,6 +787,8 @@ function buildFurniture(): Record<string, SpriteSurface> {
       '....SSSSSSSS....',
     ],
   });
+
+  map.spark_pet = getOfficePetSpriteSet().frames.down_idle;
 
   // Whiteboard (64x44)
   map.whiteboard = (() => {

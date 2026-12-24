@@ -1042,11 +1042,189 @@ function drawSuperheroSkinFrame(
   return s;
 }
 
+function drawCartoonSkinFrame(
+  skin: 'spongebob' | 'patrick_star',
+  dir: Direction,
+  pose: AvatarPose
+): SpriteSurface {
+  const s = createSurface(24, 32);
+  const ctx = get2DContext(s);
+  const sitting = pose === 'sit1' || pose === 'sit2';
+  const bob = pose === 'walk1' || pose === 'walk2' ? -1 : pose === 'dance1' ? -2 : pose === 'dance2' ? 1 : 0;
+  const top = (sitting ? 3 : 4) + bob;
+  const waist = top + 16;
+  const feet = sitting ? 25 : Math.min(26 + bob, 27);
+  const profile = dir === 'left' || dir === 'right';
+  const back = dir === 'up';
+  const mirror = dir === 'right';
+  const rect = (x: number, y: number, w: number, h: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(mirror ? 24 - x - w : x, y, w, h);
+  };
+  const round = (x: number, y: number, w: number, h: number, color: string) =>
+    fillRoundedRect(ctx, mirror ? 24 - x - w : x, y, w, h, color);
+
+  const leftFoot = feet - (pose === 'walk1' || pose === 'dance1' ? 2 : 0);
+  const rightFoot = feet - (pose === 'walk2' || pose === 'dance2' ? 2 : 0);
+  const leftArm = sitting ? waist + (pose === 'sit1' ? 1 : 2) : waist - 4 + (pose === 'walk1' ? -1 : 0);
+  const rightArm = sitting ? waist + (pose === 'sit2' ? 1 : 2) : waist - 4 + (pose === 'walk2' ? -1 : 0);
+
+  if (!sitting) round(6, 29, 12, 2, 'rgba(15,23,42,0.24)');
+
+  if (skin === 'spongebob') {
+    const yellow = '#f5d85c';
+    const shade = '#c39b35';
+    const shirt = '#fff8e7';
+    const brown = '#80522f';
+    const ink = '#253044';
+    const headX = profile ? 6 : 4;
+    const headW = profile ? 13 : 16;
+
+    // Socks, shiny shoes, and animated arms.
+    for (const [x, y] of [[8, leftFoot], [13, rightFoot]]) {
+      rect(x + 1, y - 3, 2, 2, yellow);
+      rect(x, y - 1, 3, 2, shirt);
+      rect(x, y, 3, 1, '#60a5fa');
+      round(x - (profile ? 1 : 0), y + 1, 4, 3, ink);
+      rect(x, y + 1, 2, 1, '#64748b');
+    }
+    if (pose === 'wave' || pose === 'dance1') {
+      rect(3, top + 8, 2, 6, shade);
+      round(2, top + 6, 3, 3, yellow);
+    } else {
+      round(3, leftArm, 3, 5, yellow);
+      rect(3, leftArm, 3, 2, shirt);
+    }
+    if (!profile) {
+      round(18, rightArm, 3, 5, yellow);
+      rect(18, rightArm, 3, 2, shirt);
+    }
+
+    // The sponge's rounded square silhouette, porous texture, and square pants.
+    round(headX, top, headW, 16, shade);
+    round(headX + 1, top + 1, headW - 2, 14, yellow);
+    rect(headX + 2, top + 1, headW - 4, 2, '#ffeaa0');
+    rect(headX + headW - 3, top + 4, 1, 10, '#e1bb42');
+    for (const [x, y] of [[headX + 1, top + 3], [headX + headW - 3, top + 5], [headX + 2, top + 11], [headX + headW - 4, top + 13]]) {
+      rect(x, y, 2, 2, '#d9b342');
+    }
+    round(headX + 1, waist - 1, headW - 2, 4, shirt);
+    round(headX + 1, waist + 2, headW - 2, 4, brown);
+    rect(headX + 2, waist + 2, headW - 4, 1, '#4e3527');
+    if (!back) {
+      const tieX = profile ? 8 : 11;
+      rect(tieX, waist, 2, 3, '#d64545');
+      rect(tieX - 1, waist + 2, 4, 1, '#b92f35');
+    }
+
+    if (!back) {
+      const eyes = profile ? [7] : [6, 12];
+      for (const x of eyes) {
+        round(x, top + 4, 6, 6, '#d4ae49');
+        round(x, top + 4, 5, 6, '#fffdf5');
+        const irisX = x + (profile ? 0 : 1);
+        round(irisX, top + 5, 4, 4, '#549de0');
+        rect(irisX + 1, top + 6, 2, 2, '#293852');
+        rect(irisX, top + 6, 1, 1, '#a7ddfa');
+        rect(x + 1, top + 3, 1, 1, '#a77e31');
+        rect(x + 3, top + 3, 1, 1, '#a77e31');
+      }
+      if (profile) {
+        round(5, top + 9, 3, 2, '#fce38a');
+        rect(7, top + 12, 1, 1, '#a66a31');
+        rect(8, top + 13, 3, 1, '#a66a31');
+        rect(8, top + 12, 1, 1, '#fffaf0');
+        rect(10, top + 11, 2, 1, '#eda47c');
+      } else {
+        round(11, top + 9, 2, 2, '#fce38a');
+        rect(8, top + 12, 1, 1, '#a66a31');
+        rect(15, top + 12, 1, 1, '#a66a31');
+        rect(9, top + 13, 6, 1, '#a66a31');
+        rect(10, top + 12, 2, 1, '#fffaf0');
+        rect(13, top + 12, 2, 1, '#fffaf0');
+        rect(6, top + 11, 2, 1, '#eda47c');
+        rect(16, top + 11, 2, 1, '#eda47c');
+      }
+    }
+  } else {
+    const pink = '#f5a0ab';
+    const shade = '#bb637e';
+    const light = '#ffc1c6';
+    const green = '#91d653';
+    const purple = '#a76bc5';
+    const ink = '#352c47';
+
+    // Starfish toes and broad arms, with the same step and wave timings as the avatars.
+    round(7, leftFoot - 2, 5, 5, shade);
+    round(8, leftFoot - 2, 4, 4, pink);
+    round(12, rightFoot - 2, 5, 5, shade);
+    round(12, rightFoot - 2, 4, 4, pink);
+    if (pose === 'wave' || pose === 'dance1') {
+      round(3, top + 7, 4, 7, shade);
+      rect(4, top + 7, 2, 6, pink);
+    } else {
+      round(2, leftArm, 7, 4, shade);
+      rect(3, leftArm, 5, 3, pink);
+      rect(2, leftArm + 1, 1, 2, light);
+    }
+    if (!profile) {
+      round(15, rightArm, 7, 4, shade);
+      rect(16, rightArm, 5, 3, pink);
+    }
+
+    // A pointed head with a broad, rounded starfish body.
+    const widths = [2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14, 16, 16, 16, 16, 14];
+    for (let row = 0; row < widths.length; row++) {
+      const width = profile ? Math.max(2, widths[row] - 2) : widths[row];
+      const x = 12 - width / 2;
+      rect(x, top + row, width, 1, shade);
+      if (width > 2) rect(x + 1, top + row, width - 2, 1, row < 5 ? light : pink);
+    }
+    const shortsX = profile ? 7 : 5;
+    const shortsWidth = profile ? 10 : 14;
+    const shortsTop = waist + 1;
+    // A curved waistband and two shorter cuffs leave the round belly and feet visible.
+    round(shortsX, shortsTop, shortsWidth, 5, '#579b42');
+    round(shortsX + 1, shortsTop, shortsWidth - 2, 4, green);
+    rect(shortsX + 2, shortsTop, shortsWidth - 4, 1, '#b9e879');
+    round(shortsX + 1, shortsTop + 3, shortsWidth / 2 - 1, 3, green);
+    round(shortsX + shortsWidth / 2, shortsTop + 3, shortsWidth / 2 - 1, 3, green);
+    rect(shortsX + shortsWidth / 2 - 1, shortsTop + 4, 1, 2, '#579b42');
+    // Small lavender flowers on the swim trunks.
+    const flowerX = shortsX + 2;
+    rect(flowerX + 1, shortsTop + 1, 1, 3, purple);
+    rect(flowerX, shortsTop + 2, 3, 1, purple);
+    rect(shortsX + shortsWidth - 4, shortsTop + 2, 2, 2, purple);
+
+    if (!back) {
+      const eyes = profile ? [8] : [8, 12];
+      for (const x of eyes) {
+        round(x, top + 9, 4, 5, '#fffaf3');
+        rect(x + 1, top + 11, 1, 2, ink);
+        rect(x + 1, top + 8, 2, 1, shade);
+      }
+      if (profile) {
+        rect(8, top + 13, 3, 1, ink);
+        rect(9, top + 14, 2, 1, '#dc627e');
+      } else {
+        rect(10, top + 13, 4, 1, ink);
+        rect(11, top + 14, 2, 1, '#dc627e');
+        rect(7, top + 13, 2, 1, '#eb8497');
+        rect(15, top + 13, 2, 1, '#eb8497');
+      }
+    }
+  }
+  return s;
+}
+
 function drawAvatarFrame(
   cfg: AvatarConfig,
   dir: Direction,
   pose: AvatarPose
 ): SpriteSurface {
+  if (cfg.skin === 'spongebob' || cfg.skin === 'patrick_star') {
+    return drawCartoonSkinFrame(cfg.skin, dir, pose);
+  }
   if (cfg.skin && cfg.skin !== 'none') {
     return drawSuperheroSkinFrame(cfg.skin, dir, pose);
   }

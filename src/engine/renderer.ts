@@ -32,6 +32,8 @@ import {
   getWallFaceBridgeMask,
 } from './mapEditorUtils';
 import { getAutoWallSprite, getChairSpritePair, getOfficeSpriteAtlas } from './officeSprites';
+import { getOfficePetSpriteSet } from './officePetSprite';
+import { getRoamingPetPose } from './roamingPet';
 import { getChairSeatAnchor, type Particle, type SimPlayer } from './simulation';
 import { createSurface, get2DContext, type SpriteSurface } from './spriteCompiler';
 import {
@@ -205,6 +207,26 @@ function drawAvatarBillboard(
     const hy = dy + Math.round(17 * spriteScale);
     ctx.drawImage(heldSpr as CanvasImageSource, hx, hy, heldSz, heldSz);
   }
+}
+
+function drawPetBillboard(
+  ctx: CanvasRenderingContext2D,
+  sprite: SpriteSurface,
+  footX: number,
+  footY: number,
+  scale: number,
+  bob: number
+): void {
+  ctx.save();
+  ctx.translate(Math.round(footX), Math.round(footY));
+  ctx.fillStyle = 'rgba(15,23,42,0.24)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 11 * scale, 4 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.imageSmoothingEnabled = false;
+  const size = Math.round(30 * scale);
+  ctx.drawImage(sprite as CanvasImageSource, -Math.floor(size / 2), -size - Math.round(bob * scale), size, size);
+  ctx.restore();
 }
 
 function drawCombatSlashAtScreen(
@@ -1175,6 +1197,8 @@ function renderClassic2D(
         const { seat, back } = getChairSpritePair(atlas, '#3b82f6', pDir);
         ctx.drawImage(seat as CanvasImageSource, px, py);
         ctx.drawImage(back as CanvasImageSource, px, py);
+      } else if (pType === 'spark_pet') {
+        drawPetBillboard(ctx, getOfficePetSpriteSet().frames[`${pDir}_idle`], px + pw / 2, py + ph / 2, 1, 0);
       } else {
         const spr = atlas.furniture[pType];
         if (spr) {
@@ -1215,6 +1239,19 @@ function renderClassic2D(
 
   for (const item of layout.furniture) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
+
+    if (item.type === 'spark_pet') {
+      const pose = editorPreview?.active ? { item, bob: 0, pose: 'idle' as const } : getRoamingPetPose(layout, item, Date.now());
+      const petX = (pose.item.x + 0.5) * TILE_SIZE;
+      const petY = (pose.item.y + 0.5) * TILE_SIZE;
+      const sprite = getOfficePetSpriteSet().frames[`${pose.item.dir ?? 'down'}_${pose.pose}`];
+      entities.push({
+        sortY: petY,
+        subLayer: 2,
+        draw: (c) => drawPetBillboard(c, sprite, petX, petY, 1, pose.bob),
+      });
+      continue;
+    }
 
     if (item.type === 'chair') {
       const chairDir: Direction = item.dir ?? 'up';
@@ -1763,6 +1800,21 @@ function renderDiorama25D(
 
   for (const item of layout.furniture) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
+
+    if (item.type === 'spark_pet') {
+      const pose = input.editorPreview?.active ? { item, bob: 0, pose: 'idle' as const } : getRoamingPetPose(layout, item, Date.now());
+      const petX = (pose.item.x + 0.5) * TILE_SIZE;
+      const petY = (pose.item.y + 0.5) * TILE_SIZE;
+      const screen = projectWorld(petX, petY, 0, camera, width, height);
+      const screenDir = projectDirToScreen(pose.item.dir ?? 'down', camera.yaw);
+      const sprite = getOfficePetSpriteSet().frames[`${screenDir}_${pose.pose}`];
+      stackItems.push({
+        depth: floorDepth(petX, petY),
+        subLayer: 2,
+        draw: () => drawPetBillboard(ctx, sprite, screen.sx, screen.sy, zoom, pose.bob),
+      });
+      continue;
+    }
 
     const wx = (item.x + item.w / 2) * TILE_SIZE;
     const wy = (item.y + item.h / 2) * TILE_SIZE;
