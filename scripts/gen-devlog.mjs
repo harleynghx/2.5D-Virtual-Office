@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const NO_FETCH = process.argv.includes('--no-fetch');
-const MERGED_LIMIT = 30;
+const MAX_TITLE_LEN = 72;
 const RECORD_SEP = '\x1e';
 const FIELD_SEP = '\x1f';
 
@@ -161,17 +161,26 @@ function extractBodyBullets(body) {
     .filter(Boolean);
 }
 
+function truncateTitle(subject, maxLen = MAX_TITLE_LEN) {
+  const clean = subject.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
 function renderCommitSection(commit, info, githubBase, branches = null) {
-  const headingParts = [
+  const metaParts = [
     commit.date,
     formatCommitHash(commit.shortHash, commit.fullHash, githubBase),
-    commit.author,
+    `**${commit.author}**`,
   ];
-  if (info.bumpedVersion) headingParts.push(`\`${info.bumpedVersion}\``);
-  if (info.tags.length > 0) headingParts.push(info.tags.map((t) => `\`${t}\``).join(' '));
+  if (info.bumpedVersion) metaParts.push(`\`${info.bumpedVersion}\``);
+  if (info.tags.length > 0) metaParts.push(info.tags.map((t) => `\`${t}\``).join(' '));
 
-  const lines = [`### ${headingParts.join(' · ')}`];
-  lines.push(`- **Title:** ${commit.subject}`);
+  const lines = [
+    `### ${truncateTitle(commit.subject)}`,
+    metaParts.join(' · '),
+    '',
+  ];
   if (branches && branches.length > 0) {
     lines.push(`- **Branches:** ${branches.map((b) => `\`${b}\``).join(', ')}`);
   }
@@ -234,7 +243,7 @@ function main() {
   const pendingEntries = [...pendingMap.values()].sort(
     (a, b) => b.commit.timestamp - a.commit.timestamp
   );
-  const mergedCommits = parseCommits(['origin/main', '-n', String(MERGED_LIMIT)]);
+  const mergedCommits = parseCommits(['origin/main']);
 
   const generatedAt = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
   const out = [];
@@ -277,7 +286,7 @@ function main() {
   }
 
   // Merged section
-  out.push(`## Merged on \`main\` (Latest ${MERGED_LIMIT})`);
+  out.push(`## Merged on \`main\` (${mergedCommits.length} commits)`);
   out.push('');
   for (const c of mergedCommits) {
     const info = inspectCommit(c.fullHash);
