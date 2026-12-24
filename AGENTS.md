@@ -28,8 +28,8 @@ Note: Local Demo Mode runs zero-config without Supabase credentials using `Broad
   - Never let `channel.send()` fall back to HTTP REST when disconnected — always route through `sendBroadcast()` (checks `state === 'joined'`).
   - Keep Postgres strictly cold-path (office layout, desks, chat, dart scores, whiteboard strokes capped at 500). Never write movement, HP, regen, or combat ticks to Postgres.
 
-## Patch Notes (`src/data/changelog.ts` — Owner Only)
-- **Collaborators:** Do **not** edit `src/data/changelog.ts` or bump `CURRENT_VERSION` in feature PRs (avoids version collisions and merge conflicts across parallel PRs). Write clear plain-English bullet points in your commit body / PR description instead.
+## Patch Notes (`src/data/changelog.ts` — STRICT Owner-Only Rule)
+- **Collaborators (STRICT — DO NOT TOUCH):** **NEVER** edit `src/data/changelog.ts` or bump `CURRENT_VERSION` in feature branches or PRs. Only the repo owner (`harleynghx`) edits `src/data/changelog.ts`. Instead, write 2–5 plain-English bullet points in your commit message body and PR description.
 - **Repo owner (`harleynghx`):** After reviewing/merging PRs (use `make devlog` to see all changes), update `src/data/changelog.ts` once before promoting to `main`:
   1. Bump `CURRENT_VERSION` (`v1.x.y`: patch for fixes, minor for features).
   2. Prepend a new entry at the top of `CHANGELOG`:
@@ -76,4 +76,4 @@ After every push (and in every commit message body / PR description), write **bu
 ## Boundaries
 - **Always:** Keep changes scoped to the task, run `make check`, maintain Supabase + Local Demo parity, write clear plain-English bullet points summarizing what changed on every push (leave `src/data/changelog.ts` updates for the owner).
 - **Ask First:** Adding npm packages, editing `supabase/schema.sql` / RLS / RPCs, editing `vercel.json`, or modifying live DB/deployment config.
-- **Never:** Stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, `DEVLOG.md`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main`.
+- **Never:** Edit `src/data/changelog.ts` or bump `CURRENT_VERSION` as a collaborator (strictly owner-only); stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, `DEVLOG.md`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main`.
