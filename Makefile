@@ -1,4 +1,4 @@
-.PHONY: help install dev dev-host typecheck build check preview clean status sync pull backup promote deploy
+.PHONY: help install dev dev-host typecheck build check preview clean status sync pull promote deploy
 
 .DEFAULT_GOAL := help
 
@@ -13,12 +13,11 @@ help:
 	@echo "  make check      Run typecheck and build (pre-PR check)"
 	@echo "  make preview    Preview production dist/ locally"
 	@echo "  make clean      Remove dist/ and tsconfig.tsbuildinfo"
-	@echo "  --- Git Branch Workflow (main / dev / backup) ---"
+	@echo "  --- Git Branch Workflow (main / dev) ---"
 	@echo "  make status     Show git branch status and last 5 commits"
 	@echo "  make sync       Fetch origin (prune) and list tracking branches"
 	@echo "  make pull       Fast-forward pull current branch"
-	@echo "  make backup     Snapshot origin/main to backup and push"
-	@echo "  make promote    Check, backup main, merge origin/dev into main, push"
+	@echo "  make promote    Check, merge origin/dev into main, push"
 	@echo "  --- Deploy ---"
 	@echo "  make deploy     Run check and deploy to Vercel production"
 
@@ -56,12 +55,8 @@ sync:
 pull:
 	git pull --ff-only
 
-backup:
-	git fetch origin && git branch -f backup origin/main && git push origin backup
-
 promote: check
-	git checkout -- tsconfig.tsbuildinfo
-	git fetch origin && git branch -f backup origin/main && git checkout main && git pull --ff-only origin main && git merge origin/dev && git push origin main backup
+	git fetch origin && git checkout main && git pull --ff-only origin main && git merge origin/dev && git push origin main
 
 deploy: check
 	npx vercel --prod

@@ -51,15 +51,15 @@ Every user-facing feature, fix, or improvement **must** update `src/data/changel
 - **Shared furniture catalog:** `src/components/MapEditorStudio.tsx` reuses `FURNITURE_CHOICES` exported from `src/components/AdminLayoutPanel.tsx` — add new furniture there once.
 - **3-tier RBAC (`owner` / `admin` / `member`):** Enforced server-side via Postgres RLS and `SECURITY DEFINER` RPCs in `supabase/schema.sql`. Never trust client-supplied roles or put invite codes/secrets in `VITE_*` env vars.
 
-## Git Branch Workflow (`main` / `dev` / `backup`)
+## Git Branch Workflow (`main` / `dev`)
 - `main`: production branch (owner merges and deploys).
 - `dev`: shared integration branch for testing collaborator PRs.
-- `backup`: last known-good snapshot of `main`.
+- Rollbacks use `git revert` or Vercel Instant Rollback.
 - Workflow for collaborators:
   1. Branch from `dev` (`git checkout dev && git pull && git checkout -b feat/short-name`).
   2. Run `make check` (`npx tsc --noEmit && npm run build`) — must exit `0`.
   3. Update `src/data/changelog.ts` for user-facing changes.
-  4. Open a PR targeting **`dev`** (never push directly to `main` or `backup`).
+  4. Open a PR targeting **`dev`** (never push directly to `main`).
   5. If you edit `supabase/schema.sql`, explicitly list the SQL/RPC changes in the PR description so the owner can apply them to live Supabase.
 
 ### Push & Commit Summary Rule
@@ -74,4 +74,4 @@ After every push (and in every commit message body / PR description), write **bu
 ## Boundaries
 - **Always:** Keep changes scoped to the task, run `make check`, update `src/data/changelog.ts` for user-facing changes, maintain Supabase + Local Demo parity, write clear plain-English bullet points summarizing what changed on every push.
 - **Ask First:** Adding npm packages, editing `supabase/schema.sql` / RLS / RPCs, editing `vercel.json`, or modifying live DB/deployment config.
-- **Never:** Stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main` or `backup`.
+- **Never:** Stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main`.
