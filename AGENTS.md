@@ -62,7 +62,16 @@ Every user-facing feature, fix, or improvement **must** update `src/data/changel
   4. Open a PR targeting **`dev`** (never push directly to `main` or `backup`).
   5. If you edit `supabase/schema.sql`, explicitly list the SQL/RPC changes in the PR description so the owner can apply them to live Supabase.
 
+### Push & Commit Summary Rule
+After every push (and in every commit message body / PR description), write **bullet points** explaining what was added, changed, or fixed:
+- Use **simple, plain English** — not too long, not too short (2–5 bullets, about one clear sentence each).
+- Focus on what teammates will actually notice; avoid heavy code jargon or giant paragraphs.
+- Example:
+  - Added a new coffee break emote that players can trigger with key `3`.
+  - Fixed teammates disappearing briefly when switching browser tabs.
+  - Updated patch notes to `v1.16.3`.
+
 ## Boundaries
-- **Always:** Keep changes scoped to the task, run `make check`, update `src/data/changelog.ts` for user-facing changes, maintain Supabase + Local Demo parity.
+- **Always:** Keep changes scoped to the task, run `make check`, update `src/data/changelog.ts` for user-facing changes, maintain Supabase + Local Demo parity, write clear plain-English bullet points summarizing what changed on every push.
 - **Ask First:** Adding npm packages, editing `supabase/schema.sql` / RLS / RPCs, editing `vercel.json`, or modifying live DB/deployment config.
 - **Never:** Stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main` or `backup`.
