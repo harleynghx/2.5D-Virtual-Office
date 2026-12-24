@@ -34,6 +34,7 @@ export type FurnitureType =
   | 'shelf'
   | 'cabinet'
   | 'plant'
+  | 'spark_pet'
   | 'whiteboard'
   | 'jukebox'
   | 'ping_pong'

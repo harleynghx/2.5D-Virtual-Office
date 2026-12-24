@@ -31,7 +31,9 @@ export type AvatarSkin =
   | 'darth_vader'
   | 'luke_skywalker'
   | 'yoda'
-  | 'stormtrooper';
+  | 'stormtrooper'
+  | 'spongebob'
+  | 'patrick_star';
 
 export interface AvatarConfig {
   skinColor: string;
@@ -127,6 +129,18 @@ export const AVATAR_SKIN_META: Record<
     shortLabel: 'Trooper',
     badgeBg: 'rgba(226,232,240,0.22)',
     textColor: '#f1f5f9',
+  },
+  spongebob: {
+    label: 'SpongeBob',
+    shortLabel: 'SpongeBob',
+    badgeBg: 'rgba(234,179,8,0.22)',
+    textColor: '#fde68a',
+  },
+  patrick_star: {
+    label: 'Patrick Star',
+    shortLabel: 'Patrick',
+    badgeBg: 'rgba(236,72,153,0.22)',
+    textColor: '#fbcfe8',
   },
 };
 

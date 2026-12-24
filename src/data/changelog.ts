@@ -12,9 +12,57 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.16.2';
+export const CURRENT_VERSION = 'v1.18.2';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.18.2',
+    date: '2026-12-24',
+    title: 'Restore Office Editing and Skin Management',
+    changes: [
+      {
+        tag: 'FIX',
+        text: 'Restored owner-managed skin assignment and independent desk and chair placement while retaining Pikachu and the new cartoon avatar skins.',
+      },
+    ],
+  },
+  {
+    version: 'v1.18.1',
+    date: '2026-12-23',
+    title: 'SpongeBob Avatar Expression',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Enlarged SpongeBob’s blue irises and dark pupils for a friendlier chibi face in every viewing direction.',
+      },
+    ],
+  },
+  {
+    version: 'v1.18.0',
+    date: '2026-12-23',
+    title: 'SpongeBob & Patrick Star Avatars',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added procedurally drawn SpongeBob and Patrick Star skins with directional idle, walking, sitting, dancing, and waving frames in both 2D and 2.5D.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Both new character skins use regular fist combat, like the default avatar.',
+      },
+    ],
+  },
+  {
+    version: 'v1.17.0',
+    date: '2026-12-23',
+    title: 'Directional Office Pet',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added a procedural Pikachu office pet with four-direction walking animations that explores connected walkable areas in both camera modes.',
+      },
+    ],
+  },
   {
     version: 'v1.16.2',
     date: '2026-12-22',
