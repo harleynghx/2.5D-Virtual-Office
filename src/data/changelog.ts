@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.19.0';
+export const CURRENT_VERSION = 'v1.20.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.20.0',
+    date: '2026-12-24',
+    title: 'Respawn Button & Refined Atrium Tree Bench',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added a RESPAWN button in the bottom toolbar to safely teleport back to the office spawn point if stuck, recenter the camera, and sync your position to teammates.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Resized the Atrium Tree Bench centerpiece to a cleaner 3×3 footprint and smoothed its concrete, walnut wood, foliage, and black mesh funnel textures in both 2D and 2.5D.',
+      },
+    ],
+  },
   {
     version: 'v1.19.0',
     date: '2026-12-24',

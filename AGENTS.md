@@ -38,6 +38,23 @@ Note: Local Demo Mode runs zero-config without Supabase credentials using `Broad
      - `title`: short summary
      - `changes`: list of `{ tag: 'NEW' | 'FIX' | 'IMPROVED', text: '...' }`
 
+## Dev Log (`DEVLOG.md` — Mandatory on Every Push)
+Before every commit and push, **every coding agent** (collaborators and owner) **must** prepend a new entry at the top of `## Pending (Not on \`main\` yet)` in `DEVLOG.md` (replace the `- None ...` placeholder if present):
+```markdown
+### <Short title (max 72 chars)>
+YYYY-MM-DD HH:MM · `<branch>` · **<Contributor Name>** · `[SQL]` *(only include tags that apply: `[SQL]`, `[DEPS]`, `[VERCEL]`)*
+
+- **Summary:**
+  - <Plain-English bullet 1 (1 clear sentence)>
+  - <Plain-English bullet 2 (1 clear sentence)>
+- **Supabase SQL touched:** None *(or exact file paths under `supabase/`)*
+```
+- Write **2–5 bullets** in simple, plain English — not too long, not too short.
+- Always include exact local date & time (`YYYY-MM-DD HH:MM`) so the owner can easily merge conflicts chronologically.
+- Copy the same bullets into your commit message body and PR description.
+- **Do NOT edit `src/data/changelog.ts`** or bump `CURRENT_VERSION` — only log your changes in `DEVLOG.md` (patch notes are strictly owner-only).
+- After merging PRs into `main`, the repo owner runs `make devlog` to stamp clickable commit hashes and move merged entries down into `## Merged on \`main\``.
+
 ## Architecture & Conventions
 - **Clean-room & 100% procedural:** Zero external binary assets (no PNG/SVG sprite sheets, icon packs, or audio files) and zero AI agents/integrations inside the app.
   - Sprites/voxels: `src/engine/avatarSprites.ts`, `src/engine/officeSprites.ts`, `src/engine/voxelStacks.ts`
@@ -60,7 +77,7 @@ Note: Local Demo Mode runs zero-config without Supabase credentials using `Broad
 - Workflow for collaborators:
   1. Branch from `dev` (`git checkout dev && git pull && git checkout -b feat/short-name`).
   2. Run `make check` (`npx tsc --noEmit && npm run build`) — must exit `0`.
-  3. Write 2–5 plain-English bullet points in your commit message body / PR description (leave `src/data/changelog.ts` for the owner to update after merge).
+  3. Prepend your change entry under `## Pending (Not on main yet)` in `DEVLOG.md` (with timestamp, contributor, and 2–5 plain-English bullets) and include the same bullets in your commit message body / PR description. Never edit `src/data/changelog.ts`.
   4. Open a PR targeting **`dev`** (never push directly to `main`).
   5. If you edit `supabase/schema.sql`, explicitly list the SQL/RPC changes in the PR description so the owner can apply them to live Supabase.
 
@@ -74,6 +91,6 @@ After every push (and in every commit message body / PR description), write **bu
   - Added a short SQL migration so the new emote saves to Supabase.
 
 ## Boundaries
-- **Always:** Keep changes scoped to the task, run `make check`, maintain Supabase + Local Demo parity, write clear plain-English bullet points summarizing what changed on every push (leave `src/data/changelog.ts` updates for the owner).
+- **Always:** Keep changes scoped to the task, run `make check`, maintain Supabase + Local Demo parity, prepend a plain-English entry to `DEVLOG.md` on every push, and write clear plain-English bullet points summarizing what changed in your commit/PR (leave `src/data/changelog.ts` updates for the owner).
 - **Ask First:** Adding npm packages, editing `supabase/schema.sql` / RLS / RPCs, editing `vercel.json`, or modifying live DB/deployment config.
-- **Never:** Edit `src/data/changelog.ts` or bump `CURRENT_VERSION` as a collaborator (strictly owner-only); stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, `DEVLOG.md`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main`.
+- **Never:** Edit `src/data/changelog.ts` or bump `CURRENT_VERSION` as a collaborator (strictly owner-only); stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main`.

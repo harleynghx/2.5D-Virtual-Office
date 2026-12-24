@@ -970,6 +970,10 @@ export const App: React.FC = () => {
               }
             : undefined
         }
+        onRespawn={() => {
+          canvasHandleRef.current?.respawnLocal();
+          showToast('Respawned at office spawn');
+        }}
         unreadChat={unreadChat}
         onOpenChat={() => {
           setSidebarOpen(true);

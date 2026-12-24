@@ -7,4 +7,3 @@ dist-ssr
 .DS_Store
 .vercel
 tsconfig.tsbuildinfo
-DEVLOG.md

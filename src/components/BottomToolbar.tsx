@@ -14,6 +14,7 @@ import {
   IconEdit,
   IconMoon,
   IconMusic,
+  IconRespawn,
   IconShield,
   IconSoundOff,
   IconSoundOn,
@@ -42,6 +43,7 @@ interface BottomToolbarProps {
   onOpenRoleManager: () => void;
   demoMode: boolean;
   onToggleDemoRole?: () => void;
+  onRespawn: () => void;
   unreadChat: number;
   onOpenChat: () => void;
 }
@@ -67,6 +69,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onOpenRoleManager,
   demoMode,
   onToggleDemoRole,
+  onRespawn,
   unreadChat,
   onOpenChat,
 }) => {
@@ -255,6 +258,16 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             ROLE: {userRole.toUpperCase()}
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={onRespawn}
+          className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2.5 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          title="Respawn at office spawn point (unstuck)"
+        >
+          <IconRespawn className="w-3.5 h-3.5 text-emerald-300" />
+          <span className="hidden sm:inline">RESPAWN</span>
+        </button>
 
         <button
           type="button"

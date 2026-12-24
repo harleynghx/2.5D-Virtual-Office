@@ -250,8 +250,7 @@ function main() {
 
   out.push('# Dev Log — 2.5D Virtual Office');
   out.push('');
-  out.push(`> Auto-generated on **${generatedAt}** · Run \`make devlog\` or \`npm run devlog\` to refresh.`);
-  out.push('> Local-only file (gitignored) — zero merge conflicts. Commits automatically move from **Pending** to **Merged on `main`** after merge.');
+  out.push(`> Updated on **${generatedAt}** · Collaborator agents prepend new entries under **Pending** before pushing. Repo owner runs \`make devlog\` after merging to stamp commit hashes and move merged entries to **Merged on \`main\`**.`);
   out.push('');
 
   // Remote branches table

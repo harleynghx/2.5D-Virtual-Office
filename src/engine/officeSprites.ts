@@ -1033,45 +1033,55 @@ function buildFurniture(): Record<string, SpriteSurface> {
     return s;
   })();
 
-  // Atrium Tree Bench centerpiece (128x192, 4x4 tile footprint + 64px overhead headroom)
+  // Atrium Tree Bench centerpiece (96x144, 3x3 tile footprint + 48px overhead headroom)
   map.atrium_tree = (() => {
-    const s = createSurface(128, 192);
+    const s = createSurface(96, 144);
     const ctx = get2DContext(s);
-    const cx = 64;
-    const benchCy = 146;
+    const cx = 48;
+    const benchCy = 109;
 
-    // Deterministic marbled walnut wood-grain helper
-    const walnutSwirl = (x: number, y: number, phase = 0): string => {
-      const v =
-        Math.sin((x * 0.24 + y * 0.08 + phase) + Math.sin(y * 0.31 + phase) * 1.6) * 0.5 +
-        Math.sin((x * 0.09 - y * 0.28 + phase * 1.3)) * 0.35 +
-        Math.cos((x * 0.42 + y * 0.19) * 0.8) * 0.15;
-      if (v > 0.55) return '#cca074';
-      if (v > 0.22) return '#b28157';
-      if (v > -0.15) return '#8f613f';
-      if (v > -0.48) return '#6b462b';
-      return '#5a3921';
-    };
-
-    const drawMarbledEllipse = (
+    // Smooth walnut ellipse with soft linear gradient + gentle curved grain ribbons
+    const drawSmoothWalnutEllipse = (
       ex: number,
       ey: number,
       rx: number,
       ry: number,
       phase = 0
     ) => {
-      const rx2 = rx * rx;
-      const ry2 = ry * ry;
-      for (let py = Math.floor(ey - ry); py <= Math.ceil(ey + ry); py++) {
-        for (let px = Math.floor(ex - rx); px <= Math.ceil(ex + rx); px++) {
-          const dx = px - ex;
-          const dy = py - ey;
-          if ((dx * dx) / rx2 + (dy * dy) / ry2 <= 1) {
-            ctx.fillStyle = walnutSwirl(px, py, phase);
-            ctx.fillRect(px, py, 1, 1);
-          }
-        }
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
+      ctx.clip();
+
+      const grad = ctx.createLinearGradient(ex - rx, ey - ry * 0.4, ex + rx, ey + ry * 0.6);
+      grad.addColorStop(0, '#70482b');
+      grad.addColorStop(0.28, '#966844');
+      grad.addColorStop(0.55, '#b5875f');
+      grad.addColorStop(0.78, '#8d5e3c');
+      grad.addColorStop(1, '#684226');
+      ctx.fillStyle = grad;
+      ctx.fillRect(ex - rx, ey - ry, rx * 2, ry * 2);
+
+      // Soft low-contrast wood grain ribbons
+      ctx.lineCap = 'round';
+      for (let i = -2; i <= 2; i++) {
+        const yOff = ey + i * (ry * 0.34);
+        const wave = Math.sin(phase + i * 1.1) * (ry * 0.22);
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(68, 38, 18, 0.20)' : 'rgba(232, 195, 152, 0.18)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(ex - rx - 2, yOff + wave);
+        ctx.bezierCurveTo(
+          ex - rx * 0.35,
+          yOff - wave * 0.9,
+          ex + rx * 0.35,
+          yOff + wave * 1.1,
+          ex + rx + 2,
+          yOff - wave * 0.5
+        );
+        ctx.stroke();
       }
+      ctx.restore();
     };
 
     const drawStool = (
@@ -1082,242 +1092,263 @@ function buildFurniture(): Record<string, SpriteSurface> {
       phase: number
     ) => {
       // Soft shadow beneath stool
-      ctx.fillStyle = 'rgba(15,23,42,0.22)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
       ctx.beginPath();
-      ctx.ellipse(sx, sy + 12, 12, 6, 0, 0, Math.PI * 2);
+      ctx.ellipse(sx, sy + 9, 9, 4.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Curved black tubular steel L-arm connecting bench underside to stool center
-      const elbowY = sy + 10;
-      ctx.strokeStyle = '#14181e';
-      ctx.lineWidth = 4;
+      // Sleek matte-black steel L-arm connecting bench underside to stool center
+      const elbowY = sy + 7.5;
+      ctx.strokeStyle = '#151920';
+      ctx.lineWidth = 3;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
       ctx.moveTo(armAnchorX, armAnchorY);
       ctx.lineTo(armAnchorX, elbowY);
       ctx.lineTo(sx, elbowY);
-      ctx.lineTo(sx, sy + 2);
+      ctx.lineTo(sx, sy + 1.5);
       ctx.stroke();
 
-      // Subtle steel highlight along arm
-      ctx.strokeStyle = '#333b47';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#343d4a';
+      ctx.lineWidth = 0.85;
       ctx.beginPath();
-      ctx.moveTo(armAnchorX - 1, armAnchorY);
-      ctx.lineTo(armAnchorX - 1, elbowY - 1);
-      ctx.lineTo(sx - 1, elbowY - 1);
-      ctx.lineTo(sx - 1, sy + 2);
+      ctx.moveTo(armAnchorX - 0.7, armAnchorY);
+      ctx.lineTo(armAnchorX - 0.7, elbowY - 0.7);
+      ctx.lineTo(sx - 0.7, elbowY - 0.7);
+      ctx.lineTo(sx - 0.7, sy + 1.5);
       ctx.stroke();
 
-      // Stool wooden rim / underside thickness (3px)
+      // Wooden rim thickness
       ctx.fillStyle = '#4e311d';
       ctx.beginPath();
-      ctx.ellipse(sx, sy + 3, 11, 6.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(sx, sy + 2.4, 8.2, 4.8, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#684228';
       ctx.beginPath();
-      ctx.ellipse(sx, sy + 1.5, 11, 6.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(sx, sy + 1.2, 8.2, 4.8, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Marbled walnut round tabletop/seat
-      drawMarbledEllipse(sx, sy, 11, 6.5, phase);
+      // Smooth walnut seat top
+      drawSmoothWalnutEllipse(sx, sy, 8.2, 4.8, phase);
 
-      // Subtle crisp rim highlight
-      ctx.strokeStyle = 'rgba(235, 204, 168, 0.35)';
-      ctx.lineWidth = 1;
+      // Subtle rim highlight
+      ctx.strokeStyle = 'rgba(235, 204, 168, 0.30)';
+      ctx.lineWidth = 0.8;
       ctx.beginPath();
-      ctx.ellipse(sx, sy, 10.5, 6, 0, Math.PI, Math.PI * 2);
+      ctx.ellipse(sx, sy, 7.9, 4.5, 0, Math.PI, Math.PI * 2);
       ctx.stroke();
     };
 
     // 1. Wide soft ground shadow covering entire bench + 6 stools
-    ctx.fillStyle = 'rgba(15,23,42,0.28)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(cx, 150, 61, 35, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, 113, 46, 26, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(15,23,42,0.16)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
     ctx.beginPath();
-    ctx.ellipse(cx, 153, 56, 31, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, 115, 42, 23, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Two rear cantilevered stools (behind bench)
-    drawStool(20, 129, 36, 138, 0.9);
-    drawStool(108, 129, 92, 138, 2.3);
+    // 2. Rear pair of cantilevered stools
+    drawStool(15, 97, 27, 104, 0.7);
+    drawStool(81, 97, 69, 104, 2.2);
 
-    // 3. Recessed dark concrete plinth beneath circular bench
-    ctx.fillStyle = '#373b40';
+    // 3. Recessed matte concrete plinth beneath circular bench
+    ctx.fillStyle = '#3a3f46';
     ctx.beginPath();
-    ctx.ellipse(cx, 157, 32, 17, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, 117.5, 24, 13, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#4a4f55';
-    ctx.fillRect(cx - 32, 149, 64, 9);
+    ctx.fillStyle = '#4c525a';
+    ctx.fillRect(cx - 24, 111.5, 48, 6.5);
 
-    // 4. Wide circular marbled walnut bench (thickness + marbled top)
+    // 4. Wide circular smooth walnut bench (rx=31, ry=17.5)
     ctx.fillStyle = '#4e311d';
     ctx.beginPath();
-    ctx.ellipse(cx, benchCy + 5, 41, 23, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, benchCy + 4, 31, 17.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#6e482b';
     ctx.beginPath();
-    ctx.ellipse(cx, benchCy + 2, 41, 23, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, benchCy + 1.8, 31, 17.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    drawMarbledEllipse(cx, benchCy, 41, 23, 0.2);
+    drawSmoothWalnutEllipse(cx, benchCy, 31, 17.5, 0.25);
 
-    // Crisp wood edge highlight
-    ctx.strokeStyle = 'rgba(235, 204, 168, 0.32)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(235, 204, 168, 0.28)';
+    ctx.lineWidth = 0.9;
     ctx.beginPath();
-    ctx.ellipse(cx, benchCy, 40.5, 22.5, 0, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.ellipse(cx, benchCy, 30.6, 17.1, 0, Math.PI * 0.95, Math.PI * 2.05);
     ctx.stroke();
 
-    // 5. Four front/side cantilevered round stools
-    drawStool(14, 144, 28, 152, 3.4);
-    drawStool(114, 144, 100, 152, 4.7);
-    drawStool(46, 166, 51, 160, 1.5);
-    drawStool(82, 166, 77, 160, 5.2);
+    // 5. Side & front pairs of cantilevered stools
+    drawStool(11, 108, 21, 114, 3.3);
+    drawStool(85, 108, 75, 114, 4.6);
+    drawStool(34, 125, 38, 120, 1.4);
+    drawStool(62, 125, 58, 120, 5.1);
 
-    // 6. Central smooth grey concrete cylinder planter drum (x=40..88, y=104..144)
-    // Contact shadow on bench top
-    ctx.fillStyle = 'rgba(20, 18, 16, 0.32)';
+    // 6. Smooth matte grey concrete cylinder planter (x=30..66, width=36, y=78..108)
+    // Soft contact shadow on wooden bench
+    ctx.fillStyle = 'rgba(20, 18, 16, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(cx, 144, 26, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, 108, 19.5, 9, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Cylinder body shaded smoothly with subtle concrete mottling
-    for (let px = 40; px <= 88; px++) {
-      const t = (px - 40) / 48; // 0..1 across drum
-      // Lit slightly left-of-center matching photo
-      const lum = Math.sin(t * Math.PI) * 0.65 + (1 - Math.abs(t - 0.36)) * 0.35;
-      let col = '#676d74';
-      if (lum > 0.86) col = '#989ea5';
-      else if (lum > 0.7) col = '#878d94';
-      else if (lum > 0.5) col = '#737980';
-      else col = '#5b6168';
-      const bottomY = Math.round(143 + Math.sqrt(Math.max(0, 1 - ((px - cx) / 24) ** 2)) * 11);
-      ctx.fillStyle = col;
-      ctx.fillRect(px, 105, 1, bottomY - 105);
-    }
-    // Subtle concrete mottling speckles
-    for (let i = 0; i < 65; i++) {
-      const rx = 42 + ((i * 29) % 44);
-      const ry = 108 + ((i * 17) % 34);
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.08)';
-      ctx.fillRect(rx, ry, 2 + (i % 3), 2);
-    }
+    // Cylinder body with smooth horizontal linear gradient
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, 79);
+    ctx.ellipse(cx, 79, 18, 7.2, 0, Math.PI, Math.PI * 2);
+    ctx.lineTo(cx + 18, 107);
+    ctx.ellipse(cx, 107, 18, 8.2, 0, 0, Math.PI);
+    ctx.closePath();
+    const concreteGrad = ctx.createLinearGradient(cx - 18, 79, cx + 18, 79);
+    concreteGrad.addColorStop(0, '#5b6169');
+    concreteGrad.addColorStop(0.22, '#7b8189');
+    concreteGrad.addColorStop(0.4, '#959ba3');
+    concreteGrad.addColorStop(0.72, '#7c828a');
+    concreteGrad.addColorStop(1, '#575d65');
+    ctx.fillStyle = concreteGrad;
+    ctx.fill();
+
+    // Subtle vertical ambient shade just under the planter collar rim
+    const rimShade = ctx.createLinearGradient(cx, 79, cx, 88);
+    rimShade.addColorStop(0, 'rgba(15, 20, 26, 0.26)');
+    rimShade.addColorStop(1, 'rgba(15, 20, 26, 0)');
+    ctx.fillStyle = rimShade;
+    ctx.fillRect(cx - 18, 79, 36, 9);
+    ctx.restore();
+
     // Concrete top lip & dark potting soil
-    ctx.fillStyle = '#676d74';
+    ctx.fillStyle = '#6c727a';
     ctx.beginPath();
-    ctx.ellipse(cx, 105, 24, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, 79, 18, 7.2, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#3b2b1e';
+    ctx.fillStyle = '#3b2c20';
     ctx.beginPath();
-    ctx.ellipse(cx, 105, 21.5, 8.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, 79, 16, 5.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 7. Black metal mesh planter collar (y=96..106)
-    ctx.strokeStyle = '#151920';
-    ctx.lineWidth = 2;
+    // 7. Clean black metal mesh planter collar (y=72..79)
+    ctx.save();
     ctx.beginPath();
-    ctx.ellipse(cx, 105, 24, 9.5, 0, 0, Math.PI);
+    ctx.moveTo(cx - 18, 72);
+    ctx.ellipse(cx, 72, 18, 6.8, 0, Math.PI, 0, true);
+    ctx.lineTo(cx + 18, 79);
+    ctx.ellipse(cx, 79, 18, 7.2, 0, 0, Math.PI);
+    ctx.closePath();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(18, 22, 29, 0.58)';
+    ctx.lineWidth = 0.8;
+    for (let d = -26; d <= 52; d += 4) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 18 + d, 68);
+      ctx.lineTo(cx - 18 + d + 16, 86);
+      ctx.moveTo(cx - 18 + d + 16, 68);
+      ctx.lineTo(cx - 18 + d, 86);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Slender vertical collar posts
+    ctx.strokeStyle = '#151920';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i <= 6; i++) {
+      const a = Math.PI * (i / 6);
+      const px = cx + Math.cos(a) * 17.6;
+      const py = 79 + Math.sin(a) * 7.2;
+      ctx.beginPath();
+      ctx.moveTo(px, py - 7);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+    }
+
+    // Bottom & top collar rims
+    ctx.strokeStyle = '#151920';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(cx, 79, 18, 7.2, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, 72, 18, 6.8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#2d3542';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.ellipse(cx, 71.5, 17.5, 6.4, 0, Math.PI, Math.PI * 2);
     ctx.stroke();
 
-    // Perforated criss-cross diamond mesh around collar front
-    ctx.fillStyle = '#151920';
-    for (let px = 40; px <= 88; px++) {
-      const norm = (px - cx) / 24;
-      const yOff = Math.round(Math.sqrt(Math.max(0, 1 - norm * norm)) * 9.5);
-      for (let dy = 0; dy < 10; dy++) {
-        if ((px + dy) % 4 === 0 || (px - dy + 12) % 4 === 0) {
-          ctx.fillRect(px, 96 + yOff - dy, 1, 1);
-        }
-      }
-    }
-    // Vertical collar posts
-    ctx.fillStyle = '#151920';
-    for (let i = 0; i <= 8; i++) {
-      const a = Math.PI * (i / 8);
-      const px = Math.round(cx + Math.cos(a) * 23.5);
-      const py = Math.round(105 + Math.sin(a) * 9.5);
-      ctx.fillRect(px, py - 10, 2, 11);
-    }
-    // Top rim band of collar
-    ctx.strokeStyle = '#151920';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(cx, 96, 24, 9, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = '#2d3440';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(cx, 95.5, 23.5, 8.5, 0, Math.PI, Math.PI * 2);
-    ctx.stroke();
-
-    // 8. Lush tropical Monstera & philodendron foliage bed (y=80..107, x=24..104)
-    const leafColors = ['#133d20', '#1e5a2f', '#2e7b42', '#489e57', '#70c476'];
+    // 8. Smooth lush tropical foliage bed (y=60..80, x=18..78)
+    const leafColors = ['#164424', '#226134', '#338046', '#4fa15c', '#76c47a'];
     const drawLeaf = (lx: number, ly: number, ang: number, rx: number, ry: number, col: string) => {
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(ang);
-      ctx.fillStyle = col;
+      const lg = ctx.createLinearGradient(-rx, 0, rx, 0);
+      lg.addColorStop(0, '#133d20');
+      lg.addColorStop(0.55, col);
+      lg.addColorStop(1, col);
+      ctx.fillStyle = lg;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#133d20';
-      ctx.fillRect(-rx * 0.7, 0, rx * 1.1, 1);
+      ctx.strokeStyle = 'rgba(15, 45, 24, 0.35)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.65, 0);
+      ctx.lineTo(rx * 0.55, 0);
+      ctx.stroke();
       ctx.restore();
     };
-    // Back dark leaves
+
     const backLeaves: [number, number, number, number, number, number][] = [
-      [40, 91, -0.5, 11, 5, 0],
-      [52, 87, -0.9, 10, 5, 0],
-      [64, 86, 0.2, 12, 5, 0],
-      [78, 88, 0.7, 11, 5, 0],
-      [88, 92, 0.4, 10, 5, 0],
-      [31, 95, -0.25, 10, 4.5, 1],
-      [96, 95, 0.3, 10, 4.5, 1],
+      [30, 68, -0.5, 8.2, 3.8, 0],
+      [39, 65, -0.9, 7.5, 3.8, 0],
+      [48, 64, 0.2, 9, 3.8, 0],
+      [58, 66, 0.7, 8.2, 3.8, 0],
+      [66, 69, 0.4, 7.5, 3.8, 0],
+      [23, 71, -0.25, 7.5, 3.4, 1],
+      [72, 71, 0.3, 7.5, 3.4, 1],
     ];
     for (const [lx, ly, ang, rx, ry, ci] of backLeaves) {
       drawLeaf(lx, ly, ang, rx, ry, leafColors[ci]);
     }
-    // Mid & bright cascading tropical leaves
     const frontLeaves: [number, number, number, number, number, number][] = [
-      [37, 96, -0.35, 11, 5, 2],
-      [48, 94, -0.6, 10, 5.5, 3],
-      [60, 93, -0.1, 9, 5, 2],
-      [71, 94, 0.45, 11, 5.5, 3],
-      [84, 96, 0.25, 11, 5, 2],
-      [28, 99, -0.15, 8.5, 4, 3],
-      [54, 99, 0.2, 9, 4.5, 4],
-      [77, 99, -0.2, 9.5, 4.5, 4],
-      [94, 99, 0.2, 8.5, 4, 3],
-      [43, 99, -0.5, 8, 4, 1],
-      [65, 98, 0.1, 9, 4.5, 3],
-      [48, 89, -0.7, 8, 4, 4],
-      [79, 90, 0.6, 8, 4, 4],
-      [35, 92, -0.8, 7, 3.5, 3],
-      [91, 92, 0.8, 7, 3.5, 3],
+      [28, 72, -0.35, 8.2, 3.8, 2],
+      [36, 70.5, -0.6, 7.5, 4.1, 3],
+      [45, 70, -0.1, 6.8, 3.8, 2],
+      [53, 70.5, 0.45, 8.2, 4.1, 3],
+      [63, 72, 0.25, 8.2, 3.8, 2],
+      [21, 74, -0.15, 6.4, 3, 3],
+      [40.5, 74, 0.2, 6.8, 3.4, 4],
+      [57.5, 74, -0.2, 7.1, 3.4, 4],
+      [70.5, 74, 0.2, 6.4, 3, 3],
+      [32, 74, -0.5, 6, 3, 1],
+      [49, 73.5, 0.1, 6.8, 3.4, 3],
+      [36, 66.5, -0.7, 6, 3, 4],
+      [59, 67.5, 0.6, 6, 3, 4],
+      [26, 69, -0.8, 5.2, 2.6, 3],
+      [68, 69, 0.8, 5.2, 2.6, 3],
     ];
     for (const [lx, ly, ang, rx, ry, ci] of frontLeaves) {
       drawLeaf(lx, ly, ang, rx, ry, leafColors[ci]);
     }
 
-    // Funnel geometry (shared by back half, tree clipping, and front half)
-    const topCy = 20;
-    const topRx = 52;
-    const topRy = 13;
-    const botCy = 73;
-    const botRx = 21;
-    const botRy = 7;
+    // Funnel geometry (3x3 scale)
+    const topCy = 15;
+    const topRx = 39;
+    const topRy = 10;
+    const midY = 35;
+    const midRx = 27.5;
+    const midRy = 7.7;
+    const botCy = 55;
+    const botRx = 16;
+    const botRy = 5.5;
 
-    // 9. Back half of inverted black perforated metal mesh funnel (behind tree)
-    // Overhead skylight wash inside top opening
-    ctx.fillStyle = 'rgba(226, 240, 255, 0.16)';
+    // 9. Back half of inverted black mesh funnel (behind tree)
+    ctx.fillStyle = 'rgba(228, 242, 255, 0.18)';
     ctx.beginPath();
-    ctx.ellipse(cx, topCy, topRx - 2, topRy - 2, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, topCy, topRx - 1.5, topRy - 1.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rear conical silhouette clipped + faint rear diamond mesh
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(cx - topRx, topCy);
@@ -1326,38 +1357,37 @@ function buildFurniture(): Record<string, SpriteSurface> {
     ctx.ellipse(cx, botCy, botRx, botRy, 0, 0, Math.PI, true);
     ctx.closePath();
     ctx.clip();
-    ctx.fillStyle = 'rgba(15, 19, 26, 0.24)';
+    ctx.fillStyle = 'rgba(14, 18, 24, 0.12)';
     ctx.fillRect(cx - topRx, topCy - topRy, topRx * 2, botCy - topCy + topRy * 2);
-    ctx.fillStyle = 'rgba(15, 19, 26, 0.45)';
-    for (let py = topCy - topRy; py <= botCy + botRy; py++) {
-      for (let px = cx - topRx; px <= cx + topRx; px++) {
-        if ((px + py) % 4 === 0 || (px - py + 256) % 4 === 0) {
-          ctx.fillRect(px, py, 1, 1);
-        }
-      }
+    ctx.strokeStyle = 'rgba(18, 22, 29, 0.30)';
+    ctx.lineWidth = 0.85;
+    for (let d = -56; d <= 136; d += 5) {
+      ctx.beginPath();
+      ctx.moveTo(cx - topRx + d, topCy - topRy);
+      ctx.lineTo(cx - topRx + d + 56, botCy + botRy);
+      ctx.moveTo(cx - topRx + d + 56, topCy - topRy);
+      ctx.lineTo(cx - topRx + d, botCy + botRy);
+      ctx.stroke();
     }
     ctx.restore();
 
-    // Back steel ribs (behind tree)
-    ctx.strokeStyle = '#181e26';
-    ctx.lineWidth = 2;
+    // 3 back steel ribs
+    ctx.strokeStyle = '#191f28';
+    ctx.lineWidth = 1.6;
     for (const frac of [-0.62, 0.0, 0.62]) {
       ctx.beginPath();
       ctx.moveTo(cx + frac * topRx, topCy - Math.sqrt(Math.max(0, 1 - frac * frac)) * topRy);
       ctx.lineTo(cx + frac * botRx, botCy - Math.sqrt(Math.max(0, 1 - frac * frac)) * botRy);
       ctx.stroke();
     }
-    // Back arc of mid-height reinforcing ring
-    const midY = 46;
-    const midRx = (topRx + botRx) / 2;
-    const midRy = (topRy + botRy) / 2;
-    ctx.strokeStyle = '#1b212a';
-    ctx.lineWidth = 2;
+    // Back arc of mid reinforcing band
+    ctx.strokeStyle = '#1c222c';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.ellipse(cx, midY, midRx, midRy, 0, Math.PI, Math.PI * 2);
     ctx.stroke();
 
-    // 10. Central branching tree trunk & sunlit leafy canopy (y=18..98)
+    // 10. Smooth branching tree trunk & airy sunlit canopy (y=14..73)
     const drawBranch = (x0: number, y0: number, x1: number, y1: number, width: number, col: string) => {
       ctx.strokeStyle = col;
       ctx.lineWidth = width;
@@ -1367,38 +1397,33 @@ function buildFurniture(): Record<string, SpriteSurface> {
       ctx.lineTo(x1, y1);
       ctx.stroke();
     };
-    // Main slightly crooked mottled trunk rising from foliage through bottom ring
-    drawBranch(64, 98, 62, 82, 5, '#524338');
-    drawBranch(62, 82, 65, 65, 4, '#5e4d40');
-    drawBranch(65, 65, 61, 48, 3, '#6e5b4d');
-    // Left highlight strip on trunk
-    drawBranch(63, 96, 61, 82, 1.5, '#8e7a68');
-    drawBranch(61, 82, 64, 65, 1.2, '#8e7a68');
+    drawBranch(48, 73, 46.5, 61, 3.8, '#55463a');
+    drawBranch(46.5, 61, 48.5, 48, 3, '#635143');
+    drawBranch(48.5, 48, 45.5, 36, 2.2, '#735f50');
+    drawBranch(47.2, 72, 45.8, 61, 1.1, '#927e6c');
+    drawBranch(45.8, 61, 47.8, 48, 0.9, '#927e6c');
+    drawBranch(49, 71, 51, 57, 2, '#55463a');
+    drawBranch(51, 57, 54.5, 42, 1.5, '#735f50');
 
-    // Secondary trunk stem (matches twin-stem feel in photo)
-    drawBranch(65, 95, 68, 76, 2.5, '#524338');
-    drawBranch(68, 76, 73, 56, 2, '#6e5b4d');
+    drawBranch(47, 46, 36, 31, 1.6, '#635143');
+    drawBranch(36, 31, 25, 19, 1.1, '#735f50');
+    drawBranch(36, 31, 34, 18, 1.0, '#735f50');
+    drawBranch(45.5, 36, 43, 19, 1.3, '#635143');
+    drawBranch(48, 39, 53, 18, 1.2, '#735f50');
+    drawBranch(54.5, 42, 64, 27, 1.3, '#635143');
+    drawBranch(64, 27, 70, 18, 1.0, '#735f50');
+    drawBranch(54.5, 42, 58.5, 21, 1.0, '#735f50');
 
-    // Branching limbs fanning upward inside the funnel
-    drawBranch(63, 62, 48, 42, 2.2, '#5e4d40');
-    drawBranch(48, 42, 34, 26, 1.5, '#6e5b4d');
-    drawBranch(48, 42, 46, 24, 1.4, '#6e5b4d');
-    drawBranch(61, 48, 57, 25, 1.8, '#5e4d40');
-    drawBranch(64, 52, 71, 24, 1.6, '#6e5b4d');
-    drawBranch(73, 56, 86, 36, 1.8, '#5e4d40');
-    drawBranch(86, 36, 94, 24, 1.3, '#6e5b4d');
-    drawBranch(73, 56, 78, 28, 1.4, '#6e5b4d');
-
-    // Airy dappled sunlit canopy clusters inside upper funnel
-    const canopyCols = ['#1f542d', '#317843', '#4ea15c', '#7cc879', '#a8e09c'];
+    // Smooth sunlit canopy leaf clusters inside upper funnel
+    const canopyCols = ['#20562e', '#327b44', '#50a25d', '#7dc87b', '#a8e09d'];
     const canopyPuffs: [number, number, number, number, number][] = [
-      [34, 27, 8, 5, 0], [45, 25, 9, 6, 1], [58, 23, 10, 6, 0],
-      [71, 24, 9, 5, 1], [85, 26, 9, 5, 0], [93, 28, 7, 4, 1],
-      [42, 34, 8, 5, 2], [53, 31, 9, 6, 2], [66, 30, 10, 6, 2],
-      [79, 32, 8, 5, 2], [60, 40, 8, 5, 1], [49, 41, 6, 4, 2],
-      [75, 41, 7, 4, 1], [40, 29, 5, 3, 3], [52, 26, 6, 4, 3],
-      [64, 24, 6, 4, 4], [76, 26, 6, 3.5, 3], [88, 27, 5, 3, 3],
-      [61, 35, 5, 3, 4], [47, 36, 4, 3, 3], [73, 35, 5, 3, 3],
+      [26, 20, 6.2, 3.8, 0], [34, 19, 6.8, 4.5, 1], [43, 17.5, 7.5, 4.5, 0],
+      [53, 18, 6.8, 3.8, 1], [63, 19.5, 6.8, 3.8, 0], [69, 21, 5.2, 3, 1],
+      [31, 25.5, 6, 3.8, 2], [40, 23.5, 6.8, 4.5, 2], [49, 22.5, 7.5, 4.5, 2],
+      [59, 24, 6, 3.8, 2], [45, 30, 6, 3.8, 1], [37, 30.5, 4.5, 3, 2],
+      [56, 30.5, 5.2, 3, 1], [30, 21.5, 3.8, 2.2, 3], [39, 19.5, 4.5, 3, 3],
+      [48, 18, 4.5, 3, 4], [57, 19.5, 4.5, 2.6, 3], [66, 20.5, 3.8, 2.2, 3],
+      [45.5, 26, 3.8, 2.2, 4], [35, 27, 3, 2.2, 3], [55, 26, 3.8, 2.2, 3],
     ];
     for (const [lx, ly, rx, ry, ci] of canopyPuffs) {
       ctx.fillStyle = canopyCols[ci];
@@ -1407,7 +1432,7 @@ function buildFurniture(): Record<string, SpriteSurface> {
       ctx.fill();
     }
 
-    // 11. Front half of inverted black perforated metal mesh funnel (over tree)
+    // 11. Front half of inverted black mesh funnel (clean anti-aliased wire lattice)
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(cx - topRx, topCy);
@@ -1417,68 +1442,69 @@ function buildFurniture(): Record<string, SpriteSurface> {
     ctx.closePath();
     ctx.clip();
 
-    // Light translucent smoke tint + crisp diagonal perforated diamond mesh
-    ctx.fillStyle = 'rgba(14, 18, 24, 0.22)';
+    ctx.fillStyle = 'rgba(14, 18, 24, 0.14)';
     ctx.fillRect(cx - topRx, topCy - topRy, topRx * 2, botCy - topCy + topRy * 2);
-    ctx.fillStyle = 'rgba(14, 18, 24, 0.68)';
-    for (let py = topCy; py <= botCy + botRy; py++) {
-      for (let px = cx - topRx; px <= cx + topRx; px++) {
-        if ((px + py) % 4 === 0 || (px - py + 256) % 4 === 0) {
-          ctx.fillRect(px, py, 1, 1);
-        }
-      }
+    ctx.strokeStyle = 'rgba(18, 22, 29, 0.50)';
+    ctx.lineWidth = 0.85;
+    for (let d = -56; d <= 136; d += 5) {
+      ctx.beginPath();
+      ctx.moveTo(cx - topRx + d, topCy - 2);
+      ctx.lineTo(cx - topRx + d + 56, botCy + botRy + 2);
+      ctx.moveTo(cx - topRx + d + 56, topCy - 2);
+      ctx.lineTo(cx - topRx + d, botCy + botRy + 2);
+      ctx.stroke();
     }
     ctx.restore();
 
-    // 4 front diagonal structural steel ribs flaring from bottom ring to top ring
+    // 4 front sleek structural steel struts
     for (const frac of [-0.94, -0.34, 0.34, 0.94]) {
       const tx = cx + frac * topRx;
       const ty = topCy + Math.sqrt(Math.max(0, 1 - frac * frac)) * topRy;
       const bx = cx + frac * botRx;
       const by = botCy + Math.sqrt(Math.max(0, 1 - frac * frac)) * botRy;
-      ctx.strokeStyle = '#12161c';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#14181f';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
       ctx.lineTo(bx, by);
       ctx.stroke();
-      ctx.strokeStyle = '#2e3642';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#303946';
+      ctx.lineWidth = 0.75;
       ctx.beginPath();
-      ctx.moveTo(tx - 1, ty);
-      ctx.lineTo(bx - 1, by);
+      ctx.moveTo(tx - 0.7, ty);
+      ctx.lineTo(bx - 0.7, by);
       ctx.stroke();
     }
 
-    // Bold front lower arc of mid-height reinforcing band
-    ctx.strokeStyle = '#12161c';
-    ctx.lineWidth = 2.5;
+    // Front mid-height reinforcing band
+    ctx.strokeStyle = '#14181f';
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(cx, midY, midRx, midRy, 0, 0, Math.PI);
     ctx.stroke();
 
-    // Heavy dark bottom ring
-    ctx.strokeStyle = '#11151b';
-    ctx.lineWidth = 3;
+    // Bold clean bottom ring
+    ctx.strokeStyle = '#12161d';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.ellipse(cx, botCy, botRx, botRy, 0, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.strokeStyle = '#2e3644';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#303946';
+    ctx.lineWidth = 0.8;
     ctx.beginPath();
-    ctx.ellipse(cx, botCy - 1, botRx - 1, botRy - 1, 0, Math.PI, Math.PI * 2);
+    ctx.ellipse(cx, botCy - 0.8, botRx - 0.8, botRy - 0.8, 0, Math.PI, Math.PI * 2);
     ctx.stroke();
 
-    // Thick bold top ring
-    ctx.strokeStyle = '#11151b';
-    ctx.lineWidth = 4;
+    // Bold clean top ring
+    ctx.strokeStyle = '#12161d';
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.ellipse(cx, topCy, topRx, topRy, 0, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.strokeStyle = '#2e3644';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#303946';
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.ellipse(cx, topCy - 1, topRx - 1.5, topRy - 1.5, 0, Math.PI, Math.PI * 2);
+    ctx.ellipse(cx, topCy - 0.8, topRx - 1.2, topRy - 1.2, 0, Math.PI, Math.PI * 2);
     ctx.stroke();
 
     return s;

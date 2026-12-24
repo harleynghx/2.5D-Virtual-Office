@@ -17,6 +17,7 @@ import {
   findAdjacentWalkableTile,
   findPath,
   getChairAtTile,
+  isTileSolid,
 } from '../engine/pathfinding';
 import {
   renderOfficeScene,
@@ -64,6 +65,7 @@ export interface OfficeCanvasHandle {
   applyRemoteVel: (payload: VelocityPayload) => void;
   applyRemoteEmote: (payload: EmotePayload) => void;
   standUpLocal: () => void;
+  respawnLocal: () => void;
 }
 
 interface OfficeCanvasProps {
@@ -450,6 +452,78 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       },
       standUpLocal: () => {
         localSimRef.current.sittingChairId = null;
+      },
+      respawnLocal: () => {
+        const curLayout = propsRef.current.layout;
+        const sx = Math.max(1, Math.min(curLayout.width - 2, Math.round(curLayout.spawn.x)));
+        const sy = Math.max(1, Math.min(curLayout.height - 2, Math.round(curLayout.spawn.y)));
+        let bestX = sx;
+        let bestY = sy;
+        if (isTileSolid(curLayout, sx, sy)) {
+          outer: for (let radius = 1; radius <= 8; radius++) {
+            for (let dy = -radius; dy <= radius; dy++) {
+              for (let dx = -radius; dx <= radius; dx++) {
+                if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+                const tx = sx + dx;
+                const ty = sy + dy;
+                if (tx < 1 || ty < 1 || tx >= curLayout.width - 1 || ty >= curLayout.height - 1) continue;
+                if (!isTileSolid(curLayout, tx, ty)) {
+                  bestX = tx;
+                  bestY = ty;
+                  break outer;
+                }
+              }
+            }
+          }
+        }
+        const wx = (bestX + 0.5) * TILE_SIZE;
+        const wy = (bestY + 0.5) * TILE_SIZE;
+        const me = localSimRef.current;
+        me.x = wx;
+        me.y = wy;
+        me.dir = 'down';
+        me.vx = 0;
+        me.vy = 0;
+        me.path = [];
+        me.isMoving = false;
+        me.sittingChairId = null;
+        me.targetX = null;
+        me.targetY = null;
+        walkMarkerRef.current = null;
+        pendingInteractRef.current = null;
+        lastVelVectorRef.current = { vx: 0, vy: 0 };
+        cameraFollowRef.current = true;
+        cameraRef.current.x = wx;
+        cameraRef.current.y = wy;
+        if (cameraRef.current.zoomIndex === 0) {
+          cameraRef.current.zoomIndex = 1;
+          callbacksRef.current.onZoomChange(1);
+        }
+        saveLocalSpot(propsRef.current.localUserId, {
+          x: wx,
+          y: wy,
+          dir: 'down',
+          sittingChairId: null,
+          status: me.status,
+          customStatus: me.customStatus,
+        });
+        callbacksRef.current.onBroadcastVel({
+          userId: propsRef.current.localUserId,
+          x: wx,
+          y: wy,
+          vx: 0,
+          vy: 0,
+          dir: 'down',
+          sittingChairId: null,
+          seq: ++velSeqRef.current,
+        });
+        callbacksRef.current.onSyncLocalState({
+          x: wx,
+          y: wy,
+          dir: 'down',
+          sittingChairId: null,
+        });
+        soundEngine.playSfx('respawn');
       },
     };
   });

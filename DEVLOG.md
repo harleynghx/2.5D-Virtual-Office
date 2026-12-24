@@ -1,0 +1,320 @@
+# Dev Log — 2.5D Virtual Office
+
+> Updated on **2026-12-24 07:40:31 UTC** · Collaborator agents prepend new entries under **Pending** before pushing. Repo owner runs `make devlog` after merging to stamp commit hashes and move merged entries to **Merged on `main`**.
+
+## Remote Branches
+
+| Branch | Commit | Date | Latest Author | Ahead of `main` |
+| --- | --- | --- | --- | --- |
+| `adrian-dev` | `246e9ff` | 2026-12-24 | adrian.ong | 0 |
+| `aryan-dev` | `cdda307` | 2026-12-23 | HARLEY NG HARL XHYUEN | 0 |
+| `dev` | `a28f66b` | 2026-12-24 | HARLEY NG HARL XHYUEN | 0 |
+| `main` | `a28f66b` | 2026-12-24 | HARLEY NG HARL XHYUEN | — |
+
+## Pending (Not on `main` yet)
+
+### Respawn button, 3x3 smooth Atrium Tree Bench, and tracked DEVLOG.md (v1.20.0)
+2026-12-24 15:48 · `main` · **Harley**
+
+- **Summary:**
+  - Added a RESPAWN button in the bottom toolbar that safely teleports you back to the office spawn point (or nearest open tile), recenters the camera, and syncs to teammates.
+  - Resized the Atrium Tree Bench to a 3x3 footprint and smoothed out its concrete, walnut wood, foliage, and black mesh funnel textures in both 2D and 2.5D.
+  - Untracked DEVLOG.md from .gitignore and updated AGENTS.md so all coding agents log pushes under Pending while keeping src/data/changelog.ts strictly owner-only.
+  - Updated patch notes to v1.20.0.
+- **Supabase SQL touched:** None
+
+## Merged on `main` (54 commits)
+
+### feat: add Atrium Tree Bench centerpiece and matte black chairs (v1.19.0)
+2026-12-24 · [`a28f66b`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/a28f66b40e029b7ffacfffa2936be85ce8f33aea) · **HARLEY NG HARL XHYUEN** · `v1.19.0` · `[PATCH NOTES]`
+
+- **Summary:**
+  - Added a new large 4x4 Atrium Tree Bench furniture object in both 2D and 2.5D with a circular marbled wood bench, 6 round stools, concrete planter, tropical plants, tree, and see-through black mesh funnel.
+  - Switched the default office chair color to matte black across 2D, 2.5D, Map Editor previews, and Desk Editor swatches.
+  - Updated patch notes to v1.19.0.
+- **Scope:** 10 files (`+765 / -13`) · `App.tsx`, `components`, `data`, `engine`, `types`
+
+### devlog
+2026-12-24 · [`c26c450`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/c26c450737f3fd6cb92a2056842525ed005cf85c) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 1 file (`+18 / -9`) · `scripts`
+
+### docs: enforce strict owner-only changelog rule in AGENTS.md
+2026-12-24 · [`19e5d5a`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/19e5d5a79bfbb22b617f4dd24456d5d06220fb83) · **HARLEY NG HARL XHYUEN**
+
+- **Summary:**
+  - Marked src/data/changelog.ts as a strict owner-only file so collaborator agents never edit it or bump CURRENT_VERSION.
+  - Added this restriction to the Never checklist under Boundaries.
+- **Scope:** 1 file (`+3 / -3`) · `root`
+
+### chore: add make devlog generator and make patch notes owner-only
+2026-12-24 · [`7ebe9a0`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/7ebe9a0d6842a0a41e26cfa4319196d3d05a9931) · **HARLEY NG HARL XHYUEN** · `[DEPS]`
+
+- **Summary:**
+  - Added make devlog (npm run devlog) to generate a local DEVLOG.md with commit hashes, authors, pending vs merged sections, and SQL/deps/Vercel alerts.
+  - Added DEVLOG.md to .gitignore so generated logs never cause merge conflicts.
+  - Updated AGENTS.md so collaborators leave src/data/changelog.ts untouched and the repo owner updates patch notes once before merging to main.
+- **Scope:** 5 files (`+320 / -14`) · `root`, `scripts`
+
+### chore: clean up gitignore, untrack tsbuildinfo, and remove backup branc…
+2026-12-24 · [`673849e`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/673849e8186bf4bb4f5c218a31b19fb184540e22) · **HARLEY NG HARL XHYUEN**
+
+- **Summary:**
+  - Added .vercel and tsconfig.tsbuildinfo to .gitignore and stopped tracking tsconfig.tsbuildinfo so builds stop leaving dirty files.
+  - Removed the accidental vercel dependency from local package.json and package-lock.json.
+  - Removed the redundant backup branch workflow from Makefile and AGENTS.md (use git revert or Vercel Instant Rollback instead).
+- **Scope:** 4 files (`+10 / -14`) · `root`
+
+### pikachu, spongebob
+2026-12-24 · [`246e9ff`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/246e9ff5452f54b2421a81d2c1f88fcca74b80c7) · **adrian.ong** · `v1.18.2` · `[SQL]` `[PATCH NOTES]`
+
+- **Supabase SQL touched:** `supabase/migrations/20261224160000_owner_managed_cartoon_skins.sql`, `supabase/schema.sql`
+- **Scope:** 13 files (`+651 / -3`) · `components`, `data`, `engine`, `supabase`, `types`
+
+### docs: require plain-English bullet-point push summaries in AGENTS.md
+2026-12-24 · [`4fe511c`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/4fe511c557ff1d55a05590913d045e60f182f8f2) · **HARLEY NG HARL XHYUEN**
+
+- **Summary:**
+  - Added a Push & Commit Summary Rule asking every agent to list what changed in 2-5 simple bullet points.
+  - Included a short example format so summaries stay easy to scan (not too long, not too short).
+  - Added this requirement to the Always checklist under Boundaries.
+- **Scope:** 1 file (`+10 / -1`) · `root`
+
+### docs: add AGENTS.md and CLAUDE.md contributor agent guide
+2026-12-23 · [`cdda307`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/cdda307d8787905344d5b27ad638839ab592e6b7) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 2 files (`+71 / -0`) · `root`
+
+### Move combat to dedicated duel arena with health packs; keep office peac…
+2026-12-23 · [`4e3703c`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/4e3703cdd2e3677e88937a1929cc5cc6edbb022e) · **MUHAMMAD ARYAN AARES BIN MUHAMMAD FAREZ WONG**
+
+- **Scope:** 9 files (`+1824 / -804`) · `App.tsx`, `backend`, `components`, `engine`, `types`
+
+### Add multiplayer combat system with HP bars, skin weapons, regen, and re…
+2026-12-23 · [`027fb87`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/027fb87bf63ca5a59e3030e081dfa77312c145aa) · **MUHAMMAD ARYAN AARES BIN MUHAMMAD FAREZ WONG**
+
+- **Scope:** 11 files (`+1791 / -45`) · `App.tsx`, `audio`, `backend`, `components`, `engine`, `types`
+
+### chore: expand Makefile with dev-host, check, branch workflow, and deplo…
+2026-12-23 · [`057f583`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/057f5830426f2e8416d3588b3b2b3ffbd5f309ea) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 1 file (`+41 / -2`) · `root`
+
+### inital commit
+2026-12-23 · [`0ad607b`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/0ad607b3fcfccccee4cad3a6a93fcb865bc67b3d) · **MUHAMMAD ARYAN AARES BIN MUHAMMAD FAREZ WONG**
+
+- **Scope:** 1 file (`+0 / -0`) · `root`
+
+### v1.16.2: wait for live map snapshot before rendering canvas to eliminat…
+2026-12-22 · [`9b8a0f5`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/9b8a0f586b261924cb010e4f6beb20ab32c4f018) · **HARLEY NG HARL XHYUEN** · `v1.16.2` · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+78 / -22`) · `App.tsx`, `components`, `data`
+
+### v1.16.1: fix realtime presence rate-limit disconnects, auto-reconnect,…
+2026-12-22 · [`6c8e60b`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/6c8e60b881338226d57221840c75c2aebc3b6033) · **HARLEY NG HARL XHYUEN** · `v1.16.1` · `[PATCH NOTES]`
+
+- **Scope:** 8 files (`+673 / -108`) · `App.tsx`, `backend`, `components`, `data`, `engine`, `types`
+
+### feat: add Star Wars skins and iconic hero weapons
+2026-12-21 · [`9677460`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/9677460801ca823cedfd21fe3a1eedf4e3ae5464) · **HARLEY NG HARL XHYUEN** · `v1.16.0` · `[SQL]` `[PATCH NOTES]`
+
+- **Supabase SQL touched:** `supabase/schema.sql`
+- **Scope:** 5 files (`+634 / -98`) · `components`, `data`, `engine`, `supabase`, `types`
+
+### feat: render exact chibi preview sprites in 2.5D
+2026-12-21 · [`9a5674f`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/9a5674f3743cb13d8af74df2f399898801f9dfe0) · **HARLEY NG HARL XHYUEN** · `v1.15.3` · `[PATCH NOTES]`
+
+- **Scope:** 2 files (`+106 / -29`) · `data`, `engine`
+
+### feat: redesign superhero skins into cute kawaii chibi style
+2026-12-21 · [`509ff82`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/509ff8240fd9d4e0099195c93551974432556951) · **HARLEY NG HARL XHYUEN** · `v1.15.2` · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+318 / -224`) · `data`, `engine`
+
+### fix: unify monitor color and tighten multi-monitor bezels
+2026-12-21 · [`15debcc`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/15debcc90cebcd7792738066d4d398d978bd438e) · **HARLEY NG HARL XHYUEN** · `v1.15.1` · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+101 / -103`) · `data`, `engine`
+
+### feat: add 3-6 monitor battlestation desk setups
+2026-12-21 · [`384a9d2`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/384a9d26c8e1f910509dbbb10b2ed77c639f757c) · **HARLEY NG HARL XHYUEN** · `v1.15.0` · `[PATCH NOTES]`
+
+- **Scope:** 6 files (`+214 / -12`) · `components`, `data`, `engine`, `types`
+
+### feat: add 2x1 wooden storage cabinet
+2026-12-21 · [`5ea6643`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/5ea6643ab76f4fd96bc23ac7d93edec9ae0da40c) · **HARLEY NG HARL XHYUEN** · `v1.14.6` · `[PATCH NOTES]`
+
+- **Scope:** 7 files (`+72 / -1`) · `components`, `data`, `engine`, `types`
+
+### fix: make shelf look like an open shelf rack
+2026-12-21 · [`0943f92`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/0943f92b79aa3f6645491b1222029283ebea1af7) · **HARLEY NG HARL XHYUEN** · `v1.14.5` · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+38 / -37`) · `data`, `engine`
+
+### feat: add normal shelf furniture
+2026-12-21 · [`b138e6e`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/b138e6e5da990633d5b1f027acb3869138f638ad) · **HARLEY NG HARL XHYUEN** · `v1.14.4` · `[PATCH NOTES]`
+
+- **Scope:** 7 files (`+65 / -1`) · `components`, `data`, `engine`, `types`
+
+### feat: make chibi characters cuter and rounder
+2026-12-21 · [`e42517c`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/e42517c2a6f654349a82bc02b7dce256a1e33184) · **HARLEY NG HARL XHYUEN** · `v1.14.3` · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+411 / -271`) · `data`, `engine`
+
+### feat: add Google OAuth sign-in
+2026-12-21 · [`b0089dd`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/b0089dd3b9cc453ff47576c09cfc0ec3c94262ff) · **HARLEY NG HARL XHYUEN** · `v1.14.2` · `[PATCH NOTES]`
+
+- **Scope:** 6 files (`+95 / -21`) · `App.tsx`, `backend`, `components`, `data`, `types`
+
+### feat: visual pixel-art sprite preview cards for superhero skins
+2026-12-21 · [`08ed1d6`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/08ed1d65ed3dfcdb76292e970241dfe5c66709cd) · **HARLEY NG HARL XHYUEN** · `v1.14.1` · `[PATCH NOTES]`
+
+- **Scope:** 4 files (`+120 / -25`) · `components`, `data`, `engine`
+
+### feat: add Captain America, Spider-Man, Hulk, and Batman skins with owne…
+2026-12-21 · [`f47183b`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/f47183b93d0c340603f8cb8ee460a3dddaba6a88) · **HARLEY NG HARL XHYUEN** · `v1.14.0` · `[SQL]` `[PATCH NOTES]`
+
+- **Supabase SQL touched:** `supabase/schema.sql`
+- **Scope:** 11 files (`+1050 / -57`) · `App.tsx`, `backend`, `components`, `data`, `engine`, `supabase`, `types`
+
+### feat: flush cross-type wall face bridges without unwanted plus stubs
+2026-12-21 · [`62a2415`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/62a24159aceba4279aeb31e8b3f20600d72752bc) · **HARLEY NG HARL XHYUEN** · `v1.13.2` · `[PATCH NOTES]`
+
+- **Scope:** 4 files (`+179 / -3`) · `data`, `engine`
+
+### feat: seamless continuous glass wall panes without middle posts
+2026-12-21 · [`e9deaf3`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/e9deaf3f7c11f773af9beea3f455e3f6dbe9b206) · **HARLEY NG HARL XHYUEN** · `v1.13.1` · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+136 / -44`) · `data`, `engine`
+
+### feat: auto-connecting wall/divider/glass junctions in 2D & 2.5D and own…
+2026-12-21 · [`73f0dd1`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/73f0dd1cbea5d4f318d9e987edcbe2df9f0502bb) · **HARLEY NG HARL XHYUEN** · `v1.13.0` · `[PATCH NOTES]`
+
+- **Scope:** 7 files (`+291 / -17`) · `App.tsx`, `components`, `data`, `engine`
+
+### feat: add rotatable glass wall tiles for 2D and 2.5D
+2026-12-21 · [`a7deff6`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/a7deff64070e05d424e688e407919fb76ca896fd) · **HARLEY NG HARL XHYUEN** · `v1.12.3` · `[PATCH NOTES]`
+
+- **Scope:** 9 files (`+125 / -5`) · `components`, `data`, `engine`, `types`
+
+### feat: rotatable walls, windows, and dividers in 2D and 2.5D
+2026-12-21 · [`9d28aa1`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/9d28aa1d896087ca56e6aae852534bb7e9b6fc80) · **HARLEY NG HARL XHYUEN** · `v1.12.2` · `[PATCH NOTES]`
+
+- **Scope:** 9 files (`+212 / -8`) · `components`, `data`, `engine`, `types`
+
+### feat: make desks clean and empty by default with full menu customization
+2026-12-21 · [`5dcca72`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/5dcca72803b617ce551887d211ea472351fd6d5b) · **HARLEY NG HARL XHYUEN** · `v1.12.1` · `[PATCH NOTES]`
+
+- **Scope:** 7 files (`+73 / -66`) · `components`, `data`, `engine`, `types`
+
+### feat: keep old office on left with spawn and attach new map side-by-side
+2026-12-21 · [`c8c5505`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/c8c5505b0212c7d09cc95978252905bbe00324e6) · **HARLEY NG HARL XHYUEN** · `v1.12.0` · `[PATCH NOTES]`
+
+- **Scope:** 5 files (`+217 / -20`) · `components`, `data`, `engine`
+
+### feat: explicit Free Move vs Snap to Tile controls, Alt override, and al…
+2026-12-21 · [`7510426`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/7510426d9ae2a0b8b9438d770b61692e555aecef) · **HARLEY NG HARL XHYUEN** · `v1.11.3` · `[PATCH NOTES]`
+
+- **Scope:** 2 files (`+130 / -21`) · `components`, `data`
+
+### feat: box multi-select for group move, delete, clone, and rotate
+2026-12-21 · [`72d1650`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/72d1650cc2b69353e69e402f7167fbab5487c596) · **HARLEY NG HARL XHYUEN** · `v1.11.2` · `[PATCH NOTES]`
+
+- **Scope:** 4 files (`+451 / -153`) · `components`, `data`, `engine`
+
+### feat: quick right-click delete, drag-erase brush, floating delete bar,…
+2026-12-21 · [`d08acc0`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/d08acc0beacde26f5df818827b611000dc3d00e8) · **HARLEY NG HARL XHYUEN** · `v1.11.1` · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+263 / -25`) · `components`, `data`, `engine`
+
+### feat: full-screen map editor studio with brush, rect fill, wall box, re…
+2026-12-21 · [`3b6182c`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/3b6182c8ea73fb4d14d917322b286db14dea066f) · **HARLEY NG HARL XHYUEN** · `v1.11.0` · `[PATCH NOTES]`
+
+- **Scope:** 7 files (`+2131 / -325`) · `App.tsx`, `components`, `data`, `engine`
+
+### feat: cute animated floating speech bubbles and rounded chat UI
+2026-12-18 · [`34861fb`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/34861fb5e8460e8d79fe49a0dfa583d87ed92131) · **HARLEY NG HARL XHYUEN** · `v1.10.0` · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+195 / -37`) · `components`, `data`, `engine`
+
+### chore: rename version history to patch notes
+2026-12-18 · [`ba8f557`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/ba8f55731c5e4e58201a9a6578d8eedfeec1c43a) · **HARLEY NG HARL XHYUEN** · `[PATCH NOTES]`
+
+- **Scope:** 3 files (`+13 / -11`) · `components`, `data`
+
+### feat: add top-right version history and changelog modal
+2026-12-18 · [`0eeeadc`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/0eeeadc9004ff670fb83f4ddf5ed6c55c1f54f65) · **HARLEY NG HARL XHYUEN** · `v1.9.0` · `[PATCH NOTES]`
+
+- **Scope:** 5 files (`+372 / -15`) · `App.tsx`, `components`, `data`
+
+### feat: drag-and-drop furniture editing, R rotate, and 1px snap
+2026-12-18 · [`ef84a6c`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/ef84a6c18677ce96efa4ae44bafe22d337302ee5) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 6 files (`+642 / -116`) · `App.tsx`, `components`, `engine`
+
+### feat: show visual object thumbnails in admin office editor
+2026-12-18 · [`60d6718`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/60d671857eab9649d0002f4ab654e1566fbd9f92) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 1 file (`+231 / -59`) · `components`
+
+### feat: add cancel button to admin office editor
+2026-12-18 · [`71d6771`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/71d6771556e4dbb51d462d8fe65bed71aa40b63d) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 2 files (`+67 / -21`) · `App.tsx`, `components`
+
+### feat: chibi big-head small-body avatar proportions
+2026-12-18 · [`e5e7751`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/e5e7751c03b9d6828a67d32caf9fe36de02f09cc) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 3 files (`+192 / -183`) · `engine`
+
+### feat: add RGB color wheel to all color configurations
+2026-12-18 · [`7a6c478`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/7a6c478b4874560b932504658f619e11d2a8f12c) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 6 files (`+523 / -22`) · `components`
+
+### feat: add furniture rotation and stabilize realtime presence
+2026-12-18 · [`179e592`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/179e5927389bedfbf1273cb7c58552cebb85333e) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 6 files (`+488 / -108`) · `App.tsx`, `backend`, `components`, `data`, `engine`
+
+### fix: allow workspace owner to edit office layout on canvas
+2026-12-18 · [`ff361ff`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/ff361ff9cc6e415d4ba3224faf28ed78ad7743dc) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 1 file (`+1 / -1`) · `App.tsx`
+
+### feat: add 3-tier RBAC with role manager and RLS
+2026-12-18 · [`fda7927`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/fda79277f2d483190c37b770b98ec56bfd12ce00) · **HARLEY NG HARL XHYUEN** · `[SQL]`
+
+- **Supabase SQL touched:** `supabase/schema.sql`
+- **Scope:** 12 files (`+810 / -69`) · `App.tsx`, `backend`, `components`, `engine`, `supabase`, `types`
+
+### feat: persist last player position across refresh
+2026-12-18 · [`6c71692`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/6c71692c42085b0f5fa25135d903aca365365caf) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 3 files (`+154 / -7`) · `App.tsx`, `components`, `engine`
+
+### feat: add GitHub OAuth login and profile auto-init
+2026-12-18 · [`96bb7c1`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/96bb7c16e934d95020d8741dd9217eb6f082a9df) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 5 files (`+79 / -1`) · `App.tsx`, `backend`, `components`, `types`
+
+### fix: resolve demo presence race and add Vite dev LAN sync relay
+2026-12-18 · [`5b20cda`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/5b20cdac5ea8caeb993395996e918547e148e98c) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 3 files (`+423 / -35`) · `App.tsx`, `backend`, `root`
+
+### fix: center desk sitting animation with unified 3D chair stack and fit-…
+2026-12-18 · [`fe4da58`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/fe4da584f3f7b02785a11cbcd20dbc22be3e6ce0) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 11 files (`+431 / -222`) · `App.tsx`, `backend`, `components`, `data`, `engine`
+
+### feat: add switchable 2.5D diorama view, map polish, and upgraded UI chr…
+2026-12-18 · [`f8320af`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/f8320af7ae112cb3e98f630831fe49544106f0d1) · **HARLEY NG HARL XHYUEN**
+
+- **Scope:** 17 files (`+2268 / -512`) · `App.tsx`, `components`, `data`, `engine`, `index.css`, `root`, `types`
+
+### feat: build 2.5D-Virtual-Office v1
+2026-12-18 · [`bdf999d`](https://github.com/harleynghx/2.5D-Virtual-Office/commit/bdf999dd024e951b769fb04809c77906dbb99a7c) · **HARLEY NG HARL XHYUEN** · `[SQL]` `[DEPS]` `[VERCEL]`
+
+- **Supabase SQL touched:** `supabase/schema.sql`
+- **Scope:** 42 files (`+12700 / -0`) · `App.tsx`, `audio`, `backend`, `components`, `data`, `engine`, `index.css`, `main.tsx`, `root`, `supabase`, `types`, `vite-env.d.ts`

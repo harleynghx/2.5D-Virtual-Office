@@ -382,7 +382,7 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
     case 'shelf':
       return -12;
     case 'atrium_tree':
-      return -64;
+      return -48;
     case 'conf_table':
     case 'ping_pong':
       return 0;
@@ -1625,9 +1625,9 @@ function renderClassic2D(
         drawGlow(item.x * TILE_SIZE + 16, item.y * TILE_SIZE + 14, 30, `rgba(251, 191, 36, ${intensity * 0.7})`);
       } else if (item.type === 'atrium_tree') {
         drawGlow(
-          (item.x + 2) * TILE_SIZE,
-          (item.y + 1) * TILE_SIZE,
-          96,
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h * 0.25) * TILE_SIZE,
+          76,
           `rgba(235, 245, 255, ${intensity * 0.95})`
         );
       }
@@ -2046,10 +2046,10 @@ function renderDiorama25D(
         );
       } else if (item.type === 'atrium_tree') {
         drawGlow3D(
-          (item.x + 2) * TILE_SIZE,
-          (item.y + 2) * TILE_SIZE,
-          64,
-          96,
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h / 2) * TILE_SIZE,
+          48,
+          76,
           `rgba(235, 245, 255, ${intensity * 0.95})`
         );
       }
