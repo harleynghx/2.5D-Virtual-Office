@@ -1,4 +1,4 @@
-.PHONY: help install dev dev-host typecheck build check preview clean status sync pull promote deploy
+.PHONY: help install dev dev-host typecheck build check preview clean status sync pull devlog promote deploy
 
 .DEFAULT_GOAL := help
 
@@ -17,6 +17,7 @@ help:
 	@echo "  make status     Show git branch status and last 5 commits"
 	@echo "  make sync       Fetch origin (prune) and list tracking branches"
 	@echo "  make pull       Fast-forward pull current branch"
+	@echo "  make devlog     Fetch origin and generate DEVLOG.md (pending + merged commits)"
 	@echo "  make promote    Check, merge origin/dev into main, push"
 	@echo "  --- Deploy ---"
 	@echo "  make deploy     Run check and deploy to Vercel production"
@@ -54,6 +55,9 @@ sync:
 
 pull:
 	git pull --ff-only
+
+devlog:
+	node scripts/gen-devlog.mjs
 
 promote: check
 	git fetch origin && git checkout main && git pull --ff-only origin main && git merge origin/dev && git push origin main

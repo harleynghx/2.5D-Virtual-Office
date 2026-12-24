@@ -10,6 +10,7 @@ Contributor guide for coding agents (Cursor, Codex, Copilot, Windsurf, Antigravi
 - Build: `npm run build` (or `make build`)
 - Pre-PR check (required before commit/PR): `make check` (`typecheck` + `build`)
 - Preview build: `npm run preview` (or `make preview`)
+- Generate dev log (pending + merged commits): `npm run devlog` (or `make devlog`)
 
 Note: Local Demo Mode runs zero-config without Supabase credentials using `BroadcastChannel` + namespaced `localStorage` and includes a bottom-bar `ROLE: OWNER/ADMIN/MEMBER` toggle.
 
@@ -27,14 +28,15 @@ Note: Local Demo Mode runs zero-config without Supabase credentials using `Broad
   - Never let `channel.send()` fall back to HTTP REST when disconnected — always route through `sendBroadcast()` (checks `state === 'joined'`).
   - Keep Postgres strictly cold-path (office layout, desks, chat, dart scores, whiteboard strokes capped at 500). Never write movement, HP, regen, or combat ticks to Postgres.
 
-## Mandatory Patch Notes (`src/data/changelog.ts`)
-Every user-facing feature, fix, or improvement **must** update `src/data/changelog.ts` in the same PR:
-1. Bump `CURRENT_VERSION` (`v1.x.y`: patch for fixes, minor for features).
-2. Prepend a new entry at the top of `CHANGELOG`:
-   - `version`: matches `CURRENT_VERSION`
-   - `date`: `YYYY-MM-DD`
-   - `title`: short summary
-   - `changes`: list of `{ tag: 'NEW' | 'FIX' | 'IMPROVED', text: '...' }`
+## Patch Notes (`src/data/changelog.ts` — Owner Only)
+- **Collaborators:** Do **not** edit `src/data/changelog.ts` or bump `CURRENT_VERSION` in feature PRs (avoids version collisions and merge conflicts across parallel PRs). Write clear plain-English bullet points in your commit body / PR description instead.
+- **Repo owner (`harleynghx`):** After reviewing/merging PRs (use `make devlog` to see all changes), update `src/data/changelog.ts` once before promoting to `main`:
+  1. Bump `CURRENT_VERSION` (`v1.x.y`: patch for fixes, minor for features).
+  2. Prepend a new entry at the top of `CHANGELOG`:
+     - `version`: matches `CURRENT_VERSION`
+     - `date`: `YYYY-MM-DD`
+     - `title`: short summary
+     - `changes`: list of `{ tag: 'NEW' | 'FIX' | 'IMPROVED', text: '...' }`
 
 ## Architecture & Conventions
 - **Clean-room & 100% procedural:** Zero external binary assets (no PNG/SVG sprite sheets, icon packs, or audio files) and zero AI agents/integrations inside the app.
@@ -58,7 +60,7 @@ Every user-facing feature, fix, or improvement **must** update `src/data/changel
 - Workflow for collaborators:
   1. Branch from `dev` (`git checkout dev && git pull && git checkout -b feat/short-name`).
   2. Run `make check` (`npx tsc --noEmit && npm run build`) — must exit `0`.
-  3. Update `src/data/changelog.ts` for user-facing changes.
+  3. Write 2–5 plain-English bullet points in your commit message body / PR description (leave `src/data/changelog.ts` for the owner to update after merge).
   4. Open a PR targeting **`dev`** (never push directly to `main`).
   5. If you edit `supabase/schema.sql`, explicitly list the SQL/RPC changes in the PR description so the owner can apply them to live Supabase.
 
@@ -69,9 +71,9 @@ After every push (and in every commit message body / PR description), write **bu
 - Example:
   - Added a new coffee break emote that players can trigger with key `3`.
   - Fixed teammates disappearing briefly when switching browser tabs.
-  - Updated patch notes to `v1.16.3`.
+  - Added a short SQL migration so the new emote saves to Supabase.
 
 ## Boundaries
-- **Always:** Keep changes scoped to the task, run `make check`, update `src/data/changelog.ts` for user-facing changes, maintain Supabase + Local Demo parity, write clear plain-English bullet points summarizing what changed on every push.
+- **Always:** Keep changes scoped to the task, run `make check`, maintain Supabase + Local Demo parity, write clear plain-English bullet points summarizing what changed on every push (leave `src/data/changelog.ts` updates for the owner).
 - **Ask First:** Adding npm packages, editing `supabase/schema.sql` / RLS / RPCs, editing `vercel.json`, or modifying live DB/deployment config.
-- **Never:** Stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main`.
+- **Never:** Stage or commit `.env`, `.env.local`, `.vercel/`, `tsconfig.tsbuildinfo`, `DEVLOG.md`, or scratch files (e.g., `test.py`); add external sprite/audio assets or AI features; force-push or push directly to `main`.
