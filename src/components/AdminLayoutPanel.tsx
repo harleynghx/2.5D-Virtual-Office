@@ -5,6 +5,7 @@ import {
   rotateDirectionCW,
 } from '../data/defaultOffice';
 import { getChairSpritePair, getOfficeSpriteAtlas } from '../engine/officeSprites';
+import { getOfficePetSpriteSet } from '../engine/officePetSprite';
 import type { Direction } from '../types/avatar';
 import type { FurnitureType, TileType } from '../types/office';
 import { RgbColorWheel } from './RgbColorWheel';
@@ -67,6 +68,7 @@ export const FURNITURE_CHOICES: FurnitureType[] = [
   'shelf',
   'cabinet',
   'plant',
+  'spark_pet',
   'coffee_machine',
   'vending_machine',
   'water_cooler',
@@ -138,6 +140,8 @@ export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string
     const sc = 1.25;
     ctx.drawImage(seat as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
     ctx.drawImage(back as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
+  } else if (ft === 'spark_pet') {
+    ctx.drawImage(getOfficePetSpriteSet().frames[`${dir ?? 'down'}_idle`] as CanvasImageSource, (W - 40) / 2, (H - 40) / 2, 40, 40);
   } else if (ft === 'desk_slot') {
     const deskSpr = atlas.furniture.desk_slot;
     if (deskSpr) {

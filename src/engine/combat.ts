@@ -177,6 +177,8 @@ export function getWeaponForSkin(skin?: AvatarSkin): WeaponSpec {
       return WEAPON_SPECS.saber_green;
     case 'stormtrooper':
       return WEAPON_SPECS.blaster;
+    case 'spongebob':
+    case 'patrick_star':
     case 'none':
     default:
       return WEAPON_SPECS.fists;
