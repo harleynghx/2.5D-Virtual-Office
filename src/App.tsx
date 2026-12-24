@@ -624,6 +624,12 @@ export const App: React.FC = () => {
           showToast('Relaxing in the Lounge — Status: Break');
           break;
         }
+        case 'atrium_tree': {
+          soundEngine.playSfx('sit');
+          updateLocalPresence({ status: 'break', customStatus: 'Chilling at tree bench' });
+          showToast('Relaxing at the Atrium Tree Bench — Status: Break');
+          break;
+        }
         case 'floor_lamp': {
           soundEngine.playSfx('uiClick');
           setFloorLampStates((prev) => {

@@ -5,6 +5,7 @@ import {
   type Direction,
 } from '../types/avatar';
 import {
+  DEFAULT_CHAIR_COLOR,
   TILE_SIZE,
   type DeskAssignment,
   type DeskCustomization,
@@ -380,6 +381,8 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
     case 'floor_lamp':
     case 'shelf':
       return -12;
+    case 'atrium_tree':
+      return -64;
     case 'conf_table':
     case 'ping_pong':
       return 0;
@@ -1194,7 +1197,7 @@ function renderClassic2D(
       ctx.save();
       ctx.globalAlpha = 0.72;
       if (pType === 'chair') {
-        const { seat, back } = getChairSpritePair(atlas, '#3b82f6', pDir);
+        const { seat, back } = getChairSpritePair(atlas, DEFAULT_CHAIR_COLOR, pDir);
         ctx.drawImage(seat as CanvasImageSource, px, py);
         ctx.drawImage(back as CanvasImageSource, px, py);
       } else if (pType === 'spark_pet') {
@@ -1207,7 +1210,7 @@ function renderClassic2D(
           const ch = spec.h * TILE_SIZE;
           const topOff = getCanonicalTopOffset(pType);
           ctx.translate(Math.round(px + pw / 2), Math.round(py + ph / 2));
-          ctx.rotate(dirToTurnRad(pDir));
+          if (pType !== 'atrium_tree') ctx.rotate(dirToTurnRad(pDir));
           const ox = Math.round(-cw / 2);
           const oy = Math.round(-ch / 2 + topOff);
           ctx.drawImage(spr as CanvasImageSource, ox, oy);
@@ -1257,7 +1260,7 @@ function renderClassic2D(
       const chairDir: Direction = item.dir ?? 'up';
       const pairedDeskId = item.meta?.pairedDeskId;
       const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
-      const chairColor = custom?.chairColor ?? '#3b82f6';
+      const chairColor = custom?.chairColor ?? DEFAULT_CHAIR_COLOR;
       const { seat, back } = getChairSpritePair(atlas, chairColor, chairDir);
       const anchor = getChairSeatAnchor(item, layout);
       const cx = Math.round(anchor.x - 16);
@@ -1286,7 +1289,7 @@ function renderClassic2D(
       sortY,
       subLayer: 2,
       draw: (c) => {
-        const rotated = itemDir !== 'down';
+        const rotated = itemDir !== 'down' && item.type !== 'atrium_tree';
         let drawOriginX = dx;
         let drawOriginY = dy;
         if (rotated) {
@@ -1620,6 +1623,13 @@ function renderClassic2D(
         drawGlow(item.x * TILE_SIZE + 16, item.y * TILE_SIZE + 14, 44, `rgba(186, 230, 253, ${intensity * 0.9})`);
       } else if (item.type === 'coffee_machine') {
         drawGlow(item.x * TILE_SIZE + 16, item.y * TILE_SIZE + 14, 30, `rgba(251, 191, 36, ${intensity * 0.7})`);
+      } else if (item.type === 'atrium_tree') {
+        drawGlow(
+          (item.x + 2) * TILE_SIZE,
+          (item.y + 1) * TILE_SIZE,
+          96,
+          `rgba(235, 245, 255, ${intensity * 0.95})`
+        );
       }
     }
     ctx.restore();
@@ -1823,7 +1833,7 @@ function renderDiorama25D(
       const dir = item.dir ?? 'up';
       const pairedDeskId = item.meta?.pairedDeskId;
       const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
-      const chairColor = custom?.chairColor ?? '#3b82f6';
+      const chairColor = custom?.chairColor ?? DEFAULT_CHAIR_COLOR;
       const stack = getChairStack(chairColor, dir);
       const anchor = getChairSeatAnchor(item, layout);
       stackItems.push({
@@ -2033,6 +2043,14 @@ function renderDiorama25D(
           24,
           44,
           `rgba(186, 230, 253, ${intensity * 0.9})`
+        );
+      } else if (item.type === 'atrium_tree') {
+        drawGlow3D(
+          (item.x + 2) * TILE_SIZE,
+          (item.y + 2) * TILE_SIZE,
+          64,
+          96,
+          `rgba(235, 245, 255, ${intensity * 0.95})`
         );
       }
     }

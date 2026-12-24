@@ -493,6 +493,7 @@ export function findNearestInteractiveFurniture(
     'ping_pong',
     'dartboard',
     'sofa',
+    'atrium_tree',
     'floor_lamp',
   ]);
 

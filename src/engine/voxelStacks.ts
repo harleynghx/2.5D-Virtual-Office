@@ -785,6 +785,260 @@ export function getFurnitureStack(
         }
         return m;
       });
+    case 'atrium_tree':
+      return getOrBake('furn:atrium_tree', () => {
+        const m = new VoxelModel(124, 124, 76);
+        const cx = 62;
+        const cy = 62;
+
+        const woodGrain = (ix: number, iy: number, phase = 0): string => {
+          const v =
+            Math.sin(ix * 0.22 + iy * 0.1 + phase + Math.sin(iy * 0.26 + phase) * 1.4) * 0.55 +
+            Math.sin(ix * 0.1 - iy * 0.24 + phase * 1.2) * 0.3 +
+            Math.cos((ix + iy) * 0.32) * 0.15;
+          if (v > 0.55) return '#cfa177';
+          if (v > 0.22) return '#bc8a5f';
+          if (v > -0.12) return '#996943';
+          if (v > -0.45) return '#784e30';
+          return '#5b3a22';
+        };
+
+        const concreteTone = (ix: number, iy: number, iz: number): string => {
+          const v = Math.sin(ix * 0.41 + iz * 0.53) * Math.cos(iy * 0.37 - iz * 0.29);
+          if (v > 0.48) return '#8d939b';
+          if (v > 0.08) return '#80868e';
+          if (v > -0.35) return '#727880';
+          return '#636970';
+        };
+
+        const setRadialWoodDisk = (dx: number, dy: number, z0: number, z1: number, r: number, phase: number) => {
+          const r2 = r * r;
+          for (let iy = Math.floor(dy - r); iy <= Math.ceil(dy + r); iy++) {
+            for (let ix = Math.floor(dx - r); ix <= Math.ceil(dx + r); ix++) {
+              const dist2 = (ix + 0.5 - dx) ** 2 + (iy + 0.5 - dy) ** 2;
+              if (dist2 <= r2) {
+                for (let iz = z0; iz <= z1; iz++) {
+                  m.set(ix, iy, iz, iz === z0 ? '#4b301c' : woodGrain(ix, iy, phase));
+                }
+              }
+            }
+          }
+        };
+
+        // 1. Recessed concrete plinth (z=0..4, r=33)
+        m.cyl(cx, cy, 0, 33, 5, '#484d54');
+
+        // 2. Wide circular marbled walnut bench (z=5..9, r=41)
+        m.cyl(cx, cy, 5, 41, 2, '#4b301c');
+        for (let iy = cy - 42; iy <= cy + 42; iy++) {
+          for (let ix = cx - 42; ix <= cx + 42; ix++) {
+            const dist = Math.hypot(ix + 0.5 - cx, iy + 0.5 - cy);
+            if (dist <= 41) {
+              for (let iz = 7; iz <= 9; iz++) {
+                m.set(ix, iy, iz, woodGrain(ix, iy, 0.25));
+              }
+            }
+          }
+        }
+
+        // 3. Six cantilevered round wooden stools on curved black steel tubular L-arms
+        const stoolAngles = [70, 110, 190, 230, 310, 350];
+        for (let si = 0; si < stoolAngles.length; si++) {
+          const rad = (stoolAngles[si] * Math.PI) / 180;
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+          // Horizontal black steel arm from r=32..50 at z=2..4
+          for (let rr = 32; rr <= 50; rr += 0.8) {
+            const ax = cx + cos * rr;
+            const ay = cy + sin * rr;
+            m.box(ax - 1.2, ay - 1.2, 2, 2.6, 2.6, 2.6, '#161a20');
+          }
+          // Vertical riser post at r=50 from z=3..10
+          const sx = cx + cos * 50;
+          const sy = cy + sin * 50;
+          m.cyl(sx, sy, 3, 1.8, 7, '#161a20');
+          // Round marbled walnut seat (r=10, z=10..13)
+          setRadialWoodDisk(sx, sy, 10, 13, 10, si * 1.15);
+        }
+
+        // 4. Central smooth grey concrete cylinder planter (z=9..25, r=22)
+        for (let iz = 9; iz <= 25; iz++) {
+          for (let iy = cy - 23; iy <= cy + 23; iy++) {
+            for (let ix = cx - 23; ix <= cx + 23; ix++) {
+              const dist = Math.hypot(ix + 0.5 - cx, iy + 0.5 - cy);
+              if (dist <= 22) {
+                if (iz >= 23 && dist <= 19.5) {
+                  m.set(ix, iy, iz, '#3b2b1e'); // dark potting soil
+                } else {
+                  m.set(ix, iy, iz, concreteTone(ix, iy, iz));
+                }
+              }
+            }
+          }
+        }
+
+        // 5. Black metal mesh planter collar (z=25..31, r=20.8..22.5)
+        for (let iz = 25; iz <= 31; iz++) {
+          for (let iy = cy - 24; iy <= cy + 24; iy++) {
+            for (let ix = cx - 24; ix <= cx + 24; ix++) {
+              const dx = ix + 0.5 - cx;
+              const dy = iy + 0.5 - cy;
+              const dist = Math.hypot(dx, dy);
+              if (dist < 20.8 || dist > 22.5) continue;
+              if (iz === 25 || iz === 30 || iz === 31) {
+                m.set(ix, iy, iz, '#161a20');
+              } else {
+                const ang = Math.atan2(dy, dx);
+                const seg = Math.floor(((ang + Math.PI) * 16) / Math.PI);
+                const isPost = seg % 4 === 0;
+                const isMesh = (seg + iz) % 2 === 0;
+                if (isPost || isMesh) {
+                  m.set(ix, iy, iz, '#1a2028');
+                }
+              }
+            }
+          }
+        }
+
+        // 6. Lush tropical Monstera / shrub foliage bed bursting over collar rim (z=27..38)
+        const shrubCols = ['#144222', '#1f6132', '#2f8044', '#4aa15a', '#72c477'];
+        const lobes: [number, number, number, number, number, number, number][] = [
+          [cx - 14, cy - 8, 30, 10, 8, 4.5, 0],
+          [cx + 12, cy - 10, 30, 10, 8, 4.5, 0],
+          [cx - 12, cy + 12, 30, 10, 8, 4.5, 1],
+          [cx + 14, cy + 10, 30, 10, 8, 4.5, 1],
+          [cx - 19, cy + 2, 29, 8.5, 6.5, 3.5, 2],
+          [cx + 19, cy - 1, 29, 8.5, 6.5, 3.5, 2],
+          [cx, cy - 16, 31, 9.5, 7, 4, 2],
+          [cx - 2, cy + 16, 31, 9.5, 7, 4, 2],
+          [cx - 8, cy - 2, 34, 9, 8, 4.5, 3],
+          [cx + 8, cy + 4, 34, 9, 8, 4.5, 3],
+          [cx + 5, cy - 9, 35, 7.5, 7, 4, 4],
+          [cx - 10, cy + 7, 35, 7.5, 6.5, 3.5, 4],
+          [cx, cy + 2, 36, 8.5, 8.5, 3.5, 1],
+        ];
+        for (const [lx, ly, lz, rx, ry, rz, ci] of lobes) {
+          m.ellipsoid(lx, ly, lz, rx, ry, rz, (vx, vy, vz) =>
+            (vx + vy + vz) % 5 === 0 ? shrubCols[Math.min(4, ci + 1)] : shrubCols[ci]
+          );
+        }
+
+        // 7. Tall central branching tree trunk (z=26..65) & airy sunlit canopy (z=48..70)
+        const drawLine3D = (
+          x0: number,
+          y0: number,
+          z0: number,
+          x1: number,
+          y1: number,
+          z1: number,
+          r0: number,
+          r1: number,
+          col: string
+        ) => {
+          const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0, z1 - z0) * 1.5);
+          for (let i = 0; i <= steps; i++) {
+            const t = steps === 0 ? 0 : i / steps;
+            const px = x0 + (x1 - x0) * t;
+            const py = y0 + (y1 - y0) * t;
+            const pz = z0 + (z1 - z0) * t;
+            const rr = r0 + (r1 - r0) * t;
+            m.ellipsoid(px, py, pz, rr, rr, Math.max(1, rr * 0.9), col);
+          }
+        };
+
+        // Main slightly crooked trunk
+        drawLine3D(cx, cy, 26, cx - 2, cy + 1, 38, 2.6, 2.2, '#554539');
+        drawLine3D(cx - 2, cy + 1, 38, cx + 1, cy - 1, 47, 2.2, 1.9, '#705d4e');
+        // Companion twin stem
+        drawLine3D(cx + 2, cy - 1, 28, cx + 4, cy - 2, 46, 1.6, 1.3, '#554539');
+
+        // 5 organic upward branches reaching z=65
+        drawLine3D(cx + 1, cy - 1, 47, cx - 14, cy - 8, 63, 1.5, 1.0, '#705d4e');
+        drawLine3D(cx + 1, cy - 1, 47, cx + 12, cy - 11, 64, 1.4, 1.0, '#8c7866');
+        drawLine3D(cx + 1, cy - 1, 47, cx - 11, cy + 13, 62, 1.4, 1.0, '#705d4e');
+        drawLine3D(cx + 4, cy - 2, 46, cx + 15, cy + 10, 65, 1.4, 1.0, '#8c7866');
+        drawLine3D(cx + 1, cy - 1, 47, cx + 1, cy + 2, 66, 1.5, 1.0, '#705d4e');
+
+        // Airy sunlit canopy clusters inside funnel
+        const canopyCols = ['#215830', '#347c45', '#52a15b', '#85ca80'];
+        const canopy: [number, number, number, number, number, number, number][] = [
+          [cx - 15, cy - 8, 62, 11, 9, 5.5, 0],
+          [cx + 13, cy - 11, 63, 11, 9, 5.5, 1],
+          [cx - 11, cy + 13, 61, 10, 9, 5, 0],
+          [cx + 15, cy + 10, 64, 10, 9, 5, 1],
+          [cx, cy, 65, 13, 12, 5.5, 2],
+          [cx - 7, cy - 14, 57, 8, 7, 4.5, 2],
+          [cx + 10, cy + 2, 56, 8, 8, 4.5, 2],
+          [cx - 9, cy + 4, 54, 7.5, 7, 4, 1],
+          [cx - 13, cy - 6, 66, 7, 6, 3.5, 3],
+          [cx + 11, cy - 8, 67, 7, 6, 3.5, 3],
+          [cx + 2, cy + 4, 68, 8, 7, 3.5, 3],
+          [cx + 13, cy + 9, 67, 6.5, 6, 3.5, 3],
+        ];
+        for (const [lx, ly, lz, rx, ry, rz, ci] of canopy) {
+          m.ellipsoid(lx, ly, lz, rx, ry, rz, (vx, vy, vz) =>
+            (vx * 3 + vy * 5 + vz) % 7 === 0 ? null : canopyCols[ci]
+          );
+        }
+
+        // 8. Iconic inverted black perforated metal mesh overhead funnel (z=42..75)
+        // Structural rings
+        for (let iy = 0; iy < 124; iy++) {
+          for (let ix = 0; ix < 124; ix++) {
+            const dx = ix + 0.5 - cx;
+            const dy = iy + 0.5 - cy;
+            const dist = Math.hypot(dx, dy);
+
+            // Bottom steel ring (z=42..44, r=19..21.5)
+            if (dist >= 19 && dist <= 21.5) {
+              for (let iz = 42; iz <= 44; iz++) m.set(ix, iy, iz, '#14181e');
+            }
+            // Mid structural ring (z=57..59, r=31.5..33.5)
+            if (dist >= 31.5 && dist <= 33.5) {
+              for (let iz = 57; iz <= 59; iz++) m.set(ix, iy, iz, '#181d24');
+            }
+            // Heavy wide top steel ring (z=72..75, r=45..48.5)
+            if (dist >= 45 && dist <= 48.5) {
+              for (let iz = 72; iz <= 74; iz++) m.set(ix, iy, iz, '#11151b');
+              m.set(ix, iy, 75, '#2c3442');
+            }
+          }
+        }
+
+        // Flaring conical perforated diamond mesh shell (z=44..72)
+        for (let iz = 44; iz < 72; iz++) {
+          const r = 20.5 + ((iz - 43) / 29) * 26.5;
+          const rMin = Math.floor(r - 1.5);
+          const rMax = Math.ceil(r + 1.5);
+          for (let iy = Math.max(0, Math.floor(cy - rMax)); iy <= Math.min(123, Math.ceil(cy + rMax)); iy++) {
+            for (let ix = Math.max(0, Math.floor(cx - rMax)); ix <= Math.min(123, Math.ceil(cx + rMax)); ix++) {
+              const dx = ix + 0.5 - cx;
+              const dy = iy + 0.5 - cy;
+              const dist = Math.hypot(dx, dy);
+              if (dist < rMin || Math.abs(dist - r) > 1.05) continue;
+              const angle = Math.atan2(dy, dx);
+              if ((Math.floor((angle * 28) / Math.PI) + iz) % 2 === 0) {
+                m.set(ix, iy, iz, '#1a2028');
+              }
+            }
+          }
+        }
+
+        // 6 solid black diagonal structural ribs (0, 60, 120, 180, 240, 300 deg)
+        for (let ri = 0; ri < 6; ri++) {
+          const rad = (ri * 60 * Math.PI) / 180;
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+          for (let iz = 43; iz <= 74; iz++) {
+            const r = 20.5 + ((iz - 43) / 29) * 26.5;
+            const px = cx + cos * r;
+            const py = cy + sin * r;
+            m.box(px - 1, py - 1, iz, 2.2, 2.2, 1.4, '#11151b');
+          }
+        }
+
+        return m;
+      });
     default:
       return null;
   }

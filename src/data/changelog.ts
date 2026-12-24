@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.18.2';
+export const CURRENT_VERSION = 'v1.19.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.19.0',
+    date: '2026-12-24',
+    title: 'Atrium Tree Bench & Matte Black Chairs',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added the large 4×4 Atrium Tree Bench centerpiece (circular marbled wood bench, 6 round stools, concrete planter, tropical plants, tree, and black mesh overhead funnel) in both 2D and 2.5D.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Switched office chairs to sleek matte black across 2D, 2.5D, Map Editor previews, and Desk Editor defaults.',
+      },
+    ],
+  },
   {
     version: 'v1.18.2',
     date: '2026-12-24',

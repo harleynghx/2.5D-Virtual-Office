@@ -34,6 +34,7 @@ export type FurnitureType =
   | 'shelf'
   | 'cabinet'
   | 'plant'
+  | 'atrium_tree'
   | 'spark_pet'
   | 'whiteboard'
   | 'jukebox'
@@ -124,6 +125,8 @@ export interface DeskAssignment {
 
 export type LightingMode = 'day' | 'evening' | 'night';
 
+export const DEFAULT_CHAIR_COLOR = '#1f242d';
+
 export const DEFAULT_DESK_CUSTOMIZATION = (
   deskId: string,
   ownerId: string
@@ -135,7 +138,7 @@ export const DEFAULT_DESK_CUSTOMIZATION = (
   plantStyle: 'none',
   mugStyle: 'none',
   plushieStyle: 'none',
-  chairColor: '#3b82f6',
+  chairColor: DEFAULT_CHAIR_COLOR,
   rugColor: 'none',
   stickyText: '',
   stickyColor: '#fef08a',

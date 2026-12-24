@@ -7,7 +7,7 @@ import {
 import { getChairSpritePair, getOfficeSpriteAtlas } from '../engine/officeSprites';
 import { getOfficePetSpriteSet } from '../engine/officePetSprite';
 import type { Direction } from '../types/avatar';
-import type { FurnitureType, TileType } from '../types/office';
+import { DEFAULT_CHAIR_COLOR, type FurnitureType, type TileType } from '../types/office';
 import { RgbColorWheel } from './RgbColorWheel';
 
 export type AdminToolMode =
@@ -68,6 +68,7 @@ export const FURNITURE_CHOICES: FurnitureType[] = [
   'shelf',
   'cabinet',
   'plant',
+  'atrium_tree',
   'spark_pet',
   'coffee_machine',
   'vending_machine',
@@ -136,7 +137,7 @@ export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string
   ctx.imageSmoothingEnabled = false;
 
   if (ft === 'chair') {
-    const { seat, back } = getChairSpritePair(atlas, '#3b82f6', dir ?? 'up');
+    const { seat, back } = getChairSpritePair(atlas, DEFAULT_CHAIR_COLOR, dir ?? 'up');
     const sc = 1.25;
     ctx.drawImage(seat as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
     ctx.drawImage(back as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
@@ -160,8 +161,9 @@ export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string
   } else {
     const spr = atlas.furniture[ft];
     if (spr) {
-      const rot = dir ? dirToTurnRad(dir) : 0;
-      const rotatedSide = dir === 'left' || dir === 'right';
+      const keepUpright = ft === 'atrium_tree';
+      const rot = !keepUpright && dir ? dirToTurnRad(dir) : 0;
+      const rotatedSide = !keepUpright && (dir === 'left' || dir === 'right');
       const bw = rotatedSide ? spr.height : spr.width;
       const bh = rotatedSide ? spr.width : spr.height;
       const fit = Math.min((W - 8) / bw, (H - 6) / bh);

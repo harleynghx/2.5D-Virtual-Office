@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  DEFAULT_CHAIR_COLOR,
   DEFAULT_DESK_CUSTOMIZATION,
   type DeskAssignment,
   type DeskCustomization,
@@ -24,7 +25,7 @@ interface DeskEditorModalProps {
   onClose: () => void;
 }
 
-const CHAIR_COLORS = ['#3b82f6', '#475569', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+const CHAIR_COLORS = [DEFAULT_CHAIR_COLOR, '#3b82f6', '#475569', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
 const RUG_COLORS = [
   { id: 'none', label: 'None' },
   { id: '#1d4ed8', label: 'Blue' },
