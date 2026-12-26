@@ -19,7 +19,13 @@ export type SfxName =
   | 'ko'
   | 'respawn'
   | 'bubblePop'
-  | 'starSmash';
+  | 'starSmash'
+  | 'swordSlash'
+  | 'shurikenThrow'
+  | 'arcaneCast'
+  | 'bowShot'
+  | 'plasmaHammer'
+  | 'dashWhoosh';
 
 export interface JukeboxTrack {
   id: number;
@@ -259,6 +265,59 @@ class SoundEngine {
         wobOsc.start(now);
         wobOsc.stop(now + 0.24);
         this.playNoiseBurst(ctx, ctx.destination, now + 0.01, 0.14, 0.065, 480);
+        break;
+      }
+      case 'swordSlash': {
+        // Crisp metallic swoosh + steel ring glint
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.09, 0.075, 2200);
+        this.tone(ctx, now, 620, 190, 0.11, 'sawtooth', 0.048);
+        this.tone(ctx, now + 0.015, 1950, 1380, 0.09, 'sine', 0.032);
+        break;
+      }
+      case 'shurikenThrow': {
+        // Fast razor zip whistle + airy hiss
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.048, 0.055, 3800);
+        const zipOsc = ctx.createOscillator();
+        const zipGain = ctx.createGain();
+        zipOsc.type = 'sine';
+        zipOsc.frequency.setValueAtTime(920, now);
+        zipOsc.frequency.exponentialRampToValueAtTime(1680, now + 0.035);
+        zipOsc.frequency.exponentialRampToValueAtTime(640, now + 0.09);
+        zipGain.gain.setValueAtTime(0.0001, now);
+        zipGain.gain.linearRampToValueAtTime(0.055, now + 0.01);
+        zipGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+        zipOsc.connect(zipGain);
+        zipGain.connect(ctx.destination);
+        zipOsc.start(now);
+        zipOsc.stop(now + 0.1);
+        break;
+      }
+      case 'arcaneCast': {
+        // Shimmering mystic fifth sweep + crystalline sparkle
+        this.tone(ctx, now, 360, 740, 0.16, 'sine', 0.065);
+        this.tone(ctx, now + 0.02, 540, 1080, 0.14, 'triangle', 0.048);
+        this.tone(ctx, now + 0.065, 1080, 1480, 0.11, 'sine', 0.04);
+        break;
+      }
+      case 'bowShot': {
+        // Taut bowstring twang + arrow feather release
+        this.tone(ctx, now, 300, 135, 0.11, 'triangle', 0.085);
+        this.tone(ctx, now, 620, 270, 0.08, 'sine', 0.04);
+        this.playNoiseBurst(ctx, ctx.destination, now + 0.015, 0.06, 0.045, 3100);
+        break;
+      }
+      case 'plasmaHammer': {
+        // Thunderous EMP slam + dual crackling arcs
+        this.tone(ctx, now, 125, 36, 0.3, 'sine', 0.13);
+        this.tone(ctx, now, 880, 180, 0.14, 'sawtooth', 0.055);
+        this.tone(ctx, now + 0.055, 1240, 320, 0.11, 'square', 0.032);
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.19, 0.085, 620);
+        break;
+      }
+      case 'dashWhoosh': {
+        // Kinetic air burst for tactical dash
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.12, 0.07, 1600);
+        this.tone(ctx, now, 460, 140, 0.11, 'triangle', 0.05);
         break;
       }
       case 'hitImpact': {

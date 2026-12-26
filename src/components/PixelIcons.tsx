@@ -221,3 +221,49 @@ export const IconRespawn: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
     <rect x="6" y="7" width="4" height="2" />
   </svg>
 );
+
+export const IconSwords: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 16 16" fill="currentColor" className={className} shapeRendering="crispEdges">
+    {/* Blade 1 (top-left to bottom-right) */}
+    <rect x="1" y="1" width="2" height="2" />
+    <rect x="2" y="2" width="2" height="2" />
+    <rect x="3" y="3" width="2" height="2" />
+    <rect x="4" y="4" width="2" height="2" />
+    <rect x="5" y="5" width="2" height="2" />
+    <rect x="6" y="6" width="2" height="2" />
+    <rect x="7" y="7" width="2" height="2" />
+    <rect x="8" y="8" width="2" height="2" />
+    {/* Guard 1 */}
+    <rect x="12" y="7" width="1" height="2" />
+    <rect x="11" y="8" width="1" height="2" />
+    <rect x="10" y="9" width="1" height="2" />
+    <rect x="9" y="10" width="1" height="2" />
+    <rect x="8" y="11" width="1" height="2" />
+    <rect x="7" y="12" width="2" height="1" />
+    {/* Handle & pommel 1 */}
+    <rect x="11" y="11" width="2" height="2" />
+    <rect x="12" y="12" width="2" height="2" />
+    <rect x="13" y="13" width="2" height="2" />
+    {/* Blade 2 (top-right to bottom-left) */}
+    <rect x="13" y="1" width="2" height="2" />
+    <rect x="12" y="2" width="2" height="2" />
+    <rect x="11" y="3" width="2" height="2" />
+    <rect x="10" y="4" width="2" height="2" />
+    <rect x="9" y="5" width="2" height="2" />
+    <rect x="8" y="6" width="2" height="2" />
+    <rect x="7" y="7" width="2" height="2" />
+    <rect x="6" y="8" width="2" height="2" />
+    {/* Guard 2 */}
+    <rect x="3" y="7" width="1" height="2" />
+    <rect x="4" y="8" width="1" height="2" />
+    <rect x="5" y="9" width="1" height="2" />
+    <rect x="6" y="10" width="1" height="2" />
+    <rect x="7" y="11" width="1" height="2" />
+    <rect x="7" y="12" width="2" height="1" />
+    {/* Handle & pommel 2 */}
+    <rect x="3" y="11" width="2" height="2" />
+    <rect x="2" y="12" width="2" height="2" />
+    <rect x="1" y="13" width="2" height="2" />
+  </svg>
+);
+

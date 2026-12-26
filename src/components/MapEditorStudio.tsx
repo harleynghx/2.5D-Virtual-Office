@@ -1723,22 +1723,24 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#0b101b] text-slate-100 select-none">
       {/* Top Studio Toolbar */}
-      <header className="h-13 shrink-0 bg-[#101829] border-b border-[#243247] px-3 flex items-center justify-between gap-2 overflow-x-auto">
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center gap-2 pr-2 border-r border-[#243247]">
-            <span className="w-2 h-2 rounded-full bg-amber-400" />
-            <span className="font-pixel text-xs font-bold text-amber-300 tracking-wide">
-              MAP EDITOR STUDIO
+      <header className="min-h-12 shrink-0 bg-[#101829] border-b border-[#243247] px-2.5 py-1 flex items-center gap-2 min-w-0">
+        {/* Left Brand (pinned) */}
+        <div className="flex items-center gap-1.5 pr-2 border-r border-[#243247] shrink-0 whitespace-nowrap">
+          <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+          <span className="font-pixel text-[11px] font-bold text-amber-300 tracking-wide">
+            MAP EDITOR<span className="hidden 2xl:inline"> STUDIO</span>
+          </span>
+          {dirty && (
+            <span className="text-[8px] font-pixel px-1 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200">
+              UNSAVED
             </span>
-            {dirty && (
-              <span className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200">
-                UNSAVED
-              </span>
-            )}
-          </div>
+          )}
+        </div>
 
+        {/* Scrollable Middle Controls (fits comfortably without scroll at 1280px) */}
+        <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto whitespace-nowrap">
           {/* Map Size Controls */}
-          <div className="flex items-center gap-1 bg-[#0b101b] border border-[#243247] rounded px-1.5 py-1">
+          <div className="flex items-center gap-1 bg-[#0b101b] border border-[#243247] rounded px-1 py-0.5 shrink-0">
             <input
               type="number"
               min={MIN_MAP_WIDTH}
@@ -1748,7 +1750,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleResize();
               }}
-              className="w-11 bg-[#131c2c] border border-slate-700 rounded px-1 py-0.5 text-[11px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
+              className="w-9 bg-[#131c2c] border border-slate-700 rounded px-0.5 py-0.5 text-[10px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
               title={`Width (${MIN_MAP_WIDTH}-${MAX_MAP_WIDTH})`}
             />
             <span className="text-[10px] text-slate-400">×</span>
@@ -1761,13 +1763,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleResize();
               }}
-              className="w-11 bg-[#131c2c] border border-slate-700 rounded px-1 py-0.5 text-[11px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
+              className="w-9 bg-[#131c2c] border border-slate-700 rounded px-0.5 py-0.5 text-[10px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
               title={`Height (${MIN_MAP_HEIGHT}-${MAX_MAP_HEIGHT})`}
             />
             <button
               type="button"
               onClick={handleResize}
-              className="px-2 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-[10px] font-pixel text-white cursor-pointer"
+              className="px-1.5 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-[9px] font-pixel text-white cursor-pointer"
             >
               RESIZE
             </button>
@@ -1776,68 +1778,67 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <button
             type="button"
             onClick={handleEmptyRoom}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer shrink-0"
             title="Start from a blank room shell"
           >
-            EMPTY ROOM
+            EMPTY
           </button>
           <button
             type="button"
             onClick={handleBuildSideBySide}
-            className="px-2 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/50 text-[10px] font-pixel text-emerald-200 cursor-pointer"
+            className="px-1.5 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/50 text-[10px] font-pixel text-emerald-200 cursor-pointer shrink-0"
             title={
               isSideBySide
                 ? 'Keep Old Office on left and start a fresh New Map wing on right'
                 : 'Keep Old Office on left (spawn there) and place your New Map beside it on right'
             }
           >
-            {isSideBySide ? 'NEW SIDE WING' : 'OLD + NEW SIDE'}
+            {isSideBySide ? 'SIDE WING' : 'OLD+NEW'}
           </button>
           <button
             type="button"
             onClick={handleClearObjects}
             disabled={draft.furniture.length === 0}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-200 hover:text-red-200 cursor-pointer disabled:opacity-35"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-200 hover:text-red-200 cursor-pointer disabled:opacity-35 shrink-0"
             title="Remove all placed objects (keep floor & walls)"
           >
-            CLEAR OBJECTS
+            CLEAR
           </button>
           {canResetDefault && (
             <button
               type="button"
               onClick={handleResetDefault}
               disabled={saving}
-              className="px-2 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40"
+              className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40 shrink-0"
               title="Owner only: Reset live office to default template"
             >
-              RESET DEFAULT
+              RESET
             </button>
           )}
-        </div>
 
-        {/* Center Undo/Redo, Snap, Grid, View, Zoom */}
-        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="h-4 w-px bg-[#243247] mx-0.5 shrink-0" />
+
           <button
             type="button"
             onClick={handleUndo}
             disabled={undoStack.length === 0}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35 shrink-0"
             title="Undo (Ctrl+Z)"
           >
-            ↶ UNDO
+            ↶<span className="hidden 2xl:inline"> UNDO</span>
           </button>
           <button
             type="button"
             onClick={handleRedo}
             disabled={redoStack.length === 0}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35 shrink-0"
             title="Redo (Ctrl+Y)"
           >
-            ↷ REDO
+            ↷<span className="hidden 2xl:inline"> REDO</span>
           </button>
 
-          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5">
-            <span className="px-1 text-[8px] font-pixel text-slate-500">SNAP</span>
+          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5 shrink-0">
+            <span className="px-1 text-[8px] font-pixel text-slate-500 hidden xl:inline">SNAP</span>
             {SNAP_OPTIONS.map((opt) => (
               <button
                 key={opt.px}
@@ -1846,7 +1847,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                   snapPxRef.current = opt.px;
                   setSnapPx(opt.px);
                 }}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-pixel cursor-pointer ${
+                className={`px-1.5 py-0.5 rounded text-[9px] font-pixel cursor-pointer ${
                   snapPx === opt.px
                     ? opt.px === 32
                       ? 'bg-amber-400 text-slate-950 font-bold'
@@ -1863,7 +1864,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <button
             type="button"
             onClick={() => setShowGrid((g) => !g)}
-            className={`px-2 py-1 rounded border text-[10px] font-pixel cursor-pointer ${
+            className={`px-1.5 py-1 rounded border text-[10px] font-pixel cursor-pointer shrink-0 ${
               showGrid
                 ? 'bg-slate-700 border-slate-500 text-white'
                 : 'bg-[#131c2c] border-[#243247] text-slate-400'
@@ -1875,7 +1876,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <button
             type="button"
             onClick={() => setPreview25D((v) => !v)}
-            className={`px-2 py-1 rounded border text-[10px] font-pixel flex items-center gap-1 cursor-pointer ${
+            className={`px-1.5 py-1 rounded border text-[10px] font-pixel flex items-center gap-1 cursor-pointer shrink-0 ${
               preview25D
                 ? 'bg-indigo-500 border-indigo-300 text-white font-bold'
                 : 'bg-[#131c2c] border-[#243247] text-slate-200 hover:bg-[#1e293b]'
@@ -1887,7 +1888,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           </button>
 
           {preview25D && (
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 onClick={() => rotateCamera(cameraRef.current, -1)}
@@ -1907,7 +1908,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             </div>
           )}
 
-          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5">
+          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => handleZoomStep(-1)}
@@ -1916,7 +1917,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             >
               -
             </button>
-            <span className="text-[10px] font-mono text-slate-300 w-9 text-center">
+            <span className="text-[10px] font-mono text-slate-300 w-8 text-center">
               {zoomLabel}
             </span>
             <button
@@ -1927,24 +1928,25 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             >
               +
             </button>
-            <button
-              type="button"
-              onClick={() => fitView()}
-              className="p-1 rounded hover:bg-[#1e293b] text-amber-300 cursor-pointer"
-              title="Fit whole map"
-            >
-              <IconFit className="w-3 h-3" />
-            </button>
           </div>
         </div>
 
-        {/* Right Cancel / Save & Publish */}
-        <div className="flex items-center gap-1.5 shrink-0 pl-2 border-l border-[#243247]">
+        {/* Right Pinned Actions: Fit, Cancel, Save & Publish */}
+        <div className="flex items-center gap-1.5 shrink-0 pl-2 border-l border-[#243247] whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => fitView()}
+            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-amber-300 flex items-center gap-1 cursor-pointer"
+            title="Fit whole map"
+          >
+            <IconFit className="w-3 h-3" />
+            <span>FIT</span>
+          </button>
           <button
             type="button"
             disabled={saving}
             onClick={handleCancel}
-            className="px-3 py-1.5 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-slate-600 text-[11px] font-pixel text-slate-200 cursor-pointer disabled:opacity-40"
+            className="px-2.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-slate-600 text-[10px] font-pixel text-slate-200 cursor-pointer disabled:opacity-40"
           >
             CANCEL
           </button>
@@ -1953,7 +1955,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             disabled={saving}
             onClick={() => void handleSave()}
             title="Save and publish this office layout for all teammates (Ctrl+S)"
-            className="px-3.5 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-pixel font-bold text-[11px] shadow cursor-pointer disabled:opacity-50"
+            className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-pixel font-bold text-[10px] shadow cursor-pointer disabled:opacity-50"
           >
             {saving ? 'PUBLISHING...' : 'SAVE & PUBLISH'}
           </button>
@@ -2431,34 +2433,33 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       </div>
 
       {/* Bottom Status Bar */}
-      <footer className="h-7 shrink-0 bg-[#0d1422] border-t border-[#243247] px-3 flex items-center justify-between text-[10px] font-mono text-slate-400">
-        <div className="flex items-center gap-3">
-          <span>
-            Tile ({cursorReadout.tx}, {cursorReadout.ty}) • ({cursorReadout.px}px, {cursorReadout.py}
-            px)
+      <footer className="h-7 shrink-0 bg-[#0d1422] border-t border-[#243247] px-3 flex items-center justify-between gap-3 text-[10px] font-mono text-slate-400 overflow-hidden whitespace-nowrap">
+        <div className="flex items-center gap-2.5 min-w-0 truncate whitespace-nowrap">
+          <span className="shrink-0">
+            Tile ({cursorReadout.tx}, {cursorReadout.ty}) • ({cursorReadout.px}px, {cursorReadout.py}px)
           </span>
-          <span className="text-slate-600">|</span>
-          <span>
+          <span className="text-slate-600 shrink-0">|</span>
+          <span className="shrink-0">
             Map {draft.width}×{draft.height}
           </span>
-          <span className="text-slate-600">|</span>
-          <span>{draft.furniture.length} objects</span>
-          <span className="text-slate-600">|</span>
-          <span>{draft.zones.length} zones</span>
-          <span className="text-slate-600">|</span>
-          <span className={snapPx === 32 ? 'text-amber-300' : 'text-sky-300'}>
+          <span className="text-slate-600 shrink-0">|</span>
+          <span className="shrink-0">{draft.furniture.length} obj</span>
+          <span className="text-slate-600 shrink-0">|</span>
+          <span className="shrink-0">{draft.zones.length} zones</span>
+          <span className="text-slate-600 shrink-0">|</span>
+          <span className={`shrink-0 ${snapPx === 32 ? 'text-amber-300' : 'text-sky-300'}`}>
             Snap: {SNAP_OPTIONS.find((o) => o.px === snapPx)?.label ?? `${snapPx}px`}
           </span>
         </div>
-        <div className="hidden md:flex items-center gap-3 text-slate-500">
+        <div className="hidden lg:flex items-center gap-2.5 text-slate-500 min-w-0 truncate whitespace-nowrap">
           <span>V Select</span>
           <span>B Brush</span>
           <span>G Fill</span>
-          <span>S Free/Tile</span>
-          <span>Alt Hold Flip</span>
-          <span>Drag-Box Select</span>
+          <span>S Snap</span>
+          <span>Alt Flip</span>
+          <span>Drag-Box</span>
           <span>Ctrl+A All</span>
-          <span>Del Delete</span>
+          <span>Del</span>
           <span>Ctrl+Z/Y Undo/Redo</span>
           <span>Ctrl+S Publish</span>
         </div>

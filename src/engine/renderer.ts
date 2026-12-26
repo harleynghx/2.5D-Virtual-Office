@@ -779,18 +779,33 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     ctx.fillText(z.label, cx, cy + 0.5);
   }
 
-  // Desk owner plaques
+  // Desk owner plaques (anchored away from paired chair on the desk's back/top edge)
   ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
   for (const item of layout.furniture) {
     if (item.type !== 'desk_slot') continue;
     const assign = assignmentByDesk.get(item.id);
     const label = assign ? assign.ownerName : item.meta?.deskLabel ?? 'Open Desk';
-    const pos = toScreen((item.x + item.w / 2) * TILE_SIZE, (item.y + item.h) * TILE_SIZE + 4, 0);
+    const dir = item.dir ?? 'down';
+    let px = (item.x + item.w / 2) * TILE_SIZE;
+    let py = item.y * TILE_SIZE + (flat ? -2 : 4);
+    if (dir === 'up') {
+      py = (item.y + item.h) * TILE_SIZE + (flat ? 2 : -4);
+    } else if (dir === 'left') {
+      px = (item.x + item.w) * TILE_SIZE + (flat ? 2 : -4);
+      py = (item.y + item.h / 2) * TILE_SIZE;
+    } else if (dir === 'right') {
+      px = item.x * TILE_SIZE + (flat ? -2 : 4);
+      py = (item.y + item.h / 2) * TILE_SIZE;
+    }
+    const pos = toScreen(px, py, flat ? 0 : 12);
     if (pos.sx < -80 || pos.sx > width + 80 || pos.sy < -30 || pos.sy > height + 30) continue;
     const w = ctx.measureText(label).width + 10;
-    ctx.fillStyle = assign ? 'rgba(13, 20, 34, 0.88)' : 'rgba(27, 38, 56, 0.72)';
+    ctx.fillStyle = assign ? 'rgba(13, 20, 34, 0.90)' : 'rgba(20, 29, 45, 0.80)';
     ctx.fillRect(pos.sx - w / 2, pos.sy - 7, w, 14);
-    ctx.fillStyle = assign ? '#f5c84c' : '#94a3b8';
+    ctx.strokeStyle = assign ? 'rgba(245, 200, 76, 0.55)' : 'rgba(148, 163, 184, 0.30)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pos.sx - w / 2 + 0.5, pos.sy - 6.5, w - 1, 13);
+    ctx.fillStyle = assign ? '#f5c84c' : '#cbd5e1';
     ctx.fillText(label, pos.sx, pos.sy + 0.5);
   }
 

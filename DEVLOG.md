@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Add character classes, animated weapons, Practice Arena, and UI fixes
+2026-12-27 03:36 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added six selectable character classes (Office Pro, Pixel Knight, Cyber Ninja, Arcane Mage, Forest Ranger, and Mecha Unit) with unique weapons, plus six new outfits, four hair styles, and six accessories saved inside avatar profiles.
+  - Built 16 crisp pixel-art held weapon sprites and five-phase fighting animations (windup, active swing or recoil, projectile trails, ground decals, and recovery) along with new Web Audio sound effects and a tactical Dash (`Space` or `Shift`).
+  - Added a zero-network Solo Practice Arena button (`ARENA`) in the bottom toolbar with a Sparring Bot and live loadout switcher so you can test every class and hero skin weapon instantly without sending Supabase traffic.
+  - Polished UI layout issues found in QA: pinned the Save/Cancel footer in Avatar Studio, kept Sign-In inputs inside their card border, prevented Map Editor toolbars from overflowing at 1280px, offset 2.5D desk nameplates off chairs, and added an inline pixel-art favicon.
+- **Supabase SQL touched:** None
+
 ### Fix duel teleporting, desk chair spawning, and bundle splitting
 2026-12-27 00:13 · `aryan-dev` · **Aryan**
 

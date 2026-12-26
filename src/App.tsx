@@ -12,7 +12,7 @@ import {
   type CameraState,
   type ViewMode,
 } from './engine/camera';
-import { getWeaponForSkin } from './engine/combat';
+import { getWeaponForAvatar } from './engine/combat';
 import { ensureDeskChairs } from './engine/mapEditorUtils';
 import {
   loadSavedLocalSpot,
@@ -21,6 +21,7 @@ import {
 } from './engine/simulation';
 import {
   AVATAR_SKIN_META,
+  DEFAULT_AVATAR_CONFIG,
   type AvatarConfig,
   type EmoteId,
   type HeldItem,
@@ -84,6 +85,21 @@ const JukeboxModal = lazy(() =>
 const ChangelogModal = lazy(() =>
   import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }))
 );
+
+const noop = () => {};
+
+const SPARRING_BOT_AVATAR: AvatarConfig = {
+  ...DEFAULT_AVATAR_CONFIG,
+  skinColor: '#e5b887',
+  hairStyle: 'spiky',
+  hairColor: '#1e293b',
+  outfitStyle: 'hoodie',
+  outfitColor: '#ef4444',
+  pantsColor: '#1f2937',
+  accessory: 'headphones',
+  nameplateColor: '#fb7185',
+  skin: 'none',
+};
 
 export const App: React.FC = () => {
   const supabaseAvailable = isSupabaseConfigured();
@@ -165,6 +181,10 @@ export const App: React.FC = () => {
     isHost: boolean;
     opponent: DuelParticipant;
   } | null>(null);
+  const [practiceDuel, setPracticeDuel] = useState<{
+    duelId: string;
+    opponent: DuelParticipant;
+  } | null>(null);
 
   const duelArenaHandleRef = useRef<DuelArenaHandle | null>(null);
   const activeDuelRef = useRef(activeDuel);
@@ -197,10 +217,25 @@ export const App: React.FC = () => {
 
   // Preload DuelArena chunk before a duel starts so mount is instant with zero dropped packets
   useEffect(() => {
-    if (challengeTarget || incomingDuel || outgoingDuel) {
+    if (challengeTarget || incomingDuel || outgoingDuel || practiceDuel) {
       void import('./components/DuelArena');
     }
-  }, [challengeTarget, incomingDuel, outgoingDuel]);
+  }, [challengeTarget, incomingDuel, outgoingDuel, practiceDuel]);
+
+  const openPracticeArena = useCallback(() => {
+    if (activeDuelRef.current) return;
+    void import('./components/DuelArena');
+    soundEngine.playSfx('uiClick');
+    setAdminEditMode(false);
+    setPracticeDuel({
+      duelId: `practice-${Date.now()}`,
+      opponent: {
+        userId: 'practice-bot',
+        displayName: 'Sparring Bot',
+        avatar: SPARRING_BOT_AVATAR,
+      },
+    });
+  }, []);
 
   // Expire phantom live whiteboard strokes after 10s (e.g. peer disconnected mid-stroke)
   const hasLiveStrokes = Object.keys(liveStrokes).length > 0;
@@ -396,6 +431,7 @@ export const App: React.FC = () => {
                 sentAt: Date.now(),
               });
               soundEngine.playSfx('respawn');
+              setPracticeDuel(null);
               setActiveDuel({
                 duelId: payload.duelId,
                 isHost: false,
@@ -433,6 +469,7 @@ export const App: React.FC = () => {
           setOutgoingDuel(null);
           if (payload.accepted) {
             soundEngine.playSfx('respawn');
+            setPracticeDuel(null);
             setActiveDuel({
               duelId: out.duelId,
               isHost: true,
@@ -935,9 +972,10 @@ export const App: React.FC = () => {
     ? layout.furniture.find((f) => f.type === 'desk_slot' && f.id === deskModalId)
     : undefined;
 
-  const canvasPaused = Boolean(activeDuel) || adminEditMode;
+  const canvasPaused = Boolean(activeDuel || practiceDuel) || adminEditMode;
   const canvasInputDisabled = Boolean(
     activeDuel ||
+      practiceDuel ||
       adminEditMode ||
       showAvatarModal ||
       (deskModalId && activeDeskItem) ||
@@ -1086,6 +1124,7 @@ export const App: React.FC = () => {
             setIncomingDuel(null);
             setOutgoingDuel(null);
             setActiveDuel(null);
+            setPracticeDuel(null);
             setSnapshotLoaded(false);
             setLayout(createDefaultOfficeLayout());
             setConnectionStatus('connected');
@@ -1193,6 +1232,7 @@ export const App: React.FC = () => {
         jukeboxPlaying={jukeboxState.playing}
         onOpenJukebox={() => setShowJukebox(true)}
         onOpenAvatarEditor={() => setShowAvatarModal(true)}
+        onOpenPracticeArena={activeDuel ? undefined : openPracticeArena}
         hasClaimedDesk={Boolean(myClaimedDesk)}
         onOpenDeskEditor={() => {
           if (myClaimedDesk) setDeskModalId(myClaimedDesk.deskId);
@@ -1454,6 +1494,7 @@ export const App: React.FC = () => {
                   sentAt: Date.now(),
                 });
                 soundEngine.playSfx('respawn');
+                setPracticeDuel(null);
                 setActiveDuel({
                   duelId: inv.duelId,
                   isHost: false,
@@ -1507,7 +1548,7 @@ export const App: React.FC = () => {
             <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
               Your weapon:{' '}
               <span className="font-semibold text-amber-300">
-                {getWeaponForSkin(profile.avatar.skin).label}
+                {getWeaponForAvatar(profile.avatar).label}
               </span>
             </div>
             <div className="mt-4 flex items-center gap-2">
@@ -1580,6 +1621,40 @@ export const App: React.FC = () => {
               showToast('Returned to the office');
             }}
             handleRef={duelArenaHandleRef}
+          />
+        </Suspense>
+      )}
+
+      {/* Zero-network Solo Practice Arena */}
+      {practiceDuel && !activeDuel && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-[#0b101b]/95 flex items-center justify-center font-pixel text-sm text-amber-300">
+              LOADING PRACTICE ARENA...
+            </div>
+          }
+        >
+          <DuelArena
+            key={practiceDuel.duelId}
+            duelId={practiceDuel.duelId}
+            isHost
+            practiceMode
+            localPlayer={{
+              userId: profile.id,
+              displayName: profile.displayName,
+              avatar: profile.avatar,
+            }}
+            opponent={practiceDuel.opponent}
+            onBroadcastVel={noop}
+            onBroadcastAttack={noop}
+            onBroadcastDamage={noop}
+            onBroadcastDuelEnd={noop}
+            onBroadcastHealthPackSpawn={noop}
+            onBroadcastHealthPackPickup={noop}
+            onExit={() => {
+              setPracticeDuel(null);
+              showToast('Left Practice Arena');
+            }}
           />
         </Suspense>
       )}

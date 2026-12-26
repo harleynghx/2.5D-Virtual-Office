@@ -20,6 +20,7 @@ import {
   IconSoundOn,
   IconSun,
   IconSunset,
+  IconSwords,
 } from './PixelIcons';
 
 interface BottomToolbarProps {
@@ -35,6 +36,7 @@ interface BottomToolbarProps {
   jukeboxPlaying: boolean;
   onOpenJukebox: () => void;
   onOpenAvatarEditor: () => void;
+  onOpenPracticeArena?: () => void;
   hasClaimedDesk: boolean;
   onOpenDeskEditor: () => void;
   userRole: UserRole;
@@ -61,6 +63,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   jukeboxPlaying,
   onOpenJukebox,
   onOpenAvatarEditor,
+  onOpenPracticeArena,
   hasClaimedDesk,
   onOpenDeskEditor,
   userRole,
@@ -205,6 +208,18 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           <IconAvatar className="w-3.5 h-3.5 text-sky-300" />
           <span className="hidden sm:inline">AVATAR</span>
         </button>
+
+        {onOpenPracticeArena && (
+          <button
+            type="button"
+            onClick={onOpenPracticeArena}
+            className="bg-[#131c2c] hover:bg-rose-950/60 border border-rose-500/40 hover:border-rose-400/70 rounded-md px-2.5 py-1.5 text-xs font-pixel text-rose-300 flex items-center gap-1.5 cursor-pointer"
+            title="Solo Weapon Practice & Sparring (0 network usage)"
+          >
+            <IconSwords className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">ARENA</span>
+          </button>
+        )}
 
         {hasClaimedDesk && (
           <button

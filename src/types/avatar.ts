@@ -6,13 +6,23 @@ export type HairStyle =
   | 'bob'
   | 'long'
   | 'curly'
-  | 'bun';
+  | 'bun'
+  | 'ponytail'
+  | 'mohawk'
+  | 'twin_tails'
+  | 'fade';
 
 export type OutfitStyle =
   | 'hoodie'
   | 'tshirt'
   | 'blazer'
-  | 'overalls';
+  | 'overalls'
+  | 'kimono'
+  | 'armor'
+  | 'labcoat'
+  | 'jersey'
+  | 'cloak'
+  | 'streetwear';
 
 export type Accessory =
   | 'none'
@@ -20,7 +30,21 @@ export type Accessory =
   | 'headphones'
   | 'beanie'
   | 'cap'
-  | 'beard';
+  | 'beard'
+  | 'visor'
+  | 'wizard_hat'
+  | 'crown'
+  | 'cat_ears'
+  | 'scarf'
+  | 'halo';
+
+export type CharacterClass =
+  | 'office'
+  | 'knight'
+  | 'cyber_ninja'
+  | 'mage'
+  | 'ranger'
+  | 'mecha';
 
 export type AvatarSkin =
   | 'none'
@@ -45,6 +69,7 @@ export interface AvatarConfig {
   accessory: Accessory;
   nameplateColor: string;
   skin?: AvatarSkin;
+  characterClass?: CharacterClass;
 }
 
 export type UserStatus = 'working' | 'idle' | 'meeting' | 'break' | 'dnd';
@@ -70,6 +95,61 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   accessory: 'none',
   nameplateColor: '#38bdf8',
   skin: 'none',
+  characterClass: 'office',
+};
+
+export const CHARACTER_CLASS_META: Record<
+  CharacterClass,
+  {
+    label: string;
+    shortLabel: string;
+    weaponLabel: string;
+    badgeBg: string;
+    textColor: string;
+  }
+> = {
+  office: {
+    label: 'Office Pro',
+    shortLabel: 'Office',
+    weaponLabel: 'Fists',
+    badgeBg: 'rgba(100,116,139,0.22)',
+    textColor: '#cbd5e1',
+  },
+  knight: {
+    label: 'Pixel Knight',
+    shortLabel: 'Knight',
+    weaponLabel: 'Pixel Sword',
+    badgeBg: 'rgba(56,189,248,0.22)',
+    textColor: '#bae6fd',
+  },
+  cyber_ninja: {
+    label: 'Cyber Ninja',
+    shortLabel: 'Ninja',
+    weaponLabel: 'Shuriken',
+    badgeBg: 'rgba(34,211,238,0.22)',
+    textColor: '#67e8f9',
+  },
+  mage: {
+    label: 'Arcane Mage',
+    shortLabel: 'Mage',
+    weaponLabel: 'Arcane Staff',
+    badgeBg: 'rgba(168,85,247,0.24)',
+    textColor: '#d8b4fe',
+  },
+  ranger: {
+    label: 'Forest Ranger',
+    shortLabel: 'Ranger',
+    weaponLabel: 'Pixel Bow',
+    badgeBg: 'rgba(74,222,128,0.22)',
+    textColor: '#86efac',
+  },
+  mecha: {
+    label: 'Mecha Unit',
+    shortLabel: 'Mecha',
+    weaponLabel: 'Plasma Hammer',
+    badgeBg: 'rgba(250,204,21,0.22)',
+    textColor: '#fde047',
+  },
 };
 
 export const AVATAR_SKIN_META: Record<

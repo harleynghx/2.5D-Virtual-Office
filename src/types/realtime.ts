@@ -32,7 +32,12 @@ export type WeaponId =
   | 'saber_green'
   | 'blaster'
   | 'bubble_wand'
-  | 'star_smash';
+  | 'star_smash'
+  | 'pixel_sword'
+  | 'shuriken'
+  | 'arcane_staff'
+  | 'pixel_bow'
+  | 'plasma_hammer';
 
 export interface AttackPayload {
   attackId: string;
@@ -44,6 +49,7 @@ export interface AttackPayload {
   targetX: number;
   targetY: number;
   angle: number;
+  combo?: 0 | 1;
   duelId?: string;
   sentAt: number;
 }

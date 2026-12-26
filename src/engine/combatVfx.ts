@@ -12,6 +12,27 @@ export interface GroundImpactRing {
   durationMs: number;
 }
 
+export type ArenaDecalKind =
+  | 'cracked_earth'
+  | 'starfish_splash'
+  | 'emp_scorch'
+  | 'arcane_rune'
+  | 'laser_burn'
+  | 'bubble_puddle'
+  | 'web_splat';
+
+export interface ArenaDecal {
+  x: number;
+  y: number;
+  kind: ArenaDecalKind;
+  color: string;
+  glow?: string;
+  radius: number;
+  rotation: number;
+  createdAt: number;
+  durationMs: number;
+}
+
 let hitFlashCanvas: HTMLCanvasElement | null = null;
 let hitFlashCtx: CanvasRenderingContext2D | null = null;
 
@@ -54,6 +75,80 @@ function traceStarPolygon(
   ctx.closePath();
 }
 
+function drawTaperedCrescent(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  tailAngle: number,
+  headAngle: number,
+  maxThickness: number,
+  fillStyle: string,
+  segments = 14
+): void {
+  ctx.beginPath();
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const a = tailAngle + (headAngle - tailAngle) * t;
+    // Bulge toward the leading blade edge, taper cleanly to a razor point at tail
+    const w = maxThickness * Math.sin(Math.pow(t, 0.72) * Math.PI * 0.85);
+    const r = radius + w * 0.45;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  for (let i = segments; i >= 0; i--) {
+    const t = i / segments;
+    const a = tailAngle + (headAngle - tailAngle) * t;
+    const w = maxThickness * Math.sin(Math.pow(t, 0.72) * Math.PI * 0.85);
+    const r = Math.max(4, radius - w * 0.55);
+    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+}
+
+function drawFourPointGlint(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  outerR: number,
+  color: string
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = color;
+  traceStarPolygon(ctx, 4, outerR, outerR * 0.24, Math.PI / 4);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawElectricArc(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  jitter: number,
+  seed: number,
+  segments = 4
+): void {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const nx = -dy / len;
+  const ny = dx / len;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  for (let i = 1; i < segments; i++) {
+    const t = i / segments;
+    const off = Math.sin(seed * 12.7 + i * 5.3) * jitter;
+    ctx.lineTo(x1 + dx * t + nx * off, y1 + dy * t + ny * off);
+  }
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+}
+
 export function drawSlashEffect(
   ctx: CanvasRenderingContext2D,
   slash: ActiveSlashEffect,
@@ -62,7 +157,11 @@ export function drawSlashEffect(
   const progress = Math.max(0, Math.min(1, (now - slash.createdAt) / slash.durationMs));
   if (progress >= 1) return;
 
+  // 4-frame stepped progression gives crisp pixel-action punch
+  const frameIdx = Math.min(3, Math.floor(progress * 4));
+  const stepped = (frameIdx + 0.5) / 4;
   const alpha = 1 - progress * progress;
+  const flip = slash.combo === 1 ? -1 : 1;
 
   ctx.save();
   ctx.translate(slash.x, slash.y - 6);
@@ -72,9 +171,9 @@ export function drawSlashEffect(
     // Rotating 5-pointed starfish shockwave + inner starburst + 5 coral/seafoam tip puffs
     const outerR = slash.range * (0.3 + progress * 0.78);
     const innerR = outerR * 0.46;
-    const rot = slash.angle * 0.25 + progress * 0.85;
+    const rot = slash.angle * 0.25 + flip * progress * 0.9;
 
-    ctx.fillStyle = 'rgba(244, 114, 182, 0.18)';
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.2)';
     ctx.strokeStyle = slash.color;
     ctx.lineWidth = Math.max(2, 6 - progress * 3.5);
     ctx.lineJoin = 'round';
@@ -82,13 +181,11 @@ export function drawSlashEffect(
     ctx.fill();
     ctx.stroke();
 
-    // Inner bright yellow starburst
     ctx.strokeStyle = slash.glow;
     ctx.lineWidth = Math.max(1.4, 3 - progress * 1.6);
     traceStarPolygon(ctx, 5, outerR * 0.62, innerR * 0.52, rot + Math.PI / 5);
     ctx.stroke();
 
-    // 5 coral/seafoam dust puffs blooming out from the star tips
     const puffR = Math.max(1.2, 4.5 - progress * 3);
     const tipDist = outerR * (0.94 + progress * 0.18);
     for (let i = 0; i < 5; i++) {
@@ -100,84 +197,219 @@ export function drawSlashEffect(
       ctx.arc(px, py, puffR, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (slash.weaponId === 'plasma_hammer') {
+    // Crackling cyan/yellow EMP lightning rings + radial discharge bolts
+    const r = slash.range * (0.28 + progress * 0.8);
+    const pulseSeed = frameIdx * 3.7 + slash.angle;
+
+    ctx.globalAlpha = alpha * 0.25;
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer cyan EMP wave
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.strokeStyle = slash.color;
+    ctx.lineWidth = Math.max(2, 6 - progress * 4);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner crackling yellow ring
+    ctx.strokeStyle = slash.glow;
+    ctx.lineWidth = Math.max(1.4, 3.2 - progress * 2);
+    ctx.beginPath();
+    for (let i = 0; i <= 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + pulseSeed * 0.2;
+      const jitter = Math.sin(i * 4.3 + pulseSeed * 5) * (4 * (1 - progress * 0.5));
+      const rr = r * 0.68 + jitter;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // 6 jagged lightning arcs jumping outward from core
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + frameIdx * 0.35;
+      const sx = Math.cos(a) * (r * 0.24);
+      const sy = Math.sin(a) * (r * 0.24);
+      const ex = Math.cos(a) * (r * 1.06);
+      const ey = Math.sin(a) * (r * 1.06);
+      ctx.strokeStyle = i % 2 === 0 ? '#fde047' : '#e0f2fe';
+      ctx.lineWidth = i % 2 === 0 ? 2 : 1.5;
+      drawElectricArc(ctx, sx, sy, ex, ey, 6, pulseSeed + i * 2.1, 4);
+    }
+
+    drawFourPointGlint(ctx, 0, 0, (1 - progress * 0.5) * 14, '#fef9c3');
   } else if (slash.kind === 'shockwave') {
-    // Hulk Smash expanding shockwave + fractured radial spikes
+    // Hulk Smash expanding earth shockwave + fractured radial spikes + debris chunks
     const r = slash.range * (0.25 + progress * 0.85);
 
     ctx.strokeStyle = slash.glow;
     ctx.globalAlpha = alpha * 0.35;
-    ctx.lineWidth = Math.max(3, 11 - progress * 6);
+    ctx.lineWidth = Math.max(3, 12 - progress * 6.5);
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = slash.color;
-    ctx.lineWidth = Math.max(2, 5.5 - progress * 3.5);
+    ctx.lineWidth = Math.max(2, 6 - progress * 3.5);
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.strokeStyle = slash.glow;
-    ctx.lineWidth = Math.max(1.2, 2.5 - progress * 1.2);
+    ctx.lineWidth = Math.max(1.2, 2.8 - progress * 1.2);
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Radial ground fracture lines
-    ctx.strokeStyle = slash.glow;
-    ctx.globalAlpha = alpha * 0.65;
-    ctx.lineWidth = 2;
+    // Jagged earth fracture rays + dark rubble chips
+    ctx.globalAlpha = alpha * 0.72;
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI) / 3 + 0.25;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * (r * 0.55), Math.sin(a) * (r * 0.55));
-      ctx.lineTo(Math.cos(a) * (r * 1.06), Math.sin(a) * (r * 1.06));
-      ctx.stroke();
+      ctx.strokeStyle = i % 2 === 0 ? slash.glow : '#14532d';
+      ctx.lineWidth = 2.2;
+      drawElectricArc(
+        ctx,
+        Math.cos(a) * (r * 0.45),
+        Math.sin(a) * (r * 0.45),
+        Math.cos(a) * (r * 1.08),
+        Math.sin(a) * (r * 1.08),
+        3.5,
+        i * 1.7 + 0.4,
+        3
+      );
+      const rx = Math.cos(a + 0.12) * (r * 0.9);
+      const ry = Math.sin(a + 0.12) * (r * 0.9);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(Math.round(rx - 2), Math.round(ry - 2), 4, 4);
     }
   } else {
-    // Regular melee arc (fists & lightsabers) with layered glow instead of expensive shadowBlur
+    // 4-frame tapered crescent melee arc with CW/CCW combo flip
     const halfArc = slash.arcRad / 2;
-    const radius = slash.range * (0.85 + progress * 0.15);
-    const startA = slash.angle - halfArc;
-    const endA = slash.angle + halfArc;
+    const radius = slash.range * (0.82 + stepped * 0.18);
+    const fullTail = slash.angle - flip * halfArc;
+    const fullHead = slash.angle + flip * halfArc;
+    const headFrac = Math.min(1, 0.36 + stepped * 0.72);
+    const tailFrac = Math.max(0, (progress - 0.18) * 0.68);
+    const tailA = fullTail + (fullHead - fullTail) * tailFrac;
+    const headA = fullTail + (fullHead - fullTail) * headFrac;
+    const taper = 1 - progress * 0.32;
     const isFists = slash.weaponId === 'fists';
-    const taper = 1 - progress * 0.35;
+    const isSword = slash.weaponId === 'pixel_sword';
+    const isSaber =
+      slash.weaponId === 'saber_red' ||
+      slash.weaponId === 'saber_blue' ||
+      slash.weaponId === 'saber_green';
 
-    ctx.lineCap = 'round';
+    if (isSaber) {
+      // Two glowing afterimage trails behind primary blade sweep
+      for (let e = 2; e >= 1; e--) {
+        const echoTail = fullTail + (fullHead - fullTail) * Math.max(0, tailFrac - e * 0.08);
+        const echoHead = fullTail + (fullHead - fullTail) * Math.max(0.15, headFrac - e * 0.12);
+        ctx.globalAlpha = alpha * (e === 1 ? 0.28 : 0.14);
+        drawTaperedCrescent(ctx, radius * (1 - e * 0.08), echoTail, echoHead, 10 * taper, slash.glow);
+      }
 
-    // Trailing inner echo arc
-    ctx.globalAlpha = alpha * 0.3;
-    ctx.strokeStyle = slash.glow;
-    ctx.lineWidth = Math.max(2, (isFists ? 4 : 6) * taper);
-    ctx.beginPath();
-    ctx.arc(0, 0, radius * 0.78, startA + 0.12, endA - 0.12);
-    ctx.stroke();
+      // Outer lightsaber aura crescent
+      ctx.globalAlpha = alpha * 0.45;
+      drawTaperedCrescent(ctx, radius, tailA, headA, 18 * taper, slash.glow);
+      // Saturated blade core
+      ctx.globalAlpha = alpha;
+      drawTaperedCrescent(ctx, radius, tailA, headA, 11 * taper, slash.color);
+      // White hot plasma core
+      drawTaperedCrescent(ctx, radius, tailA + (headA - tailA) * 0.1, headA, 4.5 * taper, '#ffffff');
+    } else if (isSword) {
+      // Stepped metallic glint ribbon
+      ctx.globalAlpha = alpha * 0.28;
+      drawTaperedCrescent(ctx, radius * 0.84, fullTail, headA, 9 * taper, slash.glow);
+      ctx.globalAlpha = alpha * 0.92;
+      drawTaperedCrescent(ctx, radius, tailA, headA, 14 * taper, slash.color);
+      ctx.globalAlpha = alpha;
+      drawTaperedCrescent(ctx, radius + 2, tailA + (headA - tailA) * 0.2, headA, 4.8 * taper, '#ffffff');
 
-    // Wide translucent outer glow
-    ctx.globalAlpha = alpha * 0.38;
-    ctx.strokeStyle = slash.glow;
-    ctx.lineWidth = Math.max(4, (isFists ? 9 : 14) * taper);
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, startA, endA);
-    ctx.stroke();
+      // Sharp metallic sky-blue glint star at the leading edge
+      const tipX = Math.cos(headA) * (radius + 2);
+      const tipY = Math.sin(headA) * (radius + 2);
+      drawFourPointGlint(ctx, tipX, tipY, (1 - progress * 0.45) * 9.5, '#e0f2fe');
+      drawFourPointGlint(ctx, tipX, tipY, (1 - progress * 0.45) * 4.5, '#ffffff');
+    } else if (isFists) {
+      // Snappy tapered punch arc + kinetic impact streaks
+      ctx.globalAlpha = alpha * 0.35;
+      drawTaperedCrescent(ctx, radius * 0.86, tailA, headA, 10 * taper, slash.glow);
+      ctx.globalAlpha = alpha * 0.95;
+      drawTaperedCrescent(ctx, radius, tailA, headA, 6.5 * taper, slash.color);
 
-    // Primary color arc
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = slash.color;
-    ctx.lineWidth = Math.max(2.5, (isFists ? 5 : 8) * taper);
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, startA, endA);
-    ctx.stroke();
-
-    // Bright white hot core
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(1.2, 2.5 * taper);
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, startA + 0.08, endA - 0.08);
-    ctx.stroke();
+      const impactX = Math.cos(slash.angle) * (radius + 4);
+      const impactY = Math.sin(slash.angle) * (radius + 4);
+      drawFourPointGlint(ctx, impactX, impactY, (1 - progress * 0.4) * 7, '#fde047');
+    } else {
+      ctx.globalAlpha = alpha * 0.36;
+      drawTaperedCrescent(ctx, radius * 0.82, tailA, headA, 10 * taper, slash.glow);
+      ctx.globalAlpha = alpha;
+      drawTaperedCrescent(ctx, radius, tailA, headA, 12 * taper, slash.color);
+      drawTaperedCrescent(ctx, radius, tailA + (headA - tailA) * 0.14, headA, 4 * taper, '#ffffff');
+    }
   }
 
+  ctx.restore();
+}
+
+function drawProjectileTrail(
+  ctx: CanvasRenderingContext2D,
+  proj: ActiveProjectile
+): void {
+  const trail = proj.trail;
+  if (!trail || trail.length < 2) return;
+
+  const isBubble = proj.weaponId === 'bubble_wand';
+  const isShuriken = proj.weaponId === 'shuriken';
+  const isArcane = proj.weaponId === 'arcane_staff';
+  const isBow = proj.weaponId === 'pixel_bow';
+
+  ctx.save();
+  if (isBubble) {
+    for (let i = 0; i < trail.length - 1; i++) {
+      const pt = trail[i];
+      const t = (i + 1) / trail.length;
+      ctx.globalAlpha = t * 0.38;
+      ctx.fillStyle = i % 2 === 0 ? '#67e8f9' : '#f9a8d4';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y - 6, 1.4 + t * 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  for (let i = 1; i < trail.length; i++) {
+    const a = trail[i - 1];
+    const b = trail[i];
+    const t = i / (trail.length - 1);
+    ctx.globalAlpha = t * (isShuriken || isBow ? 0.58 : 0.42);
+    ctx.strokeStyle = isArcane
+      ? i % 2 === 0
+        ? '#a855f7'
+        : '#e9d5ff'
+      : proj.weaponId === 'cap_shield'
+      ? '#60a5fa'
+      : proj.color;
+    ctx.lineWidth = (isBow ? 2.4 : isArcane ? 5.2 : isShuriken ? 3.2 : 3.8) * t;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y - 6);
+    ctx.lineTo(b.x, b.y - 6);
+    ctx.stroke();
+
+    if (isArcane && i % 2 === 0) {
+      ctx.fillStyle = '#f3e8ff';
+      ctx.fillRect(Math.round(b.x - 1.5), Math.round(b.y - 7.5), 3, 3);
+    }
+  }
   ctx.restore();
 }
 
@@ -186,6 +418,8 @@ export function drawProjectileEffect(
   proj: ActiveProjectile,
   now: number
 ): void {
+  drawProjectileTrail(ctx, proj);
+
   ctx.save();
 
   if (proj.weaponId === 'bubble_wand') {
@@ -196,7 +430,6 @@ export function drawProjectileEffect(
     const bx = proj.x + perpX;
     const by = proj.y - 6 + perpY;
 
-    // Two tiny trailing mini-bubbles
     const dirX = Math.cos(moveAng);
     const dirY = Math.sin(moveAng);
     for (let i = 1; i <= 2; i++) {
@@ -212,7 +445,6 @@ export function drawProjectileEffect(
       ctx.stroke();
     }
 
-    // Main translucent iridescent soap bubble
     ctx.translate(bx, by);
     const r = 6.5 + Math.sin(now * 0.018 + proj.travelled * 0.05) * 0.55;
 
@@ -221,28 +453,24 @@ export function drawProjectileEffect(
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Iridescent cyan top-left rim
     ctx.strokeStyle = '#67e8f9';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.arc(0, 0, r, Math.PI * 0.82, Math.PI * 1.92);
     ctx.stroke();
 
-    // Iridescent pink bottom-right rim
     ctx.strokeStyle = '#f9a8d4';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.arc(0, 0, r, -Math.PI * 0.08, Math.PI * 0.82);
     ctx.stroke();
 
-    // Faint golden inner sheen
     ctx.strokeStyle = 'rgba(253, 224, 71, 0.45)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(0, 0, r - 1.8, Math.PI * 0.15, Math.PI * 0.65);
     ctx.stroke();
 
-    // Crisp 2x2 white glint + secondary sparkle
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(-3.4, -3.6, 2.2, 2.2);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
@@ -254,7 +482,103 @@ export function drawProjectileEffect(
 
   ctx.translate(proj.x, proj.y - 6);
 
-  if (proj.weaponId === 'blaster') {
+  if (proj.weaponId === 'shuriken') {
+    // Spinning 4-blade neon cyan pixel throwing star
+    ctx.rotate(proj.spin * 1.65);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.4)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 9.5, 0, Math.PI * 1.5);
+    ctx.stroke();
+
+    traceStarPolygon(ctx, 4, 9.5, 3, 0);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    traceStarPolygon(ctx, 4, 6.2, 2, 0);
+    ctx.fillStyle = '#a5f3fc';
+    ctx.fill();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-0.8, -0.8, 1.6, 1.6);
+  } else if (proj.weaponId === 'arcane_staff') {
+    // Pulsing violet rune orb + rotating arcane halo + 3 orbiting sparks
+    const pulse = 1 + Math.sin(now * 0.02 + proj.travelled * 0.08) * 0.14;
+    const r = 6.5 * pulse;
+
+    ctx.fillStyle = 'rgba(168, 85, 247, 0.28)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.rotate(proj.spin * 0.45);
+    ctx.strokeStyle = 'rgba(233, 213, 255, 0.8)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 2.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    ctx.fillStyle = '#7e22ce';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c084fc';
+    ctx.beginPath();
+    ctx.arc(-1, -1, r * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-1.6, -1.6, r * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let i = 0; i < 3; i++) {
+      const a = now * 0.012 + (i * Math.PI * 2) / 3;
+      const sx = Math.cos(a) * (r + 5);
+      const sy = Math.sin(a) * (r + 5);
+      ctx.fillStyle = i === 0 ? '#fde047' : '#e9d5ff';
+      ctx.fillRect(Math.round(sx - 1.5), Math.round(sy - 1.5), 3, 3);
+    }
+  } else if (proj.weaponId === 'pixel_bow') {
+    // Crisp glowing emerald arrow with shaft, broadhead tip, and feathered fletching
+    ctx.rotate(Math.atan2(proj.vy, proj.vx));
+    // Soft green motion halo
+    ctx.fillStyle = 'rgba(74, 222, 128, 0.25)';
+    ctx.fillRect(-13, -3.5, 25, 7);
+    // Wooden/emerald shaft
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(-11, -1, 18, 2);
+    ctx.fillStyle = '#bbf7d0';
+    ctx.fillRect(-8, -0.5, 13, 1);
+    // Fletching feathers
+    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(-12, -3.5, 4, 2.5);
+    ctx.fillRect(-12, 1, 4, 2.5);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(-11, -2.5, 2, 1);
+    ctx.fillRect(-11, 1.5, 2, 1);
+    // Glowing arrowhead
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.moveTo(12, 0);
+    ctx.lineTo(5, -4);
+    ctx.lineTo(6.5, 0);
+    ctx.lineTo(5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(7, -1, 3, 2);
+  } else if (proj.weaponId === 'blaster') {
     ctx.rotate(Math.atan2(proj.vy, proj.vx));
     ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
     ctx.fillRect(-13, -4.5, 26, 9);
@@ -330,7 +654,6 @@ export function drawProjectileEffect(
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Subtle silk cross detail
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)';
     ctx.lineWidth = 0.9;
     ctx.beginPath();
@@ -593,3 +916,210 @@ export function drawImpactRing(
   }
   ctx.restore();
 }
+
+export function drawArenaDecal(
+  ctx: CanvasRenderingContext2D,
+  decal: ArenaDecal,
+  now: number
+): void {
+  const duration = decal.durationMs > 0 ? decal.durationMs : 1800;
+  const progress = Math.max(0, Math.min(1, (now - decal.createdAt) / duration));
+  if (progress >= 1) return;
+
+  // Hold full clarity briefly, then fade cleanly out
+  const alpha = progress < 0.25 ? 1 : 1 - Math.pow((progress - 0.25) / 0.75, 1.4);
+
+  ctx.save();
+  ctx.translate(decal.x, decal.y);
+  ctx.rotate(decal.rotation);
+  ctx.globalAlpha = alpha;
+
+  const r = decal.radius;
+
+  switch (decal.kind) {
+    case 'cracked_earth': {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.72, r * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#090f1d';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 + 0.15;
+        drawElectricArc(
+          ctx,
+          Math.cos(a) * (r * 0.14),
+          Math.sin(a) * (r * 0.1),
+          Math.cos(a) * r,
+          Math.sin(a) * (r * 0.68),
+          3.2,
+          i * 2.3,
+          3
+        );
+      }
+
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.56, r * 0.38, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+    case 'starfish_splash': {
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.22)';
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.45)';
+      ctx.lineWidth = 1.6;
+      traceStarPolygon(ctx, 5, r, r * 0.45, 0);
+      ctx.fill();
+      ctx.stroke();
+
+      for (let i = 0; i < 5; i++) {
+        const a = (i * Math.PI * 2) / 5;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(249, 168, 212, 0.55)' : 'rgba(103, 232, 249, 0.55)';
+        ctx.fillRect(
+          Math.round(Math.cos(a) * (r * 0.92) - 2),
+          Math.round(Math.sin(a) * (r * 0.92) - 2),
+          4,
+          4
+        );
+      }
+      break;
+    }
+    case 'emp_scorch': {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.5)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.85, r * 0.56, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.72, r * 0.48, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
+      ctx.lineWidth = 1.3;
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + 0.35;
+        drawElectricArc(
+          ctx,
+          Math.cos(a) * (r * 0.18),
+          Math.sin(a) * (r * 0.12),
+          Math.cos(a) * (r * 0.95),
+          Math.sin(a) * (r * 0.62),
+          3.4,
+          i * 3.1 + 1,
+          3
+        );
+      }
+      break;
+    }
+    case 'arcane_rune': {
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r, r * 0.65, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(233, 213, 255, 0.55)';
+      ctx.lineWidth = 1.1;
+      traceStarPolygon(ctx, 4, r * 0.68, r * 0.34, Math.PI / 4);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(233, 213, 255, 0.35)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'laser_burn': {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.52)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.72, r * 0.38, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = decal.color;
+      ctx.globalAlpha = alpha * 0.35;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.42, r * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'bubble_puddle': {
+      ctx.fillStyle = 'rgba(103, 232, 249, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.85, r * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(249, 168, 212, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.85, r * 0.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+      ctx.fillRect(-Math.round(r * 0.35), -Math.round(r * 0.14), 4, 2);
+      ctx.fillRect(Math.round(r * 0.22), Math.round(r * 0.12), 2.5, 2.5);
+      break;
+    }
+    case 'web_splat': {
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * (r * 0.65));
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.5, r * 0.32, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+  }
+
+  ctx.restore();
+}
+
+export function drawDashAfterimage(
+  ctx: CanvasRenderingContext2D,
+  sprite: SpriteSurface | CanvasImageSource,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  color: string,
+  alpha: number
+): void {
+  if (alpha <= 0.01) return;
+  const sw =
+    'width' in sprite && typeof sprite.width === 'number' && sprite.width > 0 ? sprite.width : 24;
+  const sh =
+    'height' in sprite && typeof sprite.height === 'number' && sprite.height > 0
+      ? sprite.height
+      : 32;
+
+  const scratch = ensureHitFlashScratch(sw, sh);
+  if (!scratch) return;
+
+  const { canvas: sc, ctx: sctx } = scratch;
+  sctx.save();
+  sctx.globalCompositeOperation = 'source-over';
+  sctx.clearRect(0, 0, sw, sh);
+  sctx.imageSmoothingEnabled = false;
+  sctx.drawImage(sprite as CanvasImageSource, 0, 0, sw, sh);
+
+  sctx.globalCompositeOperation = 'source-in';
+  sctx.fillStyle = color;
+  sctx.fillRect(0, 0, sw, sh);
+  sctx.restore();
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.drawImage(sc, dx, dy, dw, dh);
+  ctx.restore();
+}
+

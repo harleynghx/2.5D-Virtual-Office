@@ -158,7 +158,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="p-6 space-y-5 min-w-0">
           {error && (
             <div className="bg-red-500/15 border border-red-500/40 text-red-200 text-xs px-3 py-2 rounded">
               {error}
@@ -166,7 +166,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
 
           {(tab === 'demo' || tab === 'signup') && (
-            <div className="grid grid-cols-[120px_1fr] gap-5 items-center bg-[#11151f] border border-slate-800 p-4 rounded">
+            <div className="grid grid-cols-1 sm:grid-cols-[120px_minmax(0,1fr)] gap-5 items-center bg-[#11151f] border border-slate-800 p-4 rounded min-w-0 overflow-hidden">
               <div className="flex flex-col items-center">
                 <div className="w-[88px] h-[108px] bg-[#1e2638] border border-slate-700 rounded flex items-center justify-center">
                   <canvas
@@ -176,13 +176,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     className="pixelated"
                   />
                 </div>
-                <span className="text-[10px] text-slate-400 mt-1.5">
+                <span className="text-[10px] text-slate-400 mt-1.5 text-center">
                   Customize more inside!
                 </span>
               </div>
 
-              <div className="space-y-3">
-                <div>
+              <div className="space-y-3 min-w-0">
+                <div className="min-w-0">
                   <label className="block text-[11px] font-pixel text-slate-400 mb-1">
                     DISPLAY NAME
                   </label>
@@ -192,11 +192,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     maxLength={24}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full bg-[#1a2030] border border-slate-700 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-sky-400"
+                    className="w-full box-border min-w-0 bg-[#1a2030] border border-slate-700 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-sky-400"
                     placeholder="Your name"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-pixel text-slate-400 mb-1">
                     ROLE / TITLE
                   </label>
@@ -205,14 +205,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     maxLength={32}
                     value={roleTitle}
                     onChange={(e) => setRoleTitle(e.target.value)}
-                    className="w-full bg-[#1a2030] border border-slate-700 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-sky-400"
+                    className="w-full box-border min-w-0 bg-[#1a2030] border border-slate-700 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-sky-400"
                     placeholder="Designer, Engineer..."
                   />
                 </div>
-                <div className="flex items-center gap-3 pt-1">
-                  <div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1 min-w-0">
+                  <div className="min-w-0">
                     <span className="block text-[10px] text-slate-400 mb-1">Skin</span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {SKIN_PALETTE.map((c) => (
                         <button
                           key={c}
@@ -233,9 +233,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       />
                     </div>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <span className="block text-[10px] text-slate-400 mb-1">Hair</span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {HAIR_COLORS.slice(0, 5).map((c) => (
                         <button
                           key={c}
@@ -256,9 +256,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       />
                     </div>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <span className="block text-[10px] text-slate-400 mb-1">Outfit</span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {OUTFIT_COLORS.slice(0, 5).map((c) => (
                         <button
                           key={c}
@@ -285,8 +285,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
 
           {(tab === 'signin' || tab === 'signup') && (
-            <div className="space-y-3">
-              <div>
+            <div className="space-y-3 min-w-0">
+              <div className="min-w-0">
                 <label className="block text-[11px] font-pixel text-slate-400 mb-1">
                   EMAIL
                 </label>
@@ -295,11 +295,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-[#1a2030] border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
+                  className="w-full box-border min-w-0 bg-[#1a2030] border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
                   placeholder="you@company.com"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-[11px] font-pixel text-slate-400 mb-1">
                   PASSWORD
                 </label>
@@ -309,12 +309,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-[#1a2030] border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
+                  className="w-full box-border min-w-0 bg-[#1a2030] border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
                   placeholder="••••••••"
                 />
               </div>
               {tab === 'signup' && (
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-pixel text-slate-400 mb-1">
                     WORKSPACE INVITE CODE (IF REQUIRED)
                   </label>
@@ -322,7 +322,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     type="text"
                     value={inviteCode}
                     onChange={(e) => setInviteCode(e.target.value)}
-                    className="w-full bg-[#1a2030] border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
+                    className="w-full box-border min-w-0 bg-[#1a2030] border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
                     placeholder="Optional unless workspace requires one"
                   />
                 </div>
