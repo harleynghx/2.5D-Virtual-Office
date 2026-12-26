@@ -21,21 +21,21 @@ function virtualOfficeLanRelay(): Plugin {
   const clients = new Set<MiniRes>();
   const store: {
     layout: unknown | null;
-    deskAssignments: unknown[];
-    deskCustomizations: Record<string, unknown>;
-    chatMessages: unknown[];
-    whiteboardStrokes: unknown[];
-    whiteboardStickies: unknown[];
-    dartScores: unknown[];
+    deskAssignments: unknown[] | null;
+    deskCustomizations: Record<string, unknown> | null;
+    chatMessages: unknown[] | null;
+    whiteboardStrokes: unknown[] | null;
+    whiteboardStickies: unknown[] | null;
+    dartScores: unknown[] | null;
     peers: Record<string, { lastSeen: number; state: unknown }>;
   } = {
     layout: null,
-    deskAssignments: [],
-    deskCustomizations: {},
-    chatMessages: [],
-    whiteboardStrokes: [],
-    whiteboardStickies: [],
-    dartScores: [],
+    deskAssignments: null,
+    deskCustomizations: null,
+    chatMessages: null,
+    whiteboardStrokes: null,
+    whiteboardStickies: null,
+    dartScores: null,
     peers: {},
   };
 
@@ -144,7 +144,9 @@ function virtualOfficeLanRelay(): Plugin {
                 layout?: unknown;
                 assignments?: unknown[];
                 customization?: { deskId?: string };
+                deskId?: string;
                 message?: unknown;
+                messageId?: string;
                 stroke?: unknown;
                 stickies?: unknown[];
                 scores?: unknown[];
@@ -169,17 +171,31 @@ function virtualOfficeLanRelay(): Plugin {
                   break;
                 case 'desk_custom':
                   if (msg.customization?.deskId) {
+                    if (!store.deskCustomizations) store.deskCustomizations = {};
                     store.deskCustomizations[msg.customization.deskId] = msg.customization;
+                  }
+                  break;
+                case 'desk_custom_deleted':
+                  if (msg.deskId) {
+                    if (!store.deskCustomizations) store.deskCustomizations = {};
+                    delete store.deskCustomizations[msg.deskId];
                   }
                   break;
                 case 'chat':
                   if (msg.message) {
-                    store.chatMessages = [...store.chatMessages, msg.message].slice(-120);
+                    store.chatMessages = [...(store.chatMessages ?? []), msg.message].slice(-120);
+                  }
+                  break;
+                case 'chat_deleted':
+                  if (msg.messageId) {
+                    store.chatMessages = (store.chatMessages ?? []).filter(
+                      (m) => (m as { id?: string } | null)?.id !== msg.messageId
+                    );
                   }
                   break;
                 case 'wb_stroke_saved':
                   if (msg.stroke) {
-                    store.whiteboardStrokes = [...store.whiteboardStrokes, msg.stroke].slice(-500);
+                    store.whiteboardStrokes = [...(store.whiteboardStrokes ?? []), msg.stroke].slice(-500);
                   }
                   break;
                 case 'wb_clear':
@@ -211,4 +227,23 @@ function virtualOfficeLanRelay(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), virtualOfficeLanRelay()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (normalized.includes('/node_modules/@supabase/')) {
+            return 'vendor-supabase';
+          }
+        },
+      },
+    },
+  },
 });

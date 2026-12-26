@@ -339,6 +339,70 @@ function buildTiles(): Record<TileType, SpriteSurface> {
   };
 }
 
+const MAX_CHAIR_SPRITE_CACHE = 64;
+
+function renderChairSpritePair(
+  color: string,
+  dir: Direction
+): { seat: SpriteSurface; back: SpriteSurface } {
+  const dark = shadeHex(color, 0.72);
+  const light = shadeHex(color, 1.18);
+
+  // Seat cushion + base wheels
+  const seat = createSurface(32, 32);
+  const sctx = get2DContext(seat);
+  sctx.fillStyle = 'rgba(15,23,42,0.24)';
+  sctx.fillRect(8, 22, 16, 5);
+  // Base post/legs
+  sctx.fillStyle = '#1e293b';
+  sctx.fillRect(14, 21, 4, 4);
+  sctx.fillRect(9, 24, 14, 2);
+  // Cushion
+  sctx.fillStyle = dark;
+  sctx.fillRect(7, 14, 18, 9);
+  sctx.fillStyle = color;
+  sctx.fillRect(8, 14, 16, 7);
+  sctx.fillStyle = light;
+  sctx.fillRect(9, 14, 14, 2);
+  // Armrests for up/down
+  if (dir === 'up' || dir === 'down') {
+    sctx.fillStyle = '#334155';
+    sctx.fillRect(6, 13, 2, 7);
+    sctx.fillRect(24, 13, 2, 7);
+  }
+
+  // Backrest (rendered above avatar when facing up, behind when facing down)
+  const back = createSurface(32, 32);
+  const bctx = get2DContext(back);
+  if (dir === 'up') {
+    bctx.fillStyle = dark;
+    bctx.fillRect(8, 17, 16, 7);
+    bctx.fillStyle = color;
+    bctx.fillRect(9, 18, 14, 5);
+    bctx.fillStyle = light;
+    bctx.fillRect(9, 17, 14, 2);
+  } else if (dir === 'down') {
+    bctx.fillStyle = dark;
+    bctx.fillRect(8, 4, 16, 11);
+    bctx.fillStyle = color;
+    bctx.fillRect(9, 5, 14, 9);
+    bctx.fillStyle = light;
+    bctx.fillRect(9, 5, 14, 2);
+  } else if (dir === 'left') {
+    bctx.fillStyle = dark;
+    bctx.fillRect(21, 5, 5, 15);
+    bctx.fillStyle = color;
+    bctx.fillRect(22, 6, 3, 13);
+  } else {
+    bctx.fillStyle = dark;
+    bctx.fillRect(6, 5, 5, 15);
+    bctx.fillStyle = color;
+    bctx.fillRect(7, 6, 3, 13);
+  }
+
+  return { seat, back };
+}
+
 function buildChairLayers(): {
   seats: Map<string, SpriteSurface>;
   backs: Map<string, SpriteSurface>;
@@ -349,64 +413,10 @@ function buildChairLayers(): {
   const dirs: Direction[] = ['up', 'down', 'left', 'right'];
 
   for (const color of colors) {
-    const dark = shadeHex(color, 0.72);
-    const light = shadeHex(color, 1.18);
-
     for (const dir of dirs) {
       const key = `${color}_${dir}`;
-
-      // Seat cushion + base wheels
-      const seat = createSurface(32, 32);
-      const sctx = get2DContext(seat);
-      sctx.fillStyle = 'rgba(15,23,42,0.24)';
-      sctx.fillRect(8, 22, 16, 5);
-      // Base post/legs
-      sctx.fillStyle = '#1e293b';
-      sctx.fillRect(14, 21, 4, 4);
-      sctx.fillRect(9, 24, 14, 2);
-      // Cushion
-      sctx.fillStyle = dark;
-      sctx.fillRect(7, 14, 18, 9);
-      sctx.fillStyle = color;
-      sctx.fillRect(8, 14, 16, 7);
-      sctx.fillStyle = light;
-      sctx.fillRect(9, 14, 14, 2);
-      // Armrests for up/down
-      if (dir === 'up' || dir === 'down') {
-        sctx.fillStyle = '#334155';
-        sctx.fillRect(6, 13, 2, 7);
-        sctx.fillRect(24, 13, 2, 7);
-      }
+      const { seat, back } = renderChairSpritePair(color, dir);
       seats.set(key, seat);
-
-      // Backrest (rendered above avatar when facing up, behind when facing down)
-      const back = createSurface(32, 32);
-      const bctx = get2DContext(back);
-      if (dir === 'up') {
-        bctx.fillStyle = dark;
-        bctx.fillRect(8, 17, 16, 7);
-        bctx.fillStyle = color;
-        bctx.fillRect(9, 18, 14, 5);
-        bctx.fillStyle = light;
-        bctx.fillRect(9, 17, 14, 2);
-      } else if (dir === 'down') {
-        bctx.fillStyle = dark;
-        bctx.fillRect(8, 4, 16, 11);
-        bctx.fillStyle = color;
-        bctx.fillRect(9, 5, 14, 9);
-        bctx.fillStyle = light;
-        bctx.fillRect(9, 5, 14, 2);
-      } else if (dir === 'left') {
-        bctx.fillStyle = dark;
-        bctx.fillRect(21, 5, 5, 15);
-        bctx.fillStyle = color;
-        bctx.fillRect(22, 6, 3, 13);
-      } else {
-        bctx.fillStyle = dark;
-        bctx.fillRect(6, 5, 5, 15);
-        bctx.fillStyle = color;
-        bctx.fillRect(7, 6, 3, 13);
-      }
       backs.set(key, back);
     }
   }
@@ -420,51 +430,25 @@ export function getChairSpritePair(
   dir: Direction
 ): { seat: SpriteSurface; back: SpriteSurface } {
   const key = `${color}_${dir}`;
-  if (atlas.chairSeat.has(key) && atlas.chairBack.has(key)) {
-    return {
-      seat: atlas.chairSeat.get(key)!,
-      back: atlas.chairBack.get(key)!,
-    };
+  const cachedSeat = atlas.chairSeat.get(key);
+  const cachedBack = atlas.chairBack.get(key);
+  if (cachedSeat && cachedBack) {
+    // Promote in LRU order
+    atlas.chairSeat.delete(key);
+    atlas.chairSeat.set(key, cachedSeat);
+    atlas.chairBack.delete(key);
+    atlas.chairBack.set(key, cachedBack);
+    return { seat: cachedSeat, back: cachedBack };
   }
-  // Dynamically bake custom chair color once and cache
-  const dark = shadeHex(color, 0.72);
-  const light = shadeHex(color, 1.18);
-  const seat = createSurface(32, 32);
-  const sctx = get2DContext(seat);
-  sctx.fillStyle = 'rgba(15,23,42,0.24)';
-  sctx.fillRect(8, 22, 16, 5);
-  sctx.fillStyle = '#1e293b';
-  sctx.fillRect(14, 21, 4, 4);
-  sctx.fillRect(9, 24, 14, 2);
-  sctx.fillStyle = dark;
-  sctx.fillRect(7, 14, 18, 9);
-  sctx.fillStyle = color;
-  sctx.fillRect(8, 14, 16, 7);
-  sctx.fillStyle = light;
-  sctx.fillRect(9, 14, 14, 2);
 
-  const back = createSurface(32, 32);
-  const bctx = get2DContext(back);
-  if (dir === 'up') {
-    bctx.fillStyle = dark;
-    bctx.fillRect(8, 14, 16, 9);
-    bctx.fillStyle = color;
-    bctx.fillRect(9, 15, 14, 6);
-  } else if (dir === 'down') {
-    bctx.fillStyle = dark;
-    bctx.fillRect(8, 4, 16, 11);
-    bctx.fillStyle = color;
-    bctx.fillRect(9, 5, 14, 9);
-  } else if (dir === 'left') {
-    bctx.fillStyle = dark;
-    bctx.fillRect(21, 5, 5, 15);
-    bctx.fillStyle = color;
-    bctx.fillRect(22, 6, 3, 13);
-  } else {
-    bctx.fillStyle = dark;
-    bctx.fillRect(6, 5, 5, 15);
-    bctx.fillStyle = color;
-    bctx.fillRect(7, 6, 3, 13);
+  // Dynamically bake custom chair color using the exact default chair geometry
+  const { seat, back } = renderChairSpritePair(color, dir);
+
+  while (atlas.chairSeat.size >= MAX_CHAIR_SPRITE_CACHE) {
+    const oldestKey = atlas.chairSeat.keys().next().value;
+    if (!oldestKey) break;
+    atlas.chairSeat.delete(oldestKey);
+    atlas.chairBack.delete(oldestKey);
   }
 
   atlas.chairSeat.set(key, seat);

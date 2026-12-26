@@ -82,21 +82,65 @@ export function tileCenterPx(tx: number, ty: number): { x: number; y: number } {
   };
 }
 
+const furnitureByIdCache = new WeakMap<OfficeLayout, Map<string, FurnitureItem>>();
+
+export function getFurnitureByIdMap(layout: OfficeLayout): Map<string, FurnitureItem> {
+  let map = furnitureByIdCache.get(layout);
+  if (!map) {
+    map = new Map<string, FurnitureItem>();
+    for (const item of layout.furniture) {
+      map.set(item.id, item);
+    }
+    furnitureByIdCache.set(layout, map);
+  }
+  return map;
+}
+
 /**
  * Exact anchor for rendering a chair and a player seated in it.
- * Desk-paired chairs center dead-on their 2-tile desk and tuck slightly north.
+ * Desk-paired chairs center on their paired desk and tuck slightly toward it
+ * when adjacent on the desk's facing side.
  */
 export function getChairSeatAnchor(
   chair: FurnitureItem,
   layout: OfficeLayout
 ): { x: number; y: number } {
-  if (chair.meta?.pairedDeskId) {
-    const desk = layout.furniture.find((f) => f.id === chair.meta?.pairedDeskId);
+  const pairedDeskId = chair.meta?.pairedDeskId;
+  if (pairedDeskId) {
+    const desk = getFurnitureByIdMap(layout).get(pairedDeskId);
     if (desk) {
-      return {
-        x: (desk.x + desk.w / 2) * TILE_SIZE,
-        y: chair.y * TILE_SIZE + TILE_SIZE * 0.44,
-      };
+      const ccx = chair.x + chair.w / 2;
+      const ccy = chair.y + chair.h / 2;
+      const nearX = Math.max(desk.x, Math.min(ccx, desk.x + desk.w));
+      const nearY = Math.max(desk.y, Math.min(ccy, desk.y + desk.h));
+      const distToDesk = Math.hypot(ccx - nearX, ccy - nearY);
+      if (distToDesk <= 1.6) {
+        const dir = desk.dir ?? 'down';
+        if (dir === 'down' && ccy >= desk.y + desk.h - 0.1) {
+          return {
+            x: (desk.x + desk.w / 2) * TILE_SIZE,
+            y: (chair.y + 0.44) * TILE_SIZE,
+          };
+        }
+        if (dir === 'up' && ccy <= desk.y + 0.1) {
+          return {
+            x: (desk.x + desk.w / 2) * TILE_SIZE,
+            y: (chair.y + 0.56) * TILE_SIZE,
+          };
+        }
+        if (dir === 'left' && ccx <= desk.x + 0.1) {
+          return {
+            x: (chair.x + 0.56) * TILE_SIZE,
+            y: (desk.y + desk.h / 2) * TILE_SIZE,
+          };
+        }
+        if (dir === 'right' && ccx >= desk.x + desk.w - 0.1) {
+          return {
+            x: (chair.x + 0.44) * TILE_SIZE,
+            y: (desk.y + desk.h / 2) * TILE_SIZE,
+          };
+        }
+      }
     }
   }
   return {
@@ -452,6 +496,12 @@ export function stepRemotePlayer(
 
   // Smooth exponential correction toward 2Hz heartbeat position
   if (remote.targetX !== null && remote.targetY !== null) {
+    if (movingByVel) {
+      const tnx = remote.targetX + remote.vx * dt;
+      if (canOccupyPoint(layout, tnx, remote.targetY)) remote.targetX = tnx;
+      const tny = remote.targetY + remote.vy * dt;
+      if (canOccupyPoint(layout, remote.targetX, tny)) remote.targetY = tny;
+    }
     const dx = remote.targetX - remote.x;
     const dy = remote.targetY - remote.y;
     const dist = Math.hypot(dx, dy);
@@ -462,8 +512,10 @@ export function stepRemotePlayer(
       remote.targetY = null;
     } else if (dist > 1) {
       const alpha = 1 - Math.exp(-10 * dt);
-      remote.x += dx * alpha;
-      remote.y += dy * alpha;
+      const cx = remote.x + dx * alpha;
+      const cy = remote.y + dy * alpha;
+      if (canOccupyPoint(layout, cx, remote.y)) remote.x = cx;
+      if (canOccupyPoint(layout, remote.x, cy)) remote.y = cy;
     } else {
       remote.x = remote.targetX;
       remote.y = remote.targetY;
@@ -475,6 +527,21 @@ export function stepRemotePlayer(
   remote.isMoving = movingByVel;
 }
 
+const INTERACTIVE_FURNITURE_TYPES: ReadonlySet<FurnitureItem['type']> = new Set([
+  'chair',
+  'desk_slot',
+  'coffee_machine',
+  'vending_machine',
+  'water_cooler',
+  'whiteboard',
+  'jukebox',
+  'ping_pong',
+  'dartboard',
+  'sofa',
+  'atrium_tree',
+  'floor_lamp',
+]);
+
 export function findNearestInteractiveFurniture(
   layout: OfficeLayout,
   px: number,
@@ -482,26 +549,12 @@ export function findNearestInteractiveFurniture(
   maxDistTiles = 1.65
 ): FurnitureItem | null {
   const { tx, ty } = pxToTile(px, py);
-  const interactiveTypes = new Set([
-    'chair',
-    'desk_slot',
-    'coffee_machine',
-    'vending_machine',
-    'water_cooler',
-    'whiteboard',
-    'jukebox',
-    'ping_pong',
-    'dartboard',
-    'sofa',
-    'atrium_tree',
-    'floor_lamp',
-  ]);
 
   let best: FurnitureItem | null = null;
   let bestDist = Infinity;
 
   for (const item of layout.furniture) {
-    if (!interactiveTypes.has(item.type)) continue;
+    if (!INTERACTIVE_FURNITURE_TYPES.has(item.type)) continue;
     const cx = Math.max(item.x, Math.min(tx, item.x + item.w - 1));
     const cy = Math.max(item.y, Math.min(ty, item.y + item.h - 1));
     const dist = Math.hypot(tx - cx, ty - cy);

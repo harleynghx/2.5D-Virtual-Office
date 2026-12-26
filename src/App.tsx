@@ -1,28 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { createBackend, isSupabaseConfigured } from './backend/createBackend';
-import { AuthScreen } from './components/AuthScreen';
-import { AvatarEditorModal } from './components/AvatarEditorModal';
 import { BottomToolbar } from './components/BottomToolbar';
-import { ChangelogModal } from './components/ChangelogModal';
-import { DartboardModal } from './components/DartboardModal';
-import { DeskEditorModal } from './components/DeskEditorModal';
-import { DuelArena, type DuelArenaHandle, type DuelParticipant } from './components/DuelArena';
-import { JukeboxModal } from './components/JukeboxModal';
-import { MapEditorStudio } from './components/MapEditorStudio';
+import type { DuelArenaHandle, DuelParticipant } from './components/DuelArena';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
-import { PingPongModal } from './components/PingPongModal';
 import { RightSidebar } from './components/RightSidebar';
-import { getWeaponForSkin } from './engine/combat';
-import { RoleManagerModal } from './components/RoleManagerModal';
-import { WhiteboardModal } from './components/WhiteboardModal';
-import { createDefaultOfficeLayout } from './data/defaultOffice';
 import { CURRENT_VERSION } from './data/changelog';
+import { createDefaultOfficeLayout } from './data/defaultOffice';
 import {
   loadInitialCameraState,
   type CameraState,
   type ViewMode,
 } from './engine/camera';
+import { getWeaponForSkin } from './engine/combat';
+import { ensureDeskChairs } from './engine/mapEditorUtils';
 import {
   loadSavedLocalSpot,
   saveLocalSpot,
@@ -60,6 +51,40 @@ import type {
   WhiteboardStroke,
 } from './types/realtime';
 
+const AuthScreen = lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
+);
+const MapEditorStudio = lazy(() =>
+  import('./components/MapEditorStudio').then((m) => ({ default: m.MapEditorStudio }))
+);
+const DuelArena = lazy(() =>
+  import('./components/DuelArena').then((m) => ({ default: m.DuelArena }))
+);
+const AvatarEditorModal = lazy(() =>
+  import('./components/AvatarEditorModal').then((m) => ({ default: m.AvatarEditorModal }))
+);
+const DeskEditorModal = lazy(() =>
+  import('./components/DeskEditorModal').then((m) => ({ default: m.DeskEditorModal }))
+);
+const WhiteboardModal = lazy(() =>
+  import('./components/WhiteboardModal').then((m) => ({ default: m.WhiteboardModal }))
+);
+const RoleManagerModal = lazy(() =>
+  import('./components/RoleManagerModal').then((m) => ({ default: m.RoleManagerModal }))
+);
+const PingPongModal = lazy(() =>
+  import('./components/PingPongModal').then((m) => ({ default: m.PingPongModal }))
+);
+const DartboardModal = lazy(() =>
+  import('./components/DartboardModal').then((m) => ({ default: m.DartboardModal }))
+);
+const JukeboxModal = lazy(() =>
+  import('./components/JukeboxModal').then((m) => ({ default: m.JukeboxModal }))
+);
+const ChangelogModal = lazy(() =>
+  import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }))
+);
+
 export const App: React.FC = () => {
   const supabaseAvailable = isSupabaseConfigured();
   const [backend, setBackend] = useState<OfficeBackend>(() => createBackend(false));
@@ -77,6 +102,7 @@ export const App: React.FC = () => {
   const [whiteboardStrokes, setWhiteboardStrokes] = useState<WhiteboardStroke[]>([]);
   const [whiteboardStickies, setWhiteboardStickies] = useState<WhiteboardSticky[]>([]);
   const [liveStrokes, setLiveStrokes] = useState<Record<string, WhiteboardBatchPayload>>({});
+  const liveStrokeTimestampsRef = useRef<Record<string, number>>({});
   const [dartScores, setDartScores] = useState<DartScore[]>([]);
 
   // Local UI state
@@ -90,8 +116,9 @@ export const App: React.FC = () => {
   const [floorLampStates, setFloorLampStates] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
 
-  // Local presence state mirror
+  // Local presence state mirror (ref kept synchronously up-to-date for StrictMode-safe updates)
   const [localPresence, setLocalPresence] = useState<PresenceState | null>(null);
+  const localPresenceRef = useRef<PresenceState | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connected');
 
   // Modals
@@ -142,12 +169,17 @@ export const App: React.FC = () => {
   const duelArenaHandleRef = useRef<DuelArenaHandle | null>(null);
   const activeDuelRef = useRef(activeDuel);
   activeDuelRef.current = activeDuel;
+  const incomingDuelRef = useRef(incomingDuel);
+  incomingDuelRef.current = incomingDuel;
   const outgoingDuelRef = useRef(outgoingDuel);
   outgoingDuelRef.current = outgoingDuel;
 
   const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
-  const cameraRef = useRef<CameraState>(loadInitialCameraState(14 * 32, 9.5 * 32));
-  const [viewMode, setViewMode] = useState<ViewMode>(cameraRef.current.viewMode);
+  const [initialCamera] = useState<CameraState>(() =>
+    loadInitialCameraState(14 * 32, 9.5 * 32)
+  );
+  const cameraRef = useRef<CameraState>(initialCamera);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialCamera.viewMode);
   const sidebarTabRef = useRef(sidebarTab);
   sidebarTabRef.current = sidebarTab;
   const sidebarOpenRef = useRef(sidebarOpen);
@@ -163,6 +195,65 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  // Preload DuelArena chunk before a duel starts so mount is instant with zero dropped packets
+  useEffect(() => {
+    if (challengeTarget || incomingDuel || outgoingDuel) {
+      void import('./components/DuelArena');
+    }
+  }, [challengeTarget, incomingDuel, outgoingDuel]);
+
+  // Expire phantom live whiteboard strokes after 10s (e.g. peer disconnected mid-stroke)
+  const hasLiveStrokes = Object.keys(liveStrokes).length > 0;
+  useEffect(() => {
+    if (!hasLiveStrokes) return;
+    const interval = window.setInterval(() => {
+      const cutoff = Date.now() - 10_000;
+      let hasExpired = false;
+      for (const ts of Object.values(liveStrokeTimestampsRef.current)) {
+        if (ts < cutoff) {
+          hasExpired = true;
+          break;
+        }
+      }
+      if (!hasExpired) return;
+      setLiveStrokes((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const sid of Object.keys(next)) {
+          const ts = liveStrokeTimestampsRef.current[sid] ?? 0;
+          if (ts < cutoff) {
+            delete next[sid];
+            delete liveStrokeTimestampsRef.current[sid];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 2000);
+    return () => window.clearInterval(interval);
+  }, [hasLiveStrokes]);
+
+  // Detect opponent disconnect during an active duel (>3s absent from peers)
+  const activeDuelId = activeDuel?.duelId ?? null;
+  const activeDuelOpponentId = activeDuel?.opponent.userId ?? null;
+  const opponentPresent = activeDuelOpponentId ? Boolean(peers[activeDuelOpponentId]) : true;
+  useEffect(() => {
+    if (!activeDuelId || !activeDuelOpponentId || opponentPresent) return;
+    const localId = profile?.id ?? null;
+    if (!localId) return;
+    const timer = window.setTimeout(() => {
+      const currentDuel = activeDuelRef.current;
+      if (!currentDuel || currentDuel.duelId !== activeDuelId) return;
+      duelArenaHandleRef.current?.applyDuelEnd({
+        duelId: currentDuel.duelId,
+        winnerId: localId,
+        reason: 'disconnect',
+        sentAt: Date.now(),
+      });
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [activeDuelId, activeDuelOpponentId, opponentPresent, profile?.id]);
+
   // Try restoring session on load
   useEffect(() => {
     let active = true;
@@ -177,6 +268,47 @@ export const App: React.FC = () => {
       active = false;
     };
   }, [backend]);
+
+  const clampLocalPlayerToLayout = useCallback(
+    (nextLayout: OfficeLayout, fitCamera = true) => {
+      const prev = localPresenceRef.current;
+      if (prev) {
+        const maxX = Math.max(48, (nextLayout.width - 1.5) * 32);
+        const maxY = Math.max(80, (nextLayout.height - 1.5) * 32);
+        const nx = Math.max(48, Math.min(maxX, prev.x));
+        const ny = Math.max(80, Math.min(maxY, prev.y));
+        const effective = ensureDeskChairs(nextLayout);
+        const chairStillExists =
+          !prev.sittingChairId ||
+          effective.furniture.some((f) => f.type === 'chair' && f.id === prev.sittingChairId);
+        if (nx !== prev.x || ny !== prev.y || !chairStillExists) {
+          const updated: PresenceState = {
+            ...prev,
+            x: nx,
+            y: ny,
+            sittingChairId: chairStillExists ? prev.sittingChairId : null,
+            lastSeen: Date.now(),
+          };
+          localPresenceRef.current = updated;
+          setLocalPresence(updated);
+          if (!chairStillExists) canvasHandleRef.current?.standUpLocal();
+          saveLocalSpot(updated.userId, {
+            x: updated.x,
+            y: updated.y,
+            dir: updated.dir,
+            sittingChairId: updated.sittingChairId,
+            status: updated.status,
+            customStatus: updated.customStatus,
+          });
+          backend.updatePresence(updated).catch(() => {});
+        }
+      }
+      if (fitCamera) {
+        canvasHandleRef.current?.fitOffice();
+      }
+    },
+    [backend]
+  );
 
   // Connect to office room once profile ID is authenticated (avoids reconnect on avatar/role edits)
   const profileId = profile?.id ?? null;
@@ -211,6 +343,7 @@ export const App: React.FC = () => {
       isDead: false,
       lastSeen: Date.now(),
     };
+    localPresenceRef.current = initialPresence;
     setLocalPresence(initialPresence);
 
     let cancelled = false;
@@ -224,8 +357,13 @@ export const App: React.FC = () => {
           canvasHandleRef.current?.applyRemoteWalk(payload);
         },
         onVelocityUpdate: (payload) => {
-          if (activeDuelRef.current && payload.userId === activeDuelRef.current.opponent.userId) {
-            duelArenaHandleRef.current?.applyRemoteVelocity(payload);
+          if (payload.duelId) {
+            if (
+              activeDuelRef.current?.duelId === payload.duelId &&
+              payload.userId === activeDuelRef.current.opponent.userId
+            ) {
+              duelArenaHandleRef.current?.applyRemoteVelocity(payload);
+            }
             return;
           }
           canvasHandleRef.current?.applyRemoteVel(payload);
@@ -245,12 +383,37 @@ export const App: React.FC = () => {
         },
         onDuelInvite: (payload) => {
           if (payload.toId !== activeProfile.id) return;
-          if (activeDuelRef.current) {
+          const out = outgoingDuelRef.current;
+          if (out && out.targetId === payload.fromId) {
+            // Resolve mutual simultaneous invite deterministically by userId order
+            if (activeProfile.id > payload.fromId) {
+              setOutgoingDuel(null);
+              backend.broadcastDuelResponse({
+                duelId: payload.duelId,
+                accepted: true,
+                responderId: activeProfile.id,
+                responderName: profileRef.current?.displayName ?? activeProfile.displayName,
+                sentAt: Date.now(),
+              });
+              soundEngine.playSfx('respawn');
+              setActiveDuel({
+                duelId: payload.duelId,
+                isHost: false,
+                opponent: {
+                  userId: payload.fromId,
+                  displayName: payload.fromName,
+                  avatar: payload.fromAvatar,
+                },
+              });
+            }
+            return;
+          }
+          if (activeDuelRef.current || incomingDuelRef.current) {
             backend.broadcastDuelResponse({
               duelId: payload.duelId,
               accepted: false,
               responderId: activeProfile.id,
-              responderName: activeProfile.displayName,
+              responderName: profileRef.current?.displayName ?? activeProfile.displayName,
               sentAt: Date.now(),
             });
             return;
@@ -259,6 +422,12 @@ export const App: React.FC = () => {
           soundEngine.playSfx('emoteChime');
         },
         onDuelResponse: (payload) => {
+          const inc = incomingDuelRef.current;
+          if (inc && inc.duelId === payload.duelId && !payload.accepted) {
+            setIncomingDuel(null);
+            showToast(`${payload.responderName} canceled the duel invite.`);
+            return;
+          }
           const out = outgoingDuelRef.current;
           if (!out || out.duelId !== payload.duelId) return;
           setOutgoingDuel(null);
@@ -293,8 +462,14 @@ export const App: React.FC = () => {
           }
         },
         onWhiteboardBatch: (batch) => {
+          if (batch.isEnd) {
+            delete liveStrokeTimestampsRef.current[batch.strokeId];
+          } else {
+            liveStrokeTimestampsRef.current[batch.strokeId] = Date.now();
+          }
           setLiveStrokes((prev) => {
             if (batch.isEnd) {
+              if (!(batch.strokeId in prev)) return prev;
               const copy = { ...prev };
               delete copy[batch.strokeId];
               return copy;
@@ -312,6 +487,7 @@ export const App: React.FC = () => {
           });
         },
         onWhiteboardCleared: () => {
+          liveStrokeTimestampsRef.current = {};
           setWhiteboardStrokes([]);
           setLiveStrokes({});
         },
@@ -326,12 +502,21 @@ export const App: React.FC = () => {
         },
         onLayoutUpdated: (nextLayout) => {
           setLayout(nextLayout);
+          clampLocalPlayerToLayout(nextLayout, false);
         },
         onDeskAssignmentsUpdated: (assigns) => {
           setDeskAssignments(assigns);
         },
         onDeskCustomizationUpdated: (custom) => {
           setDeskCustomizations((prev) => ({ ...prev, [custom.deskId]: custom }));
+        },
+        onDeskCustomizationDeleted: (deskId) => {
+          setDeskCustomizations((prev) => {
+            if (!(deskId in prev)) return prev;
+            const next = { ...prev };
+            delete next[deskId];
+            return next;
+          });
         },
         onChatMessage: (msg) => {
           setChatMessages((prev) => {
@@ -353,53 +538,60 @@ export const App: React.FC = () => {
         },
         onChatHistorySync: (msgs) => {
           if (cancelled) return;
-          setChatMessages((prev) => {
-            const byId = new Map(prev.map((m) => [m.id, m]));
-            for (const m of msgs) byId.set(m.id, m);
-            return Array.from(byId.values())
+          setChatMessages(
+            msgs
+              .slice()
               .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-              .slice(-120);
-          });
+              .slice(-120)
+          );
         },
         onConnectionStatusChange: (st) => {
           if (!cancelled) setConnectionStatus(st);
         },
         onProfileRoleUpdated: (userId, nextRole) => {
           if (userId === activeProfile.id) {
+            const changed = profileRef.current?.role !== nextRole;
             setProfile((prev) => (prev ? { ...prev, role: nextRole } : prev));
-            setLocalPresence((prev) => {
-              if (!prev || prev.role === nextRole) return prev;
-              const next = { ...prev, role: nextRole, lastSeen: Date.now() };
+            const curPresence = localPresenceRef.current;
+            if (curPresence && curPresence.role !== nextRole) {
+              const next: PresenceState = { ...curPresence, role: nextRole, lastSeen: Date.now() };
+              localPresenceRef.current = next;
+              setLocalPresence(next);
               backend.updatePresence(next).catch(() => {});
-              return next;
-            });
+            }
             if (!isAdminRole(nextRole)) {
               setAdminEditMode(false);
               setShowRoleManager(false);
             }
-            showToast(`Your role was updated to ${nextRole.toUpperCase()}`);
+            if (changed) {
+              showToast(`Your role was updated to ${nextRole.toUpperCase()}`);
+            }
           }
         },
         onProfileSkinUpdated: (userId, nextSkin) => {
           if (userId === activeProfile.id) {
+            const changed = (profileRef.current?.avatar.skin ?? 'none') !== nextSkin;
             setProfile((prev) =>
               prev ? { ...prev, avatar: { ...prev.avatar, skin: nextSkin } } : prev
             );
-            setLocalPresence((prev) => {
-              if (!prev || (prev.avatar.skin ?? 'none') === nextSkin) return prev;
-              const next = {
-                ...prev,
-                avatar: { ...prev.avatar, skin: nextSkin },
+            const curPresence = localPresenceRef.current;
+            if (curPresence && (curPresence.avatar.skin ?? 'none') !== nextSkin) {
+              const next: PresenceState = {
+                ...curPresence,
+                avatar: { ...curPresence.avatar, skin: nextSkin },
                 lastSeen: Date.now(),
               };
+              localPresenceRef.current = next;
+              setLocalPresence(next);
               backend.updatePresence(next).catch(() => {});
-              return next;
-            });
-            showToast(
-              nextSkin === 'none'
-                ? 'Skin reset to default avatar'
-                : `Skin updated to ${AVATAR_SKIN_META[nextSkin].label}!`
-            );
+            }
+            if (changed) {
+              showToast(
+                nextSkin === 'none'
+                  ? 'Skin reset to default avatar'
+                  : `Skin updated to ${AVATAR_SKIN_META[nextSkin].label}!`
+              );
+            }
           }
         },
         onDartScoresUpdated: (scores) => {
@@ -407,6 +599,9 @@ export const App: React.FC = () => {
         },
         onJukeboxState: (st) => {
           setJukeboxState({ playing: st.playing, trackIndex: st.trackIndex });
+          if (!st.playing) {
+            soundEngine.stopJukebox();
+          }
           if (st.updatedBy !== (profileRef.current?.displayName ?? activeProfile.displayName)) {
             showToast(
               st.playing
@@ -436,25 +631,32 @@ export const App: React.FC = () => {
         setWhiteboardStrokes(snap.whiteboardStrokes);
         setWhiteboardStickies(snap.whiteboardStickies);
         setDartScores(snap.dartScores);
-        const clampedX = Math.max(48, Math.min(maxX, initialPresence.x));
-        const clampedY = Math.max(80, Math.min(maxY, initialPresence.y));
+
+        const effectiveLayout = ensureDeskChairs(snap.layout);
+        const snapSpawnPos = tileCenterPx(snap.layout.spawn.x, snap.layout.spawn.y);
+        const desiredX = savedSpot ? initialPresence.x : snapSpawnPos.x;
+        const desiredY = savedSpot ? initialPresence.y : snapSpawnPos.y;
+        const clampedX = Math.max(48, Math.min(maxX, desiredX));
+        const clampedY = Math.max(80, Math.min(maxY, desiredY));
         const chairMissing = Boolean(
           initialPresence.sittingChairId &&
-            !snap.layout.furniture.some(
+            !effectiveLayout.furniture.some(
               (f) => f.type === 'chair' && f.id === initialPresence.sittingChairId
             )
         );
         if (clampedX !== initialPresence.x || clampedY !== initialPresence.y || chairMissing) {
           if (chairMissing) canvasHandleRef.current?.standUpLocal();
-          setLocalPresence((prev) => {
-            if (!prev) return prev;
+          const curPresence = localPresenceRef.current;
+          if (curPresence) {
             const next: PresenceState = {
-              ...prev,
+              ...curPresence,
               x: clampedX,
               y: clampedY,
-              sittingChairId: chairMissing ? null : prev.sittingChairId,
+              sittingChairId: chairMissing ? null : curPresence.sittingChairId,
               lastSeen: Date.now(),
             };
+            localPresenceRef.current = next;
+            setLocalPresence(next);
             saveLocalSpot(next.userId, {
               x: next.x,
               y: next.y,
@@ -464,8 +666,7 @@ export const App: React.FC = () => {
               customStatus: next.customStatus,
             });
             backend.updatePresence(next).catch(() => {});
-            return next;
-          });
+          }
         }
         setSnapshotLoaded(true);
       })
@@ -478,36 +679,46 @@ export const App: React.FC = () => {
       cancelled = true;
       backend.disconnect().catch(() => {});
     };
-  }, [backend, profileId, showToast]);
+  }, [backend, clampLocalPlayerToLayout, profileId, showToast]);
 
   const updateLocalPresence = useCallback(
     (patch: Partial<PresenceState>) => {
-      setLocalPresence((prev) => {
-        if (!prev) return prev;
-        const next = { ...prev, ...patch, lastSeen: Date.now() };
-        saveLocalSpot(next.userId, {
-          x: next.x,
-          y: next.y,
-          dir: next.dir,
-          sittingChairId: next.sittingChairId,
-          status: next.status,
-          customStatus: next.customStatus,
-        });
-        backend.updatePresence(next).catch(() => {});
-        return next;
+      const prev = localPresenceRef.current;
+      if (!prev) return;
+      const next: PresenceState = { ...prev, ...patch, lastSeen: Date.now() };
+      localPresenceRef.current = next;
+      setLocalPresence(next);
+      saveLocalSpot(next.userId, {
+        x: next.x,
+        y: next.y,
+        dir: next.dir,
+        sittingChairId: next.sittingChairId,
+        status: next.status,
+        customStatus: next.customStatus,
       });
+      backend.updatePresence(next).catch(() => {});
     },
     [backend]
   );
 
   // Held item expires cleanly after 60s
   const heldTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (heldTimerRef.current !== null) {
+        window.clearTimeout(heldTimerRef.current);
+        heldTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const giveHeldItem = useCallback(
     (item: HeldItem, toastMsg: string) => {
-      if (heldTimerRef.current) window.clearTimeout(heldTimerRef.current);
+      if (heldTimerRef.current !== null) window.clearTimeout(heldTimerRef.current);
       updateLocalPresence({ heldItem: item, status: 'break' });
       showToast(toastMsg);
       heldTimerRef.current = window.setTimeout(() => {
+        heldTimerRef.current = null;
         updateLocalPresence({ heldItem: 'none' });
       }, 60000);
     },
@@ -540,9 +751,10 @@ export const App: React.FC = () => {
         handleTriggerEmote('coffee');
         return;
       }
-      if (rawText.startsWith('/status ')) {
-        const custom = rawText.slice(8).trim().slice(0, 26);
+      if (rawText === '/status' || rawText.startsWith('/status ')) {
+        const custom = rawText.slice(7).trim().slice(0, 26);
         updateLocalPresence({ customStatus: custom });
+        showToast(custom ? `Status set: ${custom}` : 'Custom status cleared');
         return;
       }
 
@@ -644,46 +856,14 @@ export const App: React.FC = () => {
     [giveHeldItem, profile, showToast, updateLocalPresence]
   );
 
-  const clampLocalPlayerToLayout = useCallback(
-    (nextLayout: OfficeLayout) => {
-      const maxX = Math.max(48, (nextLayout.width - 1.5) * 32);
-      const maxY = Math.max(80, (nextLayout.height - 1.5) * 32);
-      setLocalPresence((prev) => {
-        if (!prev) return prev;
-        const nx = Math.max(48, Math.min(maxX, prev.x));
-        const ny = Math.max(80, Math.min(maxY, prev.y));
-        const chairStillExists =
-          !prev.sittingChairId ||
-          nextLayout.furniture.some((f) => f.type === 'chair' && f.id === prev.sittingChairId);
-        if (nx === prev.x && ny === prev.y && chairStillExists) return prev;
-        const updated: PresenceState = {
-          ...prev,
-          x: nx,
-          y: ny,
-          sittingChairId: chairStillExists ? prev.sittingChairId : null,
-          lastSeen: Date.now(),
-        };
-        if (!chairStillExists) canvasHandleRef.current?.standUpLocal();
-        saveLocalSpot(updated.userId, {
-          x: updated.x,
-          y: updated.y,
-          dir: updated.dir,
-          sittingChairId: updated.sittingChairId,
-          status: updated.status,
-          customStatus: updated.customStatus,
-        });
-        backend.updatePresence(updated).catch(() => {});
-        return updated;
-      });
-      canvasHandleRef.current?.fitOffice();
-    },
-    [backend]
-  );
-
-  const myClaimedDesk = useMemo(
-    () => deskAssignments.find((d) => d.userId === profile?.id) ?? null,
-    [deskAssignments, profile?.id]
-  );
+  const myClaimedDesk = useMemo(() => {
+    const assigned = deskAssignments.find((d) => d.userId === profile?.id) ?? null;
+    if (!assigned) return null;
+    const existsInLayout = layout.furniture.some(
+      (f) => f.type === 'desk_slot' && f.id === assigned.deskId
+    );
+    return existsInLayout ? assigned : null;
+  }, [deskAssignments, layout.furniture, profile?.id]);
 
   const peerList = useMemo(() => {
     const list = Object.values(peers);
@@ -703,35 +883,43 @@ export const App: React.FC = () => {
 
   if (!profile || !localPresence) {
     return (
-      <AuthScreen
-        supabaseConfigured={supabaseAvailable}
-        onJoinDemo={async (displayName, roleTitle, avatar) => {
-          const demoBackend = createBackend(true);
-          const user = await demoBackend.signInDemo(displayName, roleTitle, avatar);
-          setBackend(demoBackend);
-          setProfile(user);
-        }}
-        onSignInSupabase={async (email, password) => {
-          const sb = createBackend(false);
-          const user = await sb.signInWithEmail(email, password);
-          setBackend(sb);
-          setProfile(user);
-        }}
-        onSignUpSupabase={async (args) => {
-          const sb = createBackend(false);
-          const user = await sb.signUpWithEmail(args);
-          setBackend(sb);
-          setProfile(user);
-        }}
-        onSignInGitHub={async () => {
-          const sb = createBackend(false);
-          await sb.signInWithGitHub();
-        }}
-        onSignInGoogle={async () => {
-          const sb = createBackend(false);
-          await sb.signInWithGoogle();
-        }}
-      />
+      <Suspense
+        fallback={
+          <div className="h-screen w-screen bg-[#0d1017] flex items-center justify-center font-pixel text-sm text-amber-300">
+            LOADING SIGN-IN...
+          </div>
+        }
+      >
+        <AuthScreen
+          supabaseConfigured={supabaseAvailable}
+          onJoinDemo={async (displayName, roleTitle, avatar) => {
+            const demoBackend = createBackend(true);
+            const user = await demoBackend.signInDemo(displayName, roleTitle, avatar);
+            setBackend(demoBackend);
+            setProfile(user);
+          }}
+          onSignInSupabase={async (email, password) => {
+            const sb = createBackend(false);
+            const user = await sb.signInWithEmail(email, password);
+            setBackend(sb);
+            setProfile(user);
+          }}
+          onSignUpSupabase={async (args) => {
+            const sb = createBackend(false);
+            const user = await sb.signUpWithEmail(args);
+            setBackend(sb);
+            setProfile(user);
+          }}
+          onSignInGitHub={async () => {
+            const sb = createBackend(false);
+            await sb.signInWithGitHub();
+          }}
+          onSignInGoogle={async () => {
+            const sb = createBackend(false);
+            await sb.signInWithGoogle();
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -744,8 +932,24 @@ export const App: React.FC = () => {
   }
 
   const activeDeskItem = deskModalId
-    ? layout.furniture.find((f) => f.id === deskModalId)
+    ? layout.furniture.find((f) => f.type === 'desk_slot' && f.id === deskModalId)
     : undefined;
+
+  const canvasPaused = Boolean(activeDuel) || adminEditMode;
+  const canvasInputDisabled = Boolean(
+    activeDuel ||
+      adminEditMode ||
+      showAvatarModal ||
+      (deskModalId && activeDeskItem) ||
+      showWhiteboard ||
+      showJukebox ||
+      showPingPong ||
+      showDartboard ||
+      showRoleManager ||
+      showChangelog ||
+      challengeTarget ||
+      incomingDuel
+  );
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0f121a] overflow-hidden">
@@ -795,6 +999,8 @@ export const App: React.FC = () => {
           catalogDragItem={null}
           onAdminCanvasClick={() => {}}
           handleRef={canvasHandleRef}
+          paused={canvasPaused}
+          inputDisabled={canvasInputDisabled}
         />
 
         <RightSidebar
@@ -836,11 +1042,50 @@ export const App: React.FC = () => {
           onOpenChangelog={openChangelog}
           hasUnseenChangelog={hasUnseenChangelog}
           onSignOut={async () => {
+            if (heldTimerRef.current !== null) {
+              window.clearTimeout(heldTimerRef.current);
+              heldTimerRef.current = null;
+            }
+            if (outgoingDuelRef.current) {
+              backend.broadcastDuelResponse({
+                duelId: outgoingDuelRef.current.duelId,
+                accepted: false,
+                responderId: profile.id,
+                responderName: profile.displayName,
+                sentAt: Date.now(),
+              });
+            }
             soundEngine.stopJukebox();
             await backend.signOut();
+            localPresenceRef.current = null;
+            liveStrokeTimestampsRef.current = {};
             setProfile(null);
             setLocalPresence(null);
             setPeers({});
+            setDeskAssignments([]);
+            setDeskCustomizations({});
+            setChatMessages([]);
+            setWhiteboardStrokes([]);
+            setWhiteboardStickies([]);
+            setLiveStrokes({});
+            setDartScores([]);
+            setUnreadChat(0);
+            setJukeboxState({ playing: false, trackIndex: 0 });
+            setFloorLampStates({});
+            setToast(null);
+            setAdminEditMode(false);
+            setShowAvatarModal(false);
+            setDeskModalId(null);
+            setShowWhiteboard(false);
+            setShowJukebox(false);
+            setShowPingPong(false);
+            setShowDartboard(false);
+            setShowRoleManager(false);
+            setShowChangelog(false);
+            setChallengeTarget(null);
+            setIncomingDuel(null);
+            setOutgoingDuel(null);
+            setActiveDuel(null);
             setSnapshotLoaded(false);
             setLayout(createDefaultOfficeLayout());
             setConnectionStatus('connected');
@@ -853,28 +1098,36 @@ export const App: React.FC = () => {
         />
 
         {adminEditMode && isAdminRole(profile.role) && (
-          <MapEditorStudio
-            initialLayout={layout}
-            deskAssignments={deskAssignments}
-            deskCustomizations={deskCustomizations}
-            floorLampStates={floorLampStates}
-            lighting={lighting}
-            canResetDefault={isOwnerRole(profile.role)}
-            onSave={async (nextLayout) => {
-              await backend.saveLayout(nextLayout);
-              setLayout(nextLayout);
-              clampLocalPlayerToLayout(nextLayout);
-              setAdminEditMode(false);
-              showToast('Map published for all teammates!');
-            }}
-            onResetDefault={async (def) => {
-              await backend.resetLayout(def);
-              setLayout(def);
-              clampLocalPlayerToLayout(def);
-              showToast('Reset office to default layout');
-            }}
-            onCancel={() => setAdminEditMode(false)}
-          />
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-40 bg-[#0b101b]/95 flex items-center justify-center font-pixel text-sm text-amber-300">
+                LOADING MAP EDITOR...
+              </div>
+            }
+          >
+            <MapEditorStudio
+              initialLayout={layout}
+              deskAssignments={deskAssignments}
+              deskCustomizations={deskCustomizations}
+              floorLampStates={floorLampStates}
+              lighting={lighting}
+              canResetDefault={isOwnerRole(profile.role)}
+              onSave={async (nextLayout) => {
+                await backend.saveLayout(nextLayout);
+                setLayout(nextLayout);
+                clampLocalPlayerToLayout(nextLayout, true);
+                setAdminEditMode(false);
+                showToast('Map published for all teammates!');
+              }}
+              onResetDefault={async (def) => {
+                await backend.resetLayout(def);
+                setLayout(def);
+                clampLocalPlayerToLayout(def, true);
+                showToast('Reset office to default layout');
+              }}
+              onCancel={() => setAdminEditMode(false)}
+            />
+          </Suspense>
         )}
 
         {backend.mode === 'supabase' && connectionStatus !== 'connected' && (
@@ -962,6 +1215,7 @@ export const App: React.FC = () => {
                 const nextRole = cycle[profile.role];
                 const updated = await backend.setDemoRole!(nextRole);
                 setProfile(updated);
+                updateLocalPresence({ role: updated.role });
                 if (!isAdminRole(nextRole)) {
                   setAdminEditMode(false);
                   setShowRoleManager(false);
@@ -982,131 +1236,171 @@ export const App: React.FC = () => {
         }}
       />
 
-      {/* Modals */}
+      {/* Modals (each wrapped in its own Suspense so OfficeCanvas never suspends) */}
       {showAvatarModal && (
-        <AvatarEditorModal
-          profile={profile}
-          onSave={async (patch: {
-            displayName: string;
-            roleTitle: string;
-            avatar: AvatarConfig;
-          }) => {
-            const updated = await backend.updateProfile(patch);
-            setProfile(updated);
-            updateLocalPresence({
-              displayName: updated.displayName,
-              roleTitle: updated.roleTitle,
-              avatar: updated.avatar,
-            });
-            showToast('Avatar updated!');
-          }}
-          onClose={() => setShowAvatarModal(false)}
-        />
+        <Suspense fallback={null}>
+          <AvatarEditorModal
+            profile={profile}
+            onSave={async (patch: {
+              displayName: string;
+              roleTitle: string;
+              avatar: AvatarConfig;
+            }) => {
+              const updated = await backend.updateProfile(patch);
+              setProfile(updated);
+              updateLocalPresence({
+                displayName: updated.displayName,
+                roleTitle: updated.roleTitle,
+                avatar: updated.avatar,
+              });
+              showToast('Avatar updated!');
+            }}
+            onClose={() => setShowAvatarModal(false)}
+          />
+        </Suspense>
       )}
 
-      {deskModalId && (
-        <DeskEditorModal
-          deskId={deskModalId}
-          deskLabel={activeDeskItem?.meta?.deskLabel ?? deskModalId}
-          userId={profile.id}
-          userName={profile.displayName}
-          assignment={deskAssignments.find((a) => a.deskId === deskModalId)}
-          initialCustomization={deskCustomizations[deskModalId]}
-          onClaim={async (did) => {
-            const next = await backend.claimDesk(did, profile.id, profile.displayName);
-            setDeskAssignments(next);
-            updateLocalPresence({ status: 'working' });
-            showToast('Desk claimed! Welcome to your workstation.');
-          }}
-          onUnclaim={async (did) => {
-            const next = await backend.unclaimDesk(did);
-            setDeskAssignments(next);
-            showToast('Desk released');
-          }}
-          onSaveCustomization={async (cfg) => {
-            const saved = await backend.saveDeskCustomization(cfg);
-            setDeskCustomizations((prev) => ({ ...prev, [saved.deskId]: saved }));
-            showToast('Personal desk zone saved!');
-          }}
-          onClose={() => setDeskModalId(null)}
-        />
+      {deskModalId && activeDeskItem && (
+        <Suspense fallback={null}>
+          <DeskEditorModal
+            key={deskModalId}
+            deskId={deskModalId}
+            deskLabel={activeDeskItem.meta?.deskLabel ?? deskModalId}
+            userId={profile.id}
+            userName={profile.displayName}
+            assignment={deskAssignments.find((a) => a.deskId === deskModalId)}
+            initialCustomization={deskCustomizations[deskModalId]}
+            onClaim={async (did) => {
+              const prevMine = deskAssignments.find(
+                (a) => a.userId === profile.id && a.deskId !== did
+              );
+              const next = await backend.claimDesk(did, profile.id, profile.displayName);
+              setDeskAssignments(next);
+              setDeskCustomizations((prev) => {
+                let copy: Record<string, DeskCustomization> | null = null;
+                if (prevMine && prevMine.deskId in prev) {
+                  copy = { ...prev };
+                  delete copy[prevMine.deskId];
+                }
+                if (prev[did] && prev[did].ownerId !== profile.id) {
+                  copy = copy ?? { ...prev };
+                  delete copy[did];
+                }
+                return copy ?? prev;
+              });
+              updateLocalPresence({ status: 'working' });
+              showToast('Desk claimed! Welcome to your workstation.');
+            }}
+            onUnclaim={async (did) => {
+              const next = await backend.unclaimDesk(did);
+              setDeskAssignments(next);
+              setDeskCustomizations((prev) => {
+                if (!(did in prev)) return prev;
+                const copy = { ...prev };
+                delete copy[did];
+                return copy;
+              });
+              showToast('Desk released');
+            }}
+            onSaveCustomization={async (cfg) => {
+              const saved = await backend.saveDeskCustomization(cfg);
+              setDeskCustomizations((prev) => ({ ...prev, [saved.deskId]: saved }));
+              showToast('Personal desk zone saved!');
+            }}
+            onClose={() => setDeskModalId(null)}
+          />
+        </Suspense>
       )}
 
       {showWhiteboard && (
-        <WhiteboardModal
-          userId={profile.id}
-          userName={profile.displayName}
-          canClear={isAdminRole(profile.role)}
-          strokes={whiteboardStrokes}
-          stickies={whiteboardStickies}
-          liveStrokes={liveStrokes}
-          onBroadcastBatch={(batch) => backend.broadcastWhiteboardBatch(batch)}
-          onSaveStroke={async (stroke) => {
-            await backend.saveWhiteboardStroke(stroke);
-          }}
-          onClearBoard={async () => {
-            await backend.clearWhiteboard();
-          }}
-          onUpsertSticky={async (sticky) => {
-            await backend.upsertWhiteboardSticky(sticky);
-          }}
-          onDeleteSticky={async (id) => {
-            await backend.deleteWhiteboardSticky(id);
-          }}
-          onClose={() => setShowWhiteboard(false)}
-        />
+        <Suspense fallback={null}>
+          <WhiteboardModal
+            userId={profile.id}
+            userName={profile.displayName}
+            canClear={isAdminRole(profile.role)}
+            strokes={whiteboardStrokes}
+            stickies={whiteboardStickies}
+            liveStrokes={liveStrokes}
+            onBroadcastBatch={(batch) => backend.broadcastWhiteboardBatch(batch)}
+            onSaveStroke={async (stroke) => {
+              await backend.saveWhiteboardStroke(stroke);
+            }}
+            onClearBoard={async () => {
+              await backend.clearWhiteboard();
+            }}
+            onUpsertSticky={async (sticky) => {
+              await backend.upsertWhiteboardSticky(sticky);
+            }}
+            onDeleteSticky={async (id) => {
+              await backend.deleteWhiteboardSticky(id);
+            }}
+            onClose={() => setShowWhiteboard(false)}
+          />
+        </Suspense>
       )}
 
       {showJukebox && (
-        <JukeboxModal
-          playing={jukeboxState.playing}
-          trackIndex={jukeboxState.trackIndex}
-          onTogglePlay={(playing, trackIndex) => {
-            if (playing) {
-              soundEngine.startJukebox(trackIndex);
-            } else {
-              soundEngine.stopJukebox();
-            }
-            setJukeboxState({ playing, trackIndex });
-            backend.broadcastJukeboxState({
-              playing,
-              trackIndex,
-              updatedBy: profile.displayName,
-            });
-          }}
-          onClose={() => setShowJukebox(false)}
-        />
+        <Suspense fallback={null}>
+          <JukeboxModal
+            playing={jukeboxState.playing}
+            trackIndex={jukeboxState.trackIndex}
+            onTogglePlay={(playing, trackIndex) => {
+              if (playing) {
+                soundEngine.startJukebox(trackIndex);
+              } else {
+                soundEngine.stopJukebox();
+              }
+              setJukeboxState({ playing, trackIndex });
+              backend.broadcastJukeboxState({
+                playing,
+                trackIndex,
+                updatedBy: profile.displayName,
+              });
+            }}
+            onClose={() => setShowJukebox(false)}
+          />
+        </Suspense>
       )}
 
-      {showPingPong && <PingPongModal onClose={() => setShowPingPong(false)} />}
+      {showPingPong && (
+        <Suspense fallback={null}>
+          <PingPongModal onClose={() => setShowPingPong(false)} />
+        </Suspense>
+      )}
 
       {showDartboard && (
-        <DartboardModal
-          playerName={profile.displayName}
-          scores={dartScores}
-          onSubmitScore={async (score, playerName) => {
-            const next = await backend.submitDartScore(score, playerName);
-            setDartScores(next);
-          }}
-          onClose={() => setShowDartboard(false)}
-        />
+        <Suspense fallback={null}>
+          <DartboardModal
+            playerName={profile.displayName}
+            scores={dartScores}
+            onSubmitScore={async (score, playerName) => {
+              const next = await backend.submitDartScore(score, playerName);
+              setDartScores(next);
+            }}
+            onClose={() => setShowDartboard(false)}
+          />
+        </Suspense>
       )}
 
       {showRoleManager && isAdminRole(profile.role) && (
-        <RoleManagerModal
-          currentUser={profile}
-          onlineUserIds={new Set(peerList.map((p) => p.userId))}
-          onLoadProfiles={() => backend.listProfiles()}
-          onChangeRole={(userId, role) => backend.setUserRole(userId, role)}
-          onChangeSkin={(userId, skin) => backend.setUserSkin(userId, skin)}
-          onLoadInviteCode={() => backend.getInviteCode()}
-          onSaveInviteCode={(code) => backend.setInviteCode(code)}
-          onClose={() => setShowRoleManager(false)}
-        />
+        <Suspense fallback={null}>
+          <RoleManagerModal
+            currentUser={profile}
+            onlineUserIds={new Set(peerList.map((p) => p.userId))}
+            onLoadProfiles={() => backend.listProfiles()}
+            onChangeRole={(userId, role) => backend.setUserRole(userId, role)}
+            onChangeSkin={(userId, skin) => backend.setUserSkin(userId, skin)}
+            onLoadInviteCode={() => backend.getInviteCode()}
+            onSaveInviteCode={(code) => backend.setInviteCode(code)}
+            onClose={() => setShowRoleManager(false)}
+          />
+        </Suspense>
       )}
 
       {showChangelog && (
-        <ChangelogModal onClose={() => setShowChangelog(false)} />
+        <Suspense fallback={null}>
+          <ChangelogModal onClose={() => setShowChangelog(false)} />
+        </Suspense>
       )}
 
       {/* Outgoing duel waiting pill */}
@@ -1116,7 +1410,17 @@ export const App: React.FC = () => {
           <span>Waiting for {outgoingDuel.targetName} to accept duel...</span>
           <button
             type="button"
-            onClick={() => setOutgoingDuel(null)}
+            onClick={() => {
+              const out = outgoingDuel;
+              setOutgoingDuel(null);
+              backend.broadcastDuelResponse({
+                duelId: out.duelId,
+                accepted: false,
+                responderId: profile.id,
+                responderName: profile.displayName,
+                sentAt: Date.now(),
+              });
+            }}
             className="rounded px-2 py-0.5 text-[10px] font-pixel bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
           >
             CANCEL
@@ -1248,27 +1552,36 @@ export const App: React.FC = () => {
 
       {/* Dedicated Duel Arena */}
       {activeDuel && (
-        <DuelArena
-          duelId={activeDuel.duelId}
-          isHost={activeDuel.isHost}
-          localPlayer={{
-            userId: profile.id,
-            displayName: profile.displayName,
-            avatar: profile.avatar,
-          }}
-          opponent={activeDuel.opponent}
-          onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
-          onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
-          onBroadcastDamage={(payload) => backend.broadcastDamage(payload)}
-          onBroadcastDuelEnd={(payload) => backend.broadcastDuelEnd(payload)}
-          onBroadcastHealthPackSpawn={(payload) => backend.broadcastHealthPackSpawn(payload)}
-          onBroadcastHealthPackPickup={(payload) => backend.broadcastHealthPackPickup(payload)}
-          onExit={() => {
-            setActiveDuel(null);
-            showToast('Returned to the office');
-          }}
-          handleRef={duelArenaHandleRef}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-[#0b101b]/95 flex items-center justify-center font-pixel text-sm text-amber-300">
+              LOADING DUEL ARENA...
+            </div>
+          }
+        >
+          <DuelArena
+            key={activeDuel.duelId}
+            duelId={activeDuel.duelId}
+            isHost={activeDuel.isHost}
+            localPlayer={{
+              userId: profile.id,
+              displayName: profile.displayName,
+              avatar: profile.avatar,
+            }}
+            opponent={activeDuel.opponent}
+            onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
+            onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
+            onBroadcastDamage={(payload) => backend.broadcastDamage(payload)}
+            onBroadcastDuelEnd={(payload) => backend.broadcastDuelEnd(payload)}
+            onBroadcastHealthPackSpawn={(payload) => backend.broadcastHealthPackSpawn(payload)}
+            onBroadcastHealthPackPickup={(payload) => backend.broadcastHealthPackPickup(payload)}
+            onExit={() => {
+              setActiveDuel(null);
+              showToast('Returned to the office');
+            }}
+            handleRef={duelArenaHandleRef}
+          />
+        </Suspense>
       )}
     </div>
   );

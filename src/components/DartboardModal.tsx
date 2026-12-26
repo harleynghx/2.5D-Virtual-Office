@@ -19,11 +19,13 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
   const [throws, setThrows] = useState<{ label: string; pts: number; x: number; y: number }[]>([]);
   const [roundDone, setRoundDone] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const throwsRef = useRef(throws);
   throwsRef.current = throws;
   const doneRef = useRef(roundDone);
   doneRef.current = roundDone;
+  const submittingRef = useRef(false);
 
   // Moving crosshair state
   const aimRef = useRef({ x: 140, y: 140 });
@@ -98,7 +100,7 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
   }, []);
 
   const handleThrow = async () => {
-    if (roundDone || throws.length >= 3) return;
+    if (doneRef.current || submittingRef.current || throwsRef.current.length >= 3) return;
     soundEngine.playSfx('dartThud');
 
     const { x, y } = aimRef.current;
@@ -122,23 +124,34 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
       label = 'Rim 10';
     }
 
-    const next = [...throws, { label, pts, x, y }];
+    const next = [...throwsRef.current, { label, pts, x, y }];
+    throwsRef.current = next;
     setThrows(next);
-    if (next.length === 3) {
+    if (next.length >= 3) {
+      doneRef.current = true;
+      submittingRef.current = true;
       setRoundDone(true);
+      setSaveError(null);
       const total = next.reduce((acc, item) => acc + item.pts, 0);
       setSaving(true);
       try {
         await onSubmitScore(total, playerName);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Could not save score');
       } finally {
+        submittingRef.current = false;
         setSaving(false);
       }
     }
   };
 
   const resetRound = () => {
+    if (submittingRef.current) return;
+    throwsRef.current = [];
+    doneRef.current = false;
     setThrows([]);
     setRoundDone(false);
+    setSaveError(null);
   };
 
   const totalScore = throws.reduce((a, b) => a + b.pts, 0);
@@ -170,29 +183,33 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
               ref={canvasRef}
               width={280}
               height={280}
-              onClick={handleThrow}
+              onClick={() => void handleThrow()}
               className="rounded border-2 border-slate-700 cursor-pointer"
             />
             <div className="w-full flex gap-2">
               {!roundDone ? (
                 <button
                   type="button"
-                  onClick={handleThrow}
-                  className="flex-1 py-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
+                  disabled={saving || throws.length >= 3}
+                  onClick={() => void handleThrow()}
+                  className="flex-1 py-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer disabled:opacity-50"
                 >
-                  THROW DART ({throws.length + 1}/3)
+                  THROW DART ({Math.min(3, throws.length + 1)}/3)
                 </button>
               ) : (
                 <button
                   type="button"
                   disabled={saving}
                   onClick={resetRound}
-                  className="flex-1 py-2 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
+                  className="flex-1 py-2 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer disabled:opacity-50"
                 >
-                  PLAY AGAIN
+                  {saving ? 'SAVING...' : 'PLAY AGAIN'}
                 </button>
               )}
             </div>
+            {saveError && (
+              <div className="w-full text-center text-[11px] text-red-300">{saveError}</div>
+            )}
           </div>
 
           <div className="space-y-4">

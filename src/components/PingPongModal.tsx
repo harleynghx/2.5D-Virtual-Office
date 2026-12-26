@@ -11,8 +11,12 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({ onClose }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rally, setRally] = useState(0);
   const [best, setBest] = useState<number>(() => {
-    const raw = localStorage.getItem(BEST_KEY);
-    return raw ? parseInt(raw, 10) || 0 : 0;
+    try {
+      const raw = localStorage.getItem(BEST_KEY);
+      return raw ? parseInt(raw, 10) || 0 : 0;
+    } catch {
+      return 0;
+    }
   });
 
   const bestRef = useRef(best);
@@ -96,7 +100,11 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({ onClose }) => {
         if (currentRally > bestRef.current) {
           bestRef.current = currentRally;
           setBest(currentRally);
-          localStorage.setItem(BEST_KEY, String(currentRally));
+          try {
+            localStorage.setItem(BEST_KEY, String(currentRally));
+          } catch {
+            // ignore storage errors
+          }
         }
         soundEngine.playSfx('pingPongHit');
       }

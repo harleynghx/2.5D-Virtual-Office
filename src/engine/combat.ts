@@ -157,6 +157,35 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     sfx: 'webShot',
     slowsTarget: true,
   },
+  bubble_wand: {
+    id: 'bubble_wand',
+    label: 'Bubble Wand',
+    kind: 'projectile',
+    damage: 17,
+    range: 265,
+    speed: 290,
+    cooldownMs: 390,
+    knockback: 45,
+    shake: 2,
+    color: '#67e8f9',
+    glow: '#f472b6',
+    sfx: 'bubblePop',
+    slowsTarget: true,
+  },
+  star_smash: {
+    id: 'star_smash',
+    label: 'Star Smash',
+    kind: 'melee_aoe',
+    damage: 28,
+    range: 70,
+    arcRad: Math.PI * 2,
+    cooldownMs: 700,
+    knockback: 135,
+    shake: 6,
+    color: '#f472b6',
+    glow: '#fde047',
+    sfx: 'starSmash',
+  },
 };
 
 export function getWeaponForSkin(skin?: AvatarSkin): WeaponSpec {
@@ -178,7 +207,9 @@ export function getWeaponForSkin(skin?: AvatarSkin): WeaponSpec {
     case 'stormtrooper':
       return WEAPON_SPECS.blaster;
     case 'spongebob':
+      return WEAPON_SPECS.bubble_wand;
     case 'patrick_star':
+      return WEAPON_SPECS.star_smash;
     case 'none':
     default:
       return WEAPON_SPECS.fists;

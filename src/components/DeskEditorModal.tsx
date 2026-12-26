@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   DEFAULT_CHAIR_COLOR,
   DEFAULT_DESK_CUSTOMIZATION,
@@ -49,10 +49,15 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   const isClaimedByOther = Boolean(assignment && assignment.userId !== userId);
 
   const [cfg, setCfg] = useState<DeskCustomization>(
-    initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId)
+    () => initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId)
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCfg(initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId));
+    setErr(null);
+  }, [deskId, userId, initialCustomization]);
 
   const handleClaim = async () => {
     setBusy(true);
@@ -84,7 +89,7 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
     setBusy(true);
     setErr(null);
     try {
-      await onSaveCustomization(cfg);
+      await onSaveCustomization({ ...cfg, deskId, ownerId: userId });
       onClose();
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : 'Failed to save desk zone');

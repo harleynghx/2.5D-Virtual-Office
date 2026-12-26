@@ -35,7 +35,12 @@ import {
 import { getAutoWallSprite, getChairSpritePair, getOfficeSpriteAtlas } from './officeSprites';
 import { getOfficePetSpriteSet } from './officePetSprite';
 import { getRoamingPetPose } from './roamingPet';
-import { getChairSeatAnchor, type Particle, type SimPlayer } from './simulation';
+import {
+  getChairSeatAnchor,
+  getFurnitureByIdMap,
+  type Particle,
+  type SimPlayer,
+} from './simulation';
 import { createSurface, get2DContext, type SpriteSurface } from './spriteCompiler';
 import {
   drawSpriteStack,
@@ -45,6 +50,7 @@ import {
   getFurnitureStack,
   getTileStack,
   getWallBridgeStack,
+  type SpriteStack,
 } from './voxelStacks';
 
 export { getZoomScale, ZOOM_STEPS, type CameraState, type ViewMode };
@@ -402,23 +408,82 @@ function getFurnitureDrawAnchor(item: FurnitureItem): {
   return { dx: px, dy: py + getCanonicalTopOffset(item.type), sortY: footY };
 }
 
-let floorCacheKey = '';
-let floorCacheSurface: SpriteSurface | null = null;
+function getDeskRugRect(item: FurnitureItem): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  const dir = item.dir ?? 'down';
+  const bx = item.x * TILE_SIZE;
+  const by = item.y * TILE_SIZE;
+  const bw = item.w * TILE_SIZE;
+  const bh = item.h * TILE_SIZE;
+  if (dir === 'up') {
+    return { x: bx - 4, y: by - 22, w: bw + 8, h: bh + 26 };
+  }
+  if (dir === 'left') {
+    return { x: bx - 22, y: by - 4, w: bw + 26, h: bh + 8 };
+  }
+  if (dir === 'right') {
+    return { x: bx - 4, y: by - 4, w: bw + 26, h: bh + 8 };
+  }
+  return { x: bx - 4, y: by - 4, w: bw + 8, h: bh + 26 };
+}
+
+const chairBackOnlyCache = new WeakMap<SpriteStack, SpriteStack>();
+
+function getChairBackOnlyStack(stack: SpriteStack): SpriteStack {
+  let cached = chairBackOnlyCache.get(stack);
+  if (!cached) {
+    const slices = stack.slices.slice(10);
+    cached = {
+      w: stack.w,
+      d: stack.d,
+      height: slices.length,
+      slices,
+    };
+    chairBackOnlyCache.set(stack, cached);
+  }
+  return cached;
+}
+
+interface FloorSurfaceCacheEntry {
+  lastCustomsRef: Record<string, DeskCustomization>;
+  rugSig: string;
+  surface: SpriteSurface;
+}
+
+const floorSurfaceCache = new WeakMap<OfficeLayout, FloorSurfaceCacheEntry>();
+
+function computeDeskRugSig(
+  layout: OfficeLayout,
+  deskCustomizations: Record<string, DeskCustomization>
+): string {
+  let sig = '';
+  for (const f of layout.furniture) {
+    if (f.type !== 'desk_slot') continue;
+    const rugColor = deskCustomizations[f.id]?.rugColor;
+    if (rugColor && rugColor !== 'none') {
+      sig += `${f.id}:${rugColor}:${f.dir ?? 'down'}|`;
+    }
+  }
+  return sig;
+}
 
 function getCachedFloorSurface(
   layout: OfficeLayout,
   deskCustomizations: Record<string, DeskCustomization>
 ): SpriteSurface {
-  const rugSig = layout.furniture
-    .filter((f) => f.type === 'desk_slot')
-    .map((f) => `${f.id}:${deskCustomizations[f.id]?.rugColor ?? ''}`)
-    .join('|');
-  const key = `${layout.width}x${layout.height}|${JSON.stringify(layout.tiles)}|${JSON.stringify(
-    layout.furniture.filter((f) => f.type === 'rug_lounge' || f.type === 'rug_entry')
-  )}|${rugSig}`;
+  const cached = floorSurfaceCache.get(layout);
+  if (cached && cached.lastCustomsRef === deskCustomizations) {
+    return cached.surface;
+  }
 
-  if (floorCacheSurface && floorCacheKey === key) {
-    return floorCacheSurface;
+  const rugSig = computeDeskRugSig(layout, deskCustomizations);
+  if (cached && cached.rugSig === rugSig) {
+    cached.lastCustomsRef = deskCustomizations;
+    return cached.surface;
   }
 
   const atlas = getOfficeSpriteAtlas();
@@ -473,21 +538,20 @@ function getCachedFloorSurface(
     if (item.type === 'desk_slot') {
       const custom = deskCustomizations[item.id];
       if (custom && custom.rugColor && custom.rugColor !== 'none') {
+        const rug = getDeskRugRect(item);
         c.fillStyle = custom.rugColor;
         c.globalAlpha = 0.48;
-        c.fillRect(
-          item.x * TILE_SIZE - 4,
-          item.y * TILE_SIZE - 4,
-          item.w * TILE_SIZE + 8,
-          item.h * TILE_SIZE + 26
-        );
+        c.fillRect(rug.x, rug.y, rug.w, rug.h);
         c.globalAlpha = 1;
       }
     }
   }
 
-  floorCacheKey = key;
-  floorCacheSurface = s;
+  floorSurfaceCache.set(layout, {
+    lastCustomsRef: deskCustomizations,
+    rugSig,
+    surface: s,
+  });
   return s;
 }
 
@@ -637,11 +701,14 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   for (const a of deskAssignments) {
     assignmentByDesk.set(a.deskId, a);
   }
+  const furnitureById = getFurnitureByIdMap(layout);
   const deskOccupied = new Map<string, boolean>();
+  const seatedChairIds = new Set<string>();
   for (const p of players) {
     if (p.isDead) continue;
     if (p.sittingChairId) {
-      const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
+      seatedChairIds.add(p.sittingChairId);
+      const chair = furnitureById.get(p.sittingChairId);
       if (chair?.meta?.pairedDeskId) {
         deskOccupied.set(chair.meta.pairedDeskId, true);
       }
@@ -661,6 +728,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       zoom,
       assignmentByDesk,
       deskOccupied,
+      furnitureById,
     });
   } else {
     renderDiorama25D({
@@ -669,6 +737,8 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       zoom,
       assignmentByDesk,
       deskOccupied,
+      furnitureById,
+      seatedChairIds,
     });
   }
 
@@ -925,16 +995,18 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   // [E] Interact prompt
   if (nearestPrompt && !editorPreview?.active) {
     const { item, label } = nearestPrompt;
-    const pos = toScreen(
-      (item.x + item.w / 2) * TILE_SIZE,
-      item.y * TILE_SIZE - 8,
-      flat ? 0 : 28
-    );
+    const promptPos =
+      item.type === 'chair'
+        ? (() => {
+            const anchor = getChairSeatAnchor(item, layout);
+            return toScreen(anchor.x, anchor.y - 24, flat ? 0 : 28);
+          })()
+        : toScreen((item.x + item.w / 2) * TILE_SIZE, item.y * TILE_SIZE - 8, flat ? 0 : 28);
     const text = `[E] ${label}`;
     ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     const w = ctx.measureText(text).width + 14;
-    const px = Math.max(8, Math.min(width - w - 8, pos.sx - w / 2));
-    const py = Math.max(12, Math.min(height - 24, pos.sy - 10));
+    const px = Math.max(8, Math.min(width - w - 8, promptPos.sx - w / 2));
+    const py = Math.max(12, Math.min(height - 24, promptPos.sy - 10));
     ctx.fillStyle = 'rgba(13, 20, 34, 0.94)';
     ctx.fillRect(px, py, w, 20);
     ctx.strokeStyle = '#f5c84c';
@@ -953,6 +1025,7 @@ function renderClassic2D(
     zoom: number;
     assignmentByDesk: Map<string, DeskAssignment>;
     deskOccupied: Map<string, boolean>;
+    furnitureById: Map<string, FurnitureItem>;
   }
 ): void {
   const {
@@ -975,6 +1048,7 @@ function renderClassic2D(
     zoom,
     assignmentByDesk,
     deskOccupied,
+    furnitureById,
   } = input;
 
   const atlas = getOfficeSpriteAtlas();
@@ -1069,14 +1143,10 @@ function renderClassic2D(
     if (item.type === 'desk_slot') {
       const custom = deskCustomizations[item.id];
       if (custom && custom.rugColor && custom.rugColor !== 'none') {
+        const rug = getDeskRugRect(item);
         ctx.fillStyle = custom.rugColor;
         ctx.globalAlpha = 0.48;
-        ctx.fillRect(
-          item.x * TILE_SIZE - 4,
-          item.y * TILE_SIZE - 4,
-          item.w * TILE_SIZE + 8,
-          item.h * TILE_SIZE + 26
-        );
+        ctx.fillRect(rug.x, rug.y, rug.w, rug.h);
         ctx.globalAlpha = 1;
       }
     }
@@ -1097,12 +1167,22 @@ function renderClassic2D(
   if (hoveredItem && !editorPreview?.active) {
     ctx.strokeStyle = 'rgba(245, 200, 76, 0.75)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(
-      hoveredItem.x * TILE_SIZE + 0.5,
-      hoveredItem.y * TILE_SIZE + 0.5,
-      hoveredItem.w * TILE_SIZE - 1,
-      hoveredItem.h * TILE_SIZE - 1
-    );
+    if (hoveredItem.type === 'chair') {
+      const anchor = getChairSeatAnchor(hoveredItem, layout);
+      ctx.strokeRect(
+        Math.round(anchor.x - TILE_SIZE / 2) + 0.5,
+        Math.round(anchor.y - TILE_SIZE / 2) + 0.5,
+        TILE_SIZE - 1,
+        TILE_SIZE - 1
+      );
+    } else {
+      ctx.strokeRect(
+        hoveredItem.x * TILE_SIZE + 0.5,
+        hoveredItem.y * TILE_SIZE + 0.5,
+        hoveredItem.w * TILE_SIZE - 1,
+        hoveredItem.h * TILE_SIZE - 1
+      );
+    }
   }
 
   if (editorPreview?.active) {
@@ -1383,7 +1463,7 @@ function renderClassic2D(
 
     let sortY = p.y;
     if (p.sittingChairId) {
-      const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
+      const chair = furnitureById.get(p.sittingChairId);
       if (chair) {
         const anchor = getChairSeatAnchor(chair, layout);
         sortY = Math.round(anchor.y + 16);
@@ -1482,7 +1562,7 @@ function renderClassic2D(
   }
 
   if (editorPreview?.active && editorPreview.dangerHoverId) {
-    const target = layout.furniture.find((f) => f.id === editorPreview.dangerHoverId);
+    const target = furnitureById.get(editorPreview.dangerHoverId);
     if (target) {
       const dx = Math.round(target.x * TILE_SIZE);
       const dy = Math.round(target.y * TILE_SIZE);
@@ -1641,6 +1721,8 @@ function renderDiorama25D(
     zoom: number;
     assignmentByDesk: Map<string, DeskAssignment>;
     deskOccupied: Map<string, boolean>;
+    furnitureById: Map<string, FurnitureItem>;
+    seatedChairIds: Set<string>;
   }
 ): void {
   const {
@@ -1662,6 +1744,8 @@ function renderDiorama25D(
     zoom,
     assignmentByDesk,
     deskOccupied,
+    furnitureById,
+    seatedChairIds,
   } = input;
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1730,14 +1814,26 @@ function renderDiorama25D(
   }
 
   if (hoveredItem) {
-    drawFloorQuad(
-      hoveredItem.x * TILE_SIZE,
-      hoveredItem.y * TILE_SIZE,
-      hoveredItem.w * TILE_SIZE,
-      hoveredItem.h * TILE_SIZE,
-      'rgba(245, 200, 76, 0.85)',
-      'rgba(245, 200, 76, 0.14)'
-    );
+    if (hoveredItem.type === 'chair') {
+      const anchor = getChairSeatAnchor(hoveredItem, layout);
+      drawFloorQuad(
+        anchor.x - TILE_SIZE / 2,
+        anchor.y - TILE_SIZE / 2,
+        TILE_SIZE,
+        TILE_SIZE,
+        'rgba(245, 200, 76, 0.85)',
+        'rgba(245, 200, 76, 0.14)'
+      );
+    } else {
+      drawFloorQuad(
+        hoveredItem.x * TILE_SIZE,
+        hoveredItem.y * TILE_SIZE,
+        hoveredItem.w * TILE_SIZE,
+        hoveredItem.h * TILE_SIZE,
+        'rgba(245, 200, 76, 0.85)',
+        'rgba(245, 200, 76, 0.14)'
+      );
+    }
   }
 
   interface StackedDrawItem {
@@ -1836,11 +1932,34 @@ function renderDiorama25D(
       const chairColor = custom?.chairColor ?? DEFAULT_CHAIR_COLOR;
       const stack = getChairStack(chairColor, dir);
       const anchor = getChairSeatAnchor(item, layout);
-      stackItems.push({
-        depth: floorDepth(anchor.x, anchor.y) - 2,
-        subLayer: 0,
-        draw: () => drawSpriteStack(ctx, stack, anchor.x, anchor.y, 0, 0, camera, width, height),
-      });
+      const chairDepth = floorDepth(anchor.x, anchor.y);
+      const screenDir = projectDirToScreen(dir, camera.yaw);
+
+      if (seatedChairIds.has(item.id) && screenDir === 'up') {
+        const backStack = getChairBackOnlyStack(stack);
+        stackItems.push({
+          depth: chairDepth - 2,
+          subLayer: 0,
+          draw: () =>
+            drawSpriteStack(ctx, stack, anchor.x, anchor.y, 0, 0, camera, width, height, {
+              maxZ: 10,
+            }),
+        });
+        stackItems.push({
+          depth: chairDepth + 1,
+          subLayer: 3,
+          draw: () =>
+            drawSpriteStack(ctx, backStack, anchor.x, anchor.y, 10, 0, camera, width, height, {
+              shadow: false,
+            }),
+        });
+      } else {
+        stackItems.push({
+          depth: chairDepth - 2,
+          subLayer: 0,
+          draw: () => drawSpriteStack(ctx, stack, anchor.x, anchor.y, 0, 0, camera, width, height),
+        });
+      }
       continue;
     }
 
@@ -1880,7 +1999,7 @@ function renderDiorama25D(
     const ly = lunge ? Math.sin(p.attackAngle) * lunge : 0;
 
     if (p.sittingChairId) {
-      const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
+      const chair = furnitureById.get(p.sittingChairId);
       if (chair) {
         const chairDir = chair.dir ?? 'up';
         const anchor = getChairSeatAnchor(chair, layout);

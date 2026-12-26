@@ -7,6 +7,7 @@ import {
   type OfficeLayout,
   type TileType,
 } from '../types/office';
+import { isBaseTileBlocking } from './pathfinding';
 
 export const MIN_MAP_WIDTH = 14;
 export const MAX_MAP_WIDTH = 96;
@@ -182,6 +183,26 @@ export function applyWallBox(
   const maxY = Math.min(layout.height - 1, Math.max(y0, y1));
 
   if (wallTile === 'wall_front') {
+    let changed = false;
+    for (let y = minY; y <= maxY && !changed; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const isCorner = (y === minY || y === maxY) && (x === minX || x === maxX);
+        const isLR = x === minX || x === maxX;
+        const isTB = y === minY || y === maxY;
+        if (!isLR && !isTB) continue;
+        const targetTile: TileType = isCorner
+          ? 'wall_top'
+          : isLR
+          ? 'wall_side'
+          : 'wall_front';
+        if (layout.tiles[y]?.[x] !== targetTile) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return layout;
+
     const next = cloneLayout(layout);
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
@@ -209,6 +230,248 @@ export function applyWallBox(
   return applyTileList(layout, coords, wallTile);
 }
 
+function isRugType(type: FurnitureType): boolean {
+  return type === 'rug_lounge' || type === 'rug_entry';
+}
+
+export function getDeskPairedChairPlacement(
+  desk: FurnitureItem,
+  layout?: Pick<OfficeLayout, 'width' | 'height'>
+): { x: number; y: number; dir: Direction } {
+  const deskDir = desk.dir ?? 'down';
+  let x: number;
+  let y: number;
+  let dir: Direction;
+
+  if (deskDir === 'up') {
+    x = desk.x;
+    y = desk.y - 1;
+    dir = 'down';
+  } else if (deskDir === 'left') {
+    x = desk.x - 1;
+    y = desk.y;
+    dir = 'right';
+  } else if (deskDir === 'right') {
+    x = desk.x + desk.w;
+    y = desk.y;
+    dir = 'left';
+  } else {
+    x = desk.x;
+    y = desk.y + desk.h;
+    dir = 'up';
+  }
+
+  if (layout) {
+    const maxX = Math.max(1, layout.width - 2);
+    const maxY = Math.max(2, layout.height - 2);
+    x = Math.max(1, Math.min(maxX, x));
+    y = Math.max(2, Math.min(maxY, y));
+  }
+
+  return { x, y, dir };
+}
+
+function getDeskChairSlotCenter(desk: FurnitureItem): { cx: number; cy: number } {
+  const deskDir = desk.dir ?? 'down';
+  if (deskDir === 'up') {
+    return { cx: desk.x + desk.w / 2, cy: desk.y - 0.5 };
+  }
+  if (deskDir === 'left') {
+    return { cx: desk.x - 0.5, cy: desk.y + desk.h / 2 };
+  }
+  if (deskDir === 'right') {
+    return { cx: desk.x + desk.w + 0.5, cy: desk.y + desk.h / 2 };
+  }
+  return { cx: desk.x + desk.w / 2, cy: desk.y + desk.h + 0.5 };
+}
+
+function chairDistanceToDeskSlot(desk: FurnitureItem, chair: FurnitureItem): number {
+  const chairCx = chair.x + chair.w / 2;
+  const chairCy = chair.y + chair.h / 2;
+  // Reject chairs overlapping the interior of the desk footprint
+  if (
+    chairCx > desk.x + 0.05 &&
+    chairCx < desk.x + desk.w - 0.05 &&
+    chairCy > desk.y + 0.05 &&
+    chairCy < desk.y + desk.h - 0.05
+  ) {
+    return Infinity;
+  }
+  const { cx, cy } = getDeskChairSlotCenter(desk);
+  return Math.hypot(chairCx - cx, chairCy - cy);
+}
+
+function isChairSlotBlocked(layout: OfficeLayout, cx: number, cy: number): boolean {
+  if (cx < 0 || cy < 0 || cx + 1 > layout.width || cy + 1 > layout.height) {
+    return true;
+  }
+  const samplePoints = [
+    [cx + 0.2, cy + 0.2],
+    [cx + 0.8, cy + 0.2],
+    [cx + 0.2, cy + 0.8],
+    [cx + 0.8, cy + 0.8],
+  ];
+  for (const [px, py] of samplePoints) {
+    if (isBaseTileBlocking(layout, Math.floor(px), Math.floor(py))) {
+      return true;
+    }
+  }
+  const eps = 0.05;
+  for (const f of layout.furniture) {
+    if (isRugType(f.type) || f.type === 'spark_pet') continue;
+    if (
+      cx + eps < f.x + f.w &&
+      cx + 1 - eps > f.x &&
+      cy + eps < f.y + f.h &&
+      cy + 1 - eps > f.y
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function findPairedChairForDesk(
+  layout: OfficeLayout,
+  deskId: string
+): FurnitureItem | undefined {
+  return layout.furniture.find(
+    (f) => f.type === 'chair' && f.meta?.pairedDeskId === deskId
+  );
+}
+
+export function findUnpairedDeskForChair(
+  layout: OfficeLayout,
+  chair: FurnitureItem
+): FurnitureItem | undefined {
+  const pairedDeskIds = new Set<string>();
+  for (const f of layout.furniture) {
+    if (f.type === 'chair' && f.id !== chair.id && f.meta?.pairedDeskId) {
+      pairedDeskIds.add(f.meta.pairedDeskId);
+    }
+  }
+
+  let bestDesk: FurnitureItem | undefined;
+  let bestDist = Infinity;
+  for (const f of layout.furniture) {
+    if (f.type !== 'desk_slot') continue;
+    if (pairedDeskIds.has(f.id)) continue;
+    const dist = chairDistanceToDeskSlot(f, chair);
+    if (dist <= 1.1 && dist < bestDist) {
+      bestDist = dist;
+      bestDesk = f;
+    }
+  }
+  return bestDesk;
+}
+
+const ensureDeskChairsCache = new WeakMap<OfficeLayout, OfficeLayout>();
+
+export function ensureDeskChairs(layout: OfficeLayout): OfficeLayout {
+  const cached = ensureDeskChairsCache.get(layout);
+  if (cached) return cached;
+
+  const deskIds = new Set<string>();
+  for (const f of layout.furniture) {
+    if (f.type === 'desk_slot') deskIds.add(f.id);
+  }
+  if (deskIds.size === 0) {
+    ensureDeskChairsCache.set(layout, layout);
+    return layout;
+  }
+
+  const pairedDeskIds = new Set<string>();
+  const claimedChairIds = new Set<string>();
+  for (const f of layout.furniture) {
+    if (f.type === 'chair' && f.meta?.pairedDeskId && deskIds.has(f.meta.pairedDeskId)) {
+      pairedDeskIds.add(f.meta.pairedDeskId);
+      claimedChairIds.add(f.id);
+    }
+  }
+
+  let nextFurniture: FurnitureItem[] | null = null;
+  let workingLayout: OfficeLayout = layout;
+  const ensureMutable = () => {
+    if (!nextFurniture) {
+      nextFurniture = layout.furniture.map((f) => ({
+        ...f,
+        meta: f.meta ? { ...f.meta } : undefined,
+      }));
+      workingLayout = { ...layout, furniture: nextFurniture };
+    }
+    return nextFurniture;
+  };
+
+  for (const desk of layout.furniture) {
+    if (desk.type !== 'desk_slot') continue;
+    if (pairedDeskIds.has(desk.id)) continue;
+
+    const placement = getDeskPairedChairPlacement(desk);
+
+    // 1. Check for an existing unpaired chair sitting in this desk's paired chair slot
+    let bestChairIdx = -1;
+    let bestDist = Infinity;
+    const currentList = nextFurniture ?? layout.furniture;
+    for (let i = 0; i < currentList.length; i++) {
+      const candidate = currentList[i];
+      if (candidate.type !== 'chair') continue;
+      if (claimedChairIds.has(candidate.id)) continue;
+      const dist = chairDistanceToDeskSlot(desk, candidate);
+      if (dist <= 1.1 && dist < bestDist) {
+        bestDist = dist;
+        bestChairIdx = i;
+      }
+    }
+
+    if (bestChairIdx >= 0) {
+      const list = ensureMutable();
+      const chair = list[bestChairIdx];
+      chair.dir = placement.dir;
+      chair.meta = {
+        ...chair.meta,
+        seatKind: 'desk',
+        pairedDeskId: desk.id,
+      };
+      claimedChairIds.add(chair.id);
+      pairedDeskIds.add(desk.id);
+      continue;
+    }
+
+    // 2. Otherwise synthesize a deterministic chair if the paired slot is in-bounds & unblocked
+    if (!isChairSlotBlocked(workingLayout, placement.x, placement.y)) {
+      const list = ensureMutable();
+      const existingIds = new Set(list.map((f) => f.id));
+      let autoId = `chair-auto-${desk.id}`;
+      let suffix = 2;
+      while (existingIds.has(autoId)) {
+        autoId = `chair-auto-${desk.id}-${suffix}`;
+        suffix += 1;
+      }
+      list.push({
+        id: autoId,
+        type: 'chair',
+        x: placement.x,
+        y: placement.y,
+        w: 1,
+        h: 1,
+        dir: placement.dir,
+        meta: { seatKind: 'desk', pairedDeskId: desk.id },
+      });
+      claimedChairIds.add(autoId);
+      pairedDeskIds.add(desk.id);
+    }
+  }
+
+  if (!nextFurniture) {
+    ensureDeskChairsCache.set(layout, layout);
+    return layout;
+  }
+
+  ensureDeskChairsCache.set(layout, workingLayout);
+  ensureDeskChairsCache.set(workingLayout, workingLayout);
+  return workingLayout;
+}
+
 export function createPlacedFurniture(
   layout: OfficeLayout,
   type: FurnitureType,
@@ -234,12 +497,67 @@ export function createPlacedFurniture(
         ? { seatKind: 'lounge' }
         : undefined,
   };
-  next.furniture.push(item);
-  return { layout: next, item };
-}
 
-function isRugType(type: FurnitureType): boolean {
-  return type === 'rug_lounge' || type === 'rug_entry';
+  if (type === 'chair') {
+    const unpairedDesk = findUnpairedDeskForChair(next, item);
+    if (unpairedDesk) {
+      const placement = getDeskPairedChairPlacement(unpairedDesk);
+      item.dir = placement.dir;
+      item.meta = { seatKind: 'desk', pairedDeskId: unpairedDesk.id };
+    }
+    next.furniture.push(item);
+    return { layout: next, item };
+  }
+
+  next.furniture.push(item);
+
+  if (type === 'desk_slot') {
+    const placement = getDeskPairedChairPlacement(item);
+    // Link an existing unpaired chair sitting in front, or spawn a paired chair if unblocked
+    const pairedChairIds = new Set<string>();
+    for (const f of next.furniture) {
+      if (f.type === 'chair' && f.meta?.pairedDeskId) {
+        pairedChairIds.add(f.id);
+      }
+    }
+    let existingChair: FurnitureItem | undefined;
+    let bestDist = Infinity;
+    for (const f of next.furniture) {
+      if (f.type !== 'chair' || pairedChairIds.has(f.id)) continue;
+      const dist = chairDistanceToDeskSlot(item, f);
+      if (dist <= 1.1 && dist < bestDist) {
+        bestDist = dist;
+        existingChair = f;
+      }
+    }
+    if (existingChair) {
+      existingChair.dir = placement.dir;
+      existingChair.meta = {
+        ...existingChair.meta,
+        seatKind: 'desk',
+        pairedDeskId: item.id,
+      };
+    } else if (!isChairSlotBlocked(next, placement.x, placement.y)) {
+      let chairId = `chair-${item.id}`;
+      let suffix = 2;
+      while (next.furniture.some((f) => f.id === chairId)) {
+        chairId = `chair-${item.id}-${suffix}`;
+        suffix += 1;
+      }
+      next.furniture.push({
+        id: chairId,
+        type: 'chair',
+        x: placement.x,
+        y: placement.y,
+        w: 1,
+        h: 1,
+        dir: placement.dir,
+        meta: { seatKind: 'desk', pairedDeskId: item.id },
+      });
+    }
+  }
+
+  return { layout: next, item };
 }
 
 export function findTopFurnitureAt(
@@ -324,7 +642,15 @@ export function mergeSideBySideLayout(
   const usedIds = new Set(oldFurniture.map((f) => f.id));
   const idMap = new Map<string, string>();
   for (const f of newWing.furniture) {
-    const nextId = usedIds.has(f.id) ? `wing-${f.id}` : f.id;
+    let nextId = f.id;
+    if (usedIds.has(nextId)) {
+      nextId = `wing-${f.id}`;
+      let counter = 2;
+      while (usedIds.has(nextId)) {
+        nextId = `wing-${counter}-${f.id}`;
+        counter += 1;
+      }
+    }
     idMap.set(f.id, nextId);
     usedIds.add(nextId);
   }
@@ -349,7 +675,15 @@ export function mergeSideBySideLayout(
   const oldZones = oldOffice.zones.map((z) => ({ ...z }));
   const usedZoneIds = new Set(oldZones.map((z) => z.id));
   const wingZones = newWing.zones.map((z, idx) => {
-    const candidate = usedZoneIds.has(z.id) ? `wing-${z.id}-${idx}` : z.id;
+    let candidate = z.id;
+    if (usedZoneIds.has(candidate)) {
+      candidate = `wing-${z.id}-${idx}`;
+      let counter = 2;
+      while (usedZoneIds.has(candidate)) {
+        candidate = `wing-${counter}-${z.id}-${idx}`;
+        counter += 1;
+      }
+    }
     usedZoneIds.add(candidate);
     return {
       ...z,

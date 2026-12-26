@@ -14,7 +14,18 @@ import {
   type ActiveProjectile,
   type ActiveSlashEffect,
   type FloatingCombatText,
+  type WeaponSpec,
 } from '../engine/combat';
+import {
+  drawAimTelegraph,
+  drawImpactRing,
+  drawProjectileEffect,
+  drawSilhouetteHitFlash,
+  drawSlashEffect,
+  drawSlowEffect,
+  drawUnderfootCooldownRing,
+  type GroundImpactRing,
+} from '../engine/combatVfx';
 import type { SimPlayer } from '../engine/simulation';
 import type { AvatarConfig, Direction } from '../types/avatar';
 import type {
@@ -24,6 +35,7 @@ import type {
   HealthPackPickupPayload,
   HealthPackSpawnPayload,
   VelocityPayload,
+  WeaponId,
 } from '../types/realtime';
 
 const ARENA_W = 880;
@@ -34,6 +46,8 @@ const MOVE_SPEED = 195;
 const HP_PACK_INTERVAL_MS = 9000;
 const HP_PACK_MAX = 3;
 const HP_PACK_HEAL = 30;
+const VEL_HEARTBEAT_MS = 180;
+const HIT_FLASH_DURATION_MS = 180;
 
 interface Pillar {
   x: number;
@@ -65,7 +79,16 @@ interface ArenaParticle {
   color: string;
   life: number;
   maxLife: number;
+  size?: number;
   label?: string;
+}
+
+interface RemoteNetState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  receivedAt: number;
 }
 
 export interface DuelParticipant {
@@ -163,6 +186,111 @@ function clampToArena(x: number, y: number, r: number): { x: number; y: number }
   };
 }
 
+function projectWithCollisions(
+  startX: number,
+  startY: number,
+  dx: number,
+  dy: number
+): { x: number; y: number } {
+  const clampedStart = clampToArena(startX, startY, PLAYER_RADIUS);
+  let x = clampedStart.x;
+  let y = clampedStart.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-3) return { x, y };
+
+  const steps = Math.max(1, Math.ceil(dist / 8));
+  const stepX = dx / steps;
+  const stepY = dy / steps;
+  for (let s = 0; s < steps; s++) {
+    const nx = clampToArena(x + stepX, y, PLAYER_RADIUS).x;
+    if (!collidesWithPillar(nx, y, PLAYER_RADIUS)) x = nx;
+    const ny = clampToArena(x, y + stepY, PLAYER_RADIUS).y;
+    if (!collidesWithPillar(x, ny, PLAYER_RADIUS)) y = ny;
+  }
+  return { x, y };
+}
+
+function segmentIntersectsRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  r: Pillar
+): boolean {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (x1 < r.x || x1 > r.x + r.w) return false;
+  } else {
+    let t1 = (r.x - x1) / dx;
+    let t2 = (r.x + r.w - x1) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  if (Math.abs(dy) < 1e-8) {
+    if (y1 < r.y || y1 > r.y + r.h) return false;
+  } else {
+    let t1 = (r.y - y1) / dy;
+    let t2 = (r.y + r.h - y1) / dy;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  return tMax >= tMin && tMax >= 0 && tMin <= 1;
+}
+
+function hasLineOfSight(x1: number, y1: number, x2: number, y2: number): boolean {
+  for (const p of ARENA_PILLARS) {
+    if (segmentIntersectsRect(x1, y1, x2, y2, p)) return false;
+  }
+  return true;
+}
+
+function isOpponentInRange(
+  me: SimPlayer,
+  opp: SimPlayer,
+  mouseX: number,
+  mouseY: number,
+  weapon: WeaponSpec
+): boolean {
+  if (me.isDead || opp.isDead) return false;
+  const dx = opp.x - me.x;
+  const dy = opp.y - me.y;
+  const dist = Math.hypot(dx, dy);
+  if (!hasLineOfSight(me.x, me.y, opp.x, opp.y)) return false;
+
+  if (weapon.kind === 'melee_aoe') {
+    return dist <= weapon.range + 12;
+  }
+
+  const aimAngle = Math.atan2(mouseY - (me.y - 4), mouseX - me.x);
+  if (weapon.kind === 'melee') {
+    if (dist > weapon.range + 12) return false;
+    if (dist < 14) return true;
+    const toOpp = Math.atan2(dy, dx);
+    let diff = toOpp - aimAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return Math.abs(diff) <= (weapon.arcRad ?? Math.PI * 0.7) / 2;
+  }
+
+  if (dist > weapon.range + 20) return false;
+  const dirX = Math.cos(aimAngle);
+  const dirY = Math.sin(aimAngle);
+  const along = dx * dirX + dy * dirY;
+  if (along < 0 || along > weapon.range + 20) return false;
+  const perp = Math.abs(dx * -dirY + dy * dirX);
+  return perp <= 26;
+}
+
 function pickSafePackSpot(): { x: number; y: number } {
   for (let i = 0; i < 20; i++) {
     const x = ARENA_PAD + 70 + Math.random() * (ARENA_W - (ARENA_PAD + 70) * 2);
@@ -194,39 +322,71 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   handleRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const startNow = performance.now();
+  const meRef = useRef<SimPlayer | null>(null);
+  const oppRef = useRef<SimPlayer | null>(null);
+  const oppNetRef = useRef<RemoteNetState | null>(null);
+  const lastPackSpawnRef = useRef<number | null>(null);
 
-  const meRef = useRef<SimPlayer>(
-    makeArenaFighter(
-      localPlayer,
-      isHost ? 120 : ARENA_W - 120,
-      ARENA_H / 2,
-      isHost ? 'right' : 'left',
-      startNow
-    )
-  );
-  const oppRef = useRef<SimPlayer>(
-    makeArenaFighter(
-      opponent,
-      isHost ? ARENA_W - 120 : 120,
-      ARENA_H / 2,
-      isHost ? 'left' : 'right',
-      startNow
-    )
-  );
+  if (
+    meRef.current === null ||
+    oppRef.current === null ||
+    oppNetRef.current === null ||
+    lastPackSpawnRef.current === null
+  ) {
+    const initNow = performance.now();
+    const mySpawnX = isHost ? 120 : ARENA_W - 120;
+    const oppSpawnX = isHost ? ARENA_W - 120 : 120;
+    if (meRef.current === null) {
+      meRef.current = makeArenaFighter(
+        localPlayer,
+        mySpawnX,
+        ARENA_H / 2,
+        isHost ? 'right' : 'left',
+        initNow
+      );
+    }
+    if (oppRef.current === null) {
+      oppRef.current = makeArenaFighter(
+        opponent,
+        oppSpawnX,
+        ARENA_H / 2,
+        isHost ? 'left' : 'right',
+        initNow
+      );
+    }
+    if (oppNetRef.current === null) {
+      oppNetRef.current = {
+        x: oppSpawnX,
+        y: ARENA_H / 2,
+        vx: 0,
+        vy: 0,
+        receivedAt: initNow,
+      };
+    }
+    if (lastPackSpawnRef.current === null) {
+      lastPackSpawnRef.current = initNow - 3000;
+    }
+  }
 
   const keysRef = useRef<Set<string>>(new Set());
+  const mousePosRef = useRef<{ x: number; y: number }>({
+    x: isHost ? ARENA_W - 120 : 120,
+    y: ARENA_H / 2,
+  });
   const slashesRef = useRef<ActiveSlashEffect[]>([]);
   const projectilesRef = useRef<ActiveProjectile[]>([]);
   const floatingTextsRef = useRef<FloatingCombatText[]>([]);
   const particlesRef = useRef<ArenaParticle[]>([]);
+  const impactRingsRef = useRef<GroundImpactRing[]>([]);
   const healthPacksRef = useRef<HealthPack[]>([]);
+  const processedPickupsRef = useRef<Set<string>>(new Set());
   const lastAttackAtRef = useRef<number>(0);
+  const hitstopUntilRef = useRef<number>(0);
   const shakeRef = useRef<number>(0);
-  const velSeqRef = useRef<number>(Date.now() * 10);
+  const velSeqRef = useRef<number>(1);
   const lastVelSendRef = useRef<number>(0);
   const lastVelVecRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
-  const lastPackSpawnRef = useRef<number>(startNow - 3000);
+  const wasKbActiveRef = useRef<boolean>(false);
   const endedRef = useRef<boolean>(false);
 
   const [duelResult, setDuelResult] = useState<{
@@ -238,6 +398,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     myHp: MAX_HP,
     oppHp: MAX_HP,
     myRegen: false,
+    oppRegen: false,
     myWeapon: getWeaponForSkin(localPlayer.avatar.skin).label,
     oppWeapon: getWeaponForSkin(opponent.avatar.skin).label,
     cdPct: 1,
@@ -278,6 +439,76 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     }
   };
 
+  const spawnImpactBurst = (
+    x: number,
+    y: number,
+    color: string,
+    glow: string,
+    hitAngle: number,
+    count: number,
+    weaponId?: WeaponId
+  ) => {
+    const now = performance.now();
+    if (weaponId === 'bubble_wand') {
+      impactRingsRef.current.push({
+        x,
+        y,
+        startRadius: 8,
+        endRadius: 18,
+        color: '#67e8f9',
+        glow: '#f9a8d4',
+        createdAt: now,
+        durationMs: 220,
+      });
+      const palette = ['#67e8f9', '#f9a8d4', '#fde047', '#cffafe'];
+      const droplets = Math.max(8, count);
+      for (let i = 0; i < droplets; i++) {
+        const ang = (i / droplets) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+        const spd = 48 + Math.random() * 75;
+        particlesRef.current.push({
+          x,
+          y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 14,
+          color: palette[i % palette.length],
+          life: 0.28 + Math.random() * 0.18,
+          maxLife: 0.46,
+          size: 3,
+        });
+      }
+      return;
+    }
+
+    impactRingsRef.current.push({
+      x,
+      y,
+      startRadius: 6,
+      endRadius: 20,
+      color,
+      glow,
+      createdAt: now,
+      durationMs: 220,
+    });
+
+    for (let i = 0; i < count; i++) {
+      // Bias ~70% of sparks into a directional cone along hitAngle
+      const ang =
+        i < count * 0.7
+          ? hitAngle + (Math.random() - 0.5) * 1.25
+          : Math.random() * Math.PI * 2;
+      const spd = 60 + Math.random() * 120;
+      particlesRef.current.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 14,
+        color: i % 3 === 0 ? glow : color,
+        life: 0.26 + Math.random() * 0.2,
+        maxLife: 0.46,
+      });
+    }
+  };
+
   const pushText = (x: number, y: number, text: string, color: string, isCrit = false) => {
     floatingTextsRef.current.push({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -292,7 +523,11 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     });
   };
 
-  const finishDuel = (winnerId: string | null, reason: 'ko' | 'forfeit' | 'disconnect', broadcast: boolean) => {
+  const finishDuel = (
+    winnerId: string | null,
+    reason: 'ko' | 'forfeit' | 'disconnect',
+    broadcast: boolean
+  ) => {
     if (endedRef.current) return;
     endedRef.current = true;
     const won = winnerId === localPlayer.userId;
@@ -312,7 +547,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     attackId: string,
     ownerId: string,
     ownerName: string,
-    weapon: ReturnType<typeof getWeaponForSkin>,
+    weapon: WeaponSpec,
     ox: number,
     oy: number,
     angle: number,
@@ -334,6 +569,24 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         createdAt: now,
         durationMs: weapon.kind === 'melee_aoe' ? 300 : 190,
       });
+
+      if (weapon.id === 'star_smash') {
+        const rot = angle * 0.25;
+        for (let i = 0; i < 5; i++) {
+          const tipAng = rot + (i * Math.PI * 2) / 5;
+          const spd = 95 + Math.random() * 45;
+          particlesRef.current.push({
+            x: ox + Math.cos(tipAng) * 18,
+            y: oy - 6 + Math.sin(tipAng) * 18,
+            vx: Math.cos(tipAng) * spd,
+            vy: Math.sin(tipAng) * spd,
+            color: i % 2 === 0 ? '#f472b6' : '#5eead4',
+            life: 0.34,
+            maxLife: 0.34,
+            size: 4,
+          });
+        }
+      }
     } else {
       const spd = weapon.speed ?? 380;
       projectilesRef.current.push({
@@ -362,12 +615,13 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   };
 
   const applyLocalHitOnOpponent = (
-    weapon: ReturnType<typeof getWeaponForSkin>,
+    weapon: WeaponSpec,
     angle: number,
     attackId: string
   ) => {
     const me = meRef.current;
     const opp = oppRef.current;
+    if (!me || !opp) return;
     const now = performance.now();
     if (endedRef.current || opp.isDead || now < opp.spawnProtectedUntil) return;
 
@@ -380,10 +634,12 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     opp.hp = nextHp;
     opp.lastDamagedAt = now;
     opp.isRegenerating = false;
-    opp.hitFlashUntil = now + 180;
+    opp.hitFlashUntil = now + HIT_FLASH_DURATION_MS;
     opp.knockbackVx += knockbackX;
     opp.knockbackVy += knockbackY;
     if (weapon.slowsTarget) opp.slowedUntil = now + 2200;
+
+    hitstopUntilRef.current = Math.max(hitstopUntilRef.current, now + (isCrit || killed ? 55 : 35));
 
     pushText(
       opp.x,
@@ -392,7 +648,15 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       isCrit ? '#fde047' : '#f87171',
       isCrit
     );
-    spawnSparks(opp.x, opp.y, weapon.color, killed ? 18 : 8);
+    spawnImpactBurst(
+      opp.x,
+      opp.y - 6,
+      weapon.color,
+      weapon.glow,
+      angle,
+      killed ? 18 : 10,
+      weapon.id
+    );
     soundEngine.playSfx('hitImpact');
 
     callbacksRef.current.onBroadcastDamage({
@@ -420,7 +684,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   const performAttack = (tx: number, ty: number) => {
     if (endedRef.current) return;
     const me = meRef.current;
-    if (me.isDead) return;
+    const opp = oppRef.current;
+    if (!me || !opp || me.isDead) return;
     const now = performance.now();
     const weapon = getWeaponForSkin(me.avatar.skin);
     if (now - lastAttackAtRef.current < weapon.cooldownMs) return;
@@ -452,111 +717,166 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     spawnWeaponEffect(attackId, me.userId, me.displayName, weapon, me.x, me.y, angle, true);
 
     if (weapon.kind === 'melee' || weapon.kind === 'melee_aoe') {
-      const hits = computeMeleeHits(me, [oppRef.current], angle, weapon, now);
+      const hits = computeMeleeHits(me, [opp], angle, weapon, now).filter((target) =>
+        hasLineOfSight(me.x, me.y, target.x, target.y)
+      );
       if (hits.length > 0) {
         applyLocalHitOnOpponent(weapon, angle, attackId);
       }
     }
   };
 
-  useImperativeHandle(handleRef, () => ({
-    applyRemoteVelocity: (payload) => {
-      const opp = oppRef.current;
-      if (payload.userId !== opp.userId) return;
-      if (payload.seq < opp.lastSeq && opp.lastSeq - payload.seq <= 50) return;
-      opp.lastSeq = payload.seq;
-      opp.lastVelAt = performance.now();
-      opp.vx = payload.vx;
-      opp.vy = payload.vy;
-      opp.dir = payload.dir;
-      opp.targetX = payload.x;
-      opp.targetY = payload.y;
-    },
-    applyRemoteAttack: (payload) => {
-      if (payload.duelId !== duelId) return;
-      const opp = oppRef.current;
-      if (payload.attackerId !== opp.userId) return;
-      const weapon = WEAPON_SPECS[payload.weaponId] ?? WEAPON_SPECS.fists;
-      opp.x = payload.originX;
-      opp.y = payload.originY;
-      opp.dir = angleToDirection(payload.angle);
-      opp.attackAnimUntil = performance.now() + 180;
-      opp.attackAngle = payload.angle;
-      soundEngine.playSfx(weapon.sfx);
-      spawnWeaponEffect(
-        payload.attackId,
-        payload.attackerId,
-        payload.attackerName,
-        weapon,
-        payload.originX,
-        payload.originY,
-        payload.angle,
-        false
-      );
-    },
-    applyRemoteDamage: (payload) => {
-      if (payload.duelId !== duelId || endedRef.current) return;
-      const me = meRef.current;
-      const now = performance.now();
-      const weapon = WEAPON_SPECS[payload.weaponId] ?? WEAPON_SPECS.fists;
-
-      if (payload.targetId === me.userId) {
-        if (me.isDead || now < me.spawnProtectedUntil) return;
-        me.hp = Math.max(0, me.hp - payload.amount);
-        me.lastDamagedAt = now;
-        me.isRegenerating = false;
-        me.hitFlashUntil = now + 180;
-        me.knockbackVx += payload.knockbackX;
-        me.knockbackVy += payload.knockbackY;
-        if (weapon.slowsTarget) me.slowedUntil = now + 2200;
-        shakeRef.current = Math.max(shakeRef.current, 6);
-
-        pushText(
-          me.x,
-          me.y,
-          payload.isCrit ? `CRIT -${payload.amount}!` : `-${payload.amount}`,
-          payload.isCrit ? '#fde047' : '#ef4444',
-          payload.isCrit
-        );
-        spawnSparks(me.x, me.y, '#ef4444', payload.killed ? 18 : 8);
-        soundEngine.playSfx('hitImpact');
-
-        if (me.hp <= 0) {
-          me.hp = 0;
-          me.isDead = true;
-          finishDuel(payload.attackerId, 'ko', true);
-        }
-      }
-    },
-    applyDuelEnd: (payload) => {
-      if (payload.duelId !== duelId) return;
-      finishDuel(payload.winnerId, payload.reason, false);
-    },
-    applyHealthPackSpawn: (payload) => {
-      if (payload.duelId !== duelId) return;
-      if (healthPacksRef.current.some((p) => p.id === payload.id)) return;
-      healthPacksRef.current.push({
-        id: payload.id,
-        x: payload.x,
-        y: payload.y,
-        healAmount: payload.healAmount,
-        spawnedAt: performance.now(),
-      });
-    },
-    applyHealthPackPickup: (payload) => {
-      if (payload.duelId !== duelId) return;
-      const idx = healthPacksRef.current.findIndex((p) => p.id === payload.id);
-      if (idx === -1) return;
-      const pack = healthPacksRef.current[idx];
-      healthPacksRef.current.splice(idx, 1);
-      if (payload.playerId === oppRef.current.userId) {
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      applyRemoteVelocity: (payload) => {
+        if (payload.duelId !== duelId) return;
         const opp = oppRef.current;
-        opp.hp = Math.min(opp.maxHp, opp.hp + pack.healAmount);
-        pushText(opp.x, opp.y, `+${pack.healAmount}`, '#4ade80', false);
-        spawnSparks(pack.x, pack.y, '#4ade80', 10);
-      }
-    },
-  }));
+        if (!opp || payload.userId !== opp.userId) return;
+        if (payload.seq <= opp.lastSeq) return;
+
+        const now = performance.now();
+        opp.lastSeq = payload.seq;
+        opp.lastVelAt = now;
+        opp.vx = payload.vx;
+        opp.vy = payload.vy;
+
+        oppNetRef.current = {
+          x: payload.x,
+          y: payload.y,
+          vx: payload.vx,
+          vy: payload.vy,
+          receivedAt: now,
+        };
+
+        if (now >= opp.attackAnimUntil) {
+          opp.dir = payload.dir;
+        }
+
+        if (
+          typeof payload.hp === 'number' &&
+          Number.isFinite(payload.hp) &&
+          !opp.isDead &&
+          !endedRef.current
+        ) {
+          const remoteHp = Math.max(0, Math.min(opp.maxHp, payload.hp));
+          if (remoteHp < opp.hp) {
+            opp.hp = remoteHp;
+          } else if (remoteHp > opp.hp && now - opp.lastDamagedAt > 320) {
+            const diff = remoteHp - opp.hp;
+            opp.hp = diff <= 2 ? remoteHp : opp.hp + diff * 0.5;
+          }
+        }
+      },
+      applyRemoteAttack: (payload) => {
+        if (payload.duelId !== duelId) return;
+        const opp = oppRef.current;
+        if (!opp || payload.attackerId !== opp.userId) return;
+        const weapon = WEAPON_SPECS[payload.weaponId] ?? WEAPON_SPECS.fists;
+        opp.dir = angleToDirection(payload.angle);
+        opp.attackAnimUntil = performance.now() + 180;
+        opp.attackAngle = payload.angle;
+        soundEngine.playSfx(weapon.sfx);
+        spawnWeaponEffect(
+          payload.attackId,
+          payload.attackerId,
+          payload.attackerName,
+          weapon,
+          payload.originX,
+          payload.originY,
+          payload.angle,
+          false
+        );
+      },
+      applyRemoteDamage: (payload) => {
+        if (payload.duelId !== duelId || endedRef.current) return;
+        const me = meRef.current;
+        if (!me) return;
+        const now = performance.now();
+        const weapon = WEAPON_SPECS[payload.weaponId] ?? WEAPON_SPECS.fists;
+
+        if (payload.targetId === me.userId) {
+          if (me.isDead || now < me.spawnProtectedUntil) return;
+          me.hp = Math.max(0, me.hp - payload.amount);
+          me.lastDamagedAt = now;
+          me.isRegenerating = false;
+          me.hitFlashUntil = now + HIT_FLASH_DURATION_MS;
+          me.knockbackVx += payload.knockbackX;
+          me.knockbackVy += payload.knockbackY;
+          if (weapon.slowsTarget) me.slowedUntil = now + 2200;
+          shakeRef.current = Math.max(shakeRef.current, 6);
+          hitstopUntilRef.current = Math.max(
+            hitstopUntilRef.current,
+            now + (payload.isCrit || payload.killed ? 55 : 35)
+          );
+
+          pushText(
+            me.x,
+            me.y,
+            payload.isCrit ? `CRIT -${payload.amount}!` : `-${payload.amount}`,
+            payload.isCrit ? '#fde047' : '#ef4444',
+            payload.isCrit
+          );
+          const hitAngle =
+            Math.hypot(payload.knockbackX, payload.knockbackY) > 0.1
+              ? Math.atan2(payload.knockbackY, payload.knockbackX)
+              : 0;
+          spawnImpactBurst(
+            me.x,
+            me.y - 6,
+            weapon.id === 'bubble_wand' ? '#67e8f9' : '#ef4444',
+            weapon.glow,
+            hitAngle,
+            payload.killed ? 18 : 10,
+            weapon.id
+          );
+          soundEngine.playSfx('hitImpact');
+
+          if (me.hp <= 0) {
+            me.hp = 0;
+            me.isDead = true;
+            finishDuel(payload.attackerId, 'ko', true);
+          }
+        }
+      },
+      applyDuelEnd: (payload) => {
+        if (payload.duelId !== duelId) return;
+        finishDuel(payload.winnerId, payload.reason, false);
+      },
+      applyHealthPackSpawn: (payload) => {
+        if (payload.duelId !== duelId) return;
+        if (healthPacksRef.current.some((p) => p.id === payload.id)) return;
+        healthPacksRef.current.push({
+          id: payload.id,
+          x: payload.x,
+          y: payload.y,
+          healAmount: payload.healAmount,
+          spawnedAt: performance.now(),
+        });
+      },
+      applyHealthPackPickup: (payload) => {
+        if (payload.duelId !== duelId) return;
+        const dedupeKey = `${payload.id}:${payload.playerId}`;
+        if (processedPickupsRef.current.has(dedupeKey)) return;
+        processedPickupsRef.current.add(dedupeKey);
+
+        const idx = healthPacksRef.current.findIndex((p) => p.id === payload.id);
+        const pack = idx !== -1 ? healthPacksRef.current[idx] : null;
+        if (idx !== -1) {
+          healthPacksRef.current.splice(idx, 1);
+        }
+
+        const opp = oppRef.current;
+        if (opp && payload.playerId === opp.userId && !opp.isDead) {
+          const heal = payload.healAmount ?? pack?.healAmount ?? HP_PACK_HEAL;
+          opp.hp = Math.min(opp.maxHp, opp.hp + heal);
+          pushText(opp.x, opp.y, `+${heal}`, '#4ade80', false);
+          spawnSparks(pack?.x ?? opp.x, pack?.y ?? opp.y, '#4ade80', 10);
+        }
+      },
+    }),
+    [duelId, localPlayer.userId, opponent.userId]
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -600,7 +920,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [opponent.userId]);
+  }, [duelId, localPlayer.userId, opponent.userId]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -621,6 +941,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       if (f.isDead) {
         f.vx = 0;
         f.vy = 0;
+        f.knockbackVx = 0;
+        f.knockbackVy = 0;
         f.isMoving = false;
         return;
       }
@@ -634,8 +956,10 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         vy = (vy / len) * spd;
         f.isMoving = true;
         f.walkAnimTime += dt;
-        if (Math.abs(vx) > Math.abs(vy)) f.dir = vx < 0 ? 'left' : 'right';
-        else f.dir = vy < 0 ? 'up' : 'down';
+        if (now >= f.attackAnimUntil) {
+          if (Math.abs(vx) > Math.abs(vy)) f.dir = vx < 0 ? 'left' : 'right';
+          else f.dir = vy < 0 ? 'up' : 'down';
+        }
       } else {
         f.isMoving = false;
       }
@@ -657,7 +981,72 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       if (Math.abs(f.knockbackVy) < 0.5) f.knockbackVy = 0;
     };
 
-    const drawFighter = (f: SimPlayer, isMe: boolean, now: number) => {
+    const stepRemoteOpponent = (opp: SimPlayer, net: RemoteNetState, dt: number, now: number) => {
+      if (opp.displayHp > opp.hp) {
+        opp.displayHp = Math.max(opp.hp, opp.displayHp - 45 * dt);
+      } else {
+        opp.displayHp = opp.hp;
+      }
+      if (opp.isDead) {
+        opp.vx = 0;
+        opp.vy = 0;
+        opp.knockbackVx = 0;
+        opp.knockbackVy = 0;
+        opp.isMoving = false;
+        return;
+      }
+
+      const prevX = opp.x;
+      const prevY = opp.y;
+
+      // Apply local knockback feedback cleanly (shifting anchor so dead-reckoning doesn't yank backward before remote ack)
+      if (Math.abs(opp.knockbackVx) > 0.5 || Math.abs(opp.knockbackVy) > 0.5) {
+        const kbDx = opp.knockbackVx * dt;
+        const kbDy = opp.knockbackVy * dt;
+        const shiftedOpp = projectWithCollisions(opp.x, opp.y, kbDx, kbDy);
+        opp.x = shiftedOpp.x;
+        opp.y = shiftedOpp.y;
+        const shiftedNet = projectWithCollisions(net.x, net.y, kbDx, kbDy);
+        net.x = shiftedNet.x;
+        net.y = shiftedNet.y;
+
+        const damp = Math.exp(-12 * dt);
+        opp.knockbackVx *= damp;
+        opp.knockbackVy *= damp;
+        if (Math.abs(opp.knockbackVx) < 0.5) opp.knockbackVx = 0;
+        if (Math.abs(opp.knockbackVy) < 0.5) opp.knockbackVy = 0;
+      } else {
+        opp.knockbackVx = 0;
+        opp.knockbackVy = 0;
+      }
+
+      const sincePacketMs = Math.max(0, now - net.receivedAt);
+      const elapsed = Math.min(0.35, sincePacketMs / 1000);
+      const pred = projectWithCollisions(net.x, net.y, net.vx * elapsed, net.vy * elapsed);
+
+      const dx = pred.x - opp.x;
+      const dy = pred.y - opp.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > 220) {
+        opp.x = pred.x;
+        opp.y = pred.y;
+      } else if (dist > 0.25) {
+        const alpha = 1 - Math.exp(-16 * dt);
+        const blended = projectWithCollisions(opp.x, opp.y, dx * alpha, dy * alpha);
+        opp.x = blended.x;
+        opp.y = blended.y;
+      }
+
+      const movedSpeed = dt > 1e-4 ? Math.hypot(opp.x - prevX, opp.y - prevY) / dt : 0;
+      const netSpeed = sincePacketMs <= 800 ? Math.hypot(net.vx, net.vy) : 0;
+      opp.isMoving = netSpeed > 8 || movedSpeed > 18;
+      if (opp.isMoving) {
+        opp.walkAnimTime += dt;
+      }
+    };
+
+    const drawFighter = (f: SimPlayer, isMe: boolean, now: number, myCdPct: number) => {
       if (f.isDead) return;
       const spriteSet = getAvatarSpriteSet(f.avatar);
       const pose = resolvePose(f);
@@ -677,6 +1066,11 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       ctx.ellipse(f.x, f.y + 4, 15, 7, 0, 0, Math.PI * 2);
       ctx.fill();
 
+      // Under-foot cooldown ring for local fighter
+      if (isMe && !endedRef.current) {
+        drawUnderfootCooldownRing(ctx, f.x, f.y, myCdPct, now);
+      }
+
       // Spawn protection ring
       if (now < f.spawnProtectedUntil) {
         const pulse = 0.5 + 0.35 * Math.sin(now * 0.015);
@@ -687,15 +1081,19 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         ctx.stroke();
       }
 
+      // Slow status snare cue around feet
+      if (now < f.slowedUntil) {
+        drawSlowEffect(ctx, f.x, f.y, now);
+      }
+
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(sprite as CanvasImageSource, dx, dy, dw, dh);
 
+      // Silhouette-accurate white -> red hit flash
       if (now < f.hitFlashUntil) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.fillStyle = 'rgba(255, 110, 110, 0.55)';
-        ctx.fillRect(dx + 6, dy + 6, dw - 12, dh - 10);
-        ctx.restore();
+        const remaining = f.hitFlashUntil - now;
+        const progress = 1 - Math.max(0, Math.min(1, remaining / HIT_FLASH_DURATION_MS));
+        drawSilhouetteHitFlash(ctx, sprite, dx, dy, dw, dh, progress);
       }
 
       // Nameplate + HP bar above head
@@ -736,6 +1134,14 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
 
       const me = meRef.current;
       const opp = oppRef.current;
+      const oppNet = oppNetRef.current;
+      if (!me || !opp || !oppNet) {
+        rafId = requestAnimationFrame(frame);
+        return;
+      }
+
+      const inHitstop = now < hitstopUntilRef.current;
+      const simDt = inHitstop ? 0 : dt;
 
       // Local input (WASD / Arrow keys)
       let ix = 0;
@@ -747,17 +1153,24 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         if (keysRef.current.has('KeyS') || keysRef.current.has('ArrowDown')) iy += 1;
       }
 
-      stepFighter(me, ix, iy, dt, now);
+      stepFighter(me, ix, iy, simDt, now);
 
-      // Broadcast velocity on change or heartbeat
+      // Broadcast velocity on input change, 180ms moving/knockback heartbeat, or knockback settle
       const prevV = lastVelVecRef.current;
-      if (
-        Math.abs(ix - prevV.vx) > 1e-4 ||
-        Math.abs(iy - prevV.vy) > 1e-4 ||
-        ((ix !== 0 || iy !== 0) && now - lastVelSendRef.current > 120)
-      ) {
+      const vectorChanged =
+        Math.abs(ix - prevV.vx) > 1e-4 || Math.abs(iy - prevV.vy) > 1e-4;
+      const kbActive = Math.hypot(me.knockbackVx, me.knockbackVy) > 1;
+      const kbStarted = kbActive && !wasKbActiveRef.current;
+      const kbSettled = !kbActive && wasKbActiveRef.current;
+      const heartbeatDue = now - lastVelSendRef.current >= VEL_HEARTBEAT_MS;
+      const movingHeartbeat = (ix !== 0 || iy !== 0) && heartbeatDue;
+      const kbHeartbeat = kbActive && heartbeatDue;
+
+      if (!inHitstop && (vectorChanged || kbStarted || kbSettled || movingHeartbeat || kbHeartbeat)) {
         lastVelVecRef.current = { vx: ix, vy: iy };
+        wasKbActiveRef.current = kbActive;
         lastVelSendRef.current = now;
+        const seq = velSeqRef.current;
         velSeqRef.current += 1;
         callbacksRef.current.onBroadcastVel({
           userId: me.userId,
@@ -767,38 +1180,40 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
           vy: me.vy,
           dir: me.dir,
           sittingChairId: null,
-          seq: velSeqRef.current,
+          seq,
+          duelId,
+          hp: Math.round(me.hp),
         });
+      } else if (!inHitstop) {
+        wasKbActiveRef.current = kbActive;
       }
 
-      // Step remote opponent smoothly
-      if (opp.lastVelAt > 0 && now - opp.lastVelAt > 800) {
-        opp.vx = 0;
-        opp.vy = 0;
-      }
-      stepFighter(opp, opp.vx, opp.vy, dt, now);
-      if (opp.targetX !== null && opp.targetY !== null) {
-        const dx = opp.targetX - opp.x;
-        const dy = opp.targetY - opp.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 90) {
-          opp.x = opp.targetX;
-          opp.y = opp.targetY;
-          opp.targetX = null;
-          opp.targetY = null;
-        } else if (dist > 1) {
-          const alpha = 1 - Math.exp(-12 * dt);
-          opp.x += dx * alpha;
-          opp.y += dy * alpha;
-        }
-      }
+      // Timestamped dead-reckoning for remote opponent
+      stepRemoteOpponent(opp, oppNet, simDt, now);
 
-      // Out-of-combat regen
-      if (!endedRef.current && !me.isDead && me.hp < me.maxHp && now - me.lastDamagedAt >= REGEN_DELAY_MS) {
+      // Deterministic out-of-combat regen for BOTH local and opponent
+      if (
+        !endedRef.current &&
+        !me.isDead &&
+        me.hp < me.maxHp &&
+        now - me.lastDamagedAt >= REGEN_DELAY_MS
+      ) {
         me.isRegenerating = true;
-        me.hp = Math.min(me.maxHp, me.hp + REGEN_RATE_PER_SEC * dt);
+        me.hp = Math.min(me.maxHp, me.hp + REGEN_RATE_PER_SEC * simDt);
       } else {
         me.isRegenerating = false;
+      }
+
+      if (
+        !endedRef.current &&
+        !opp.isDead &&
+        opp.hp < opp.maxHp &&
+        now - opp.lastDamagedAt >= REGEN_DELAY_MS
+      ) {
+        opp.isRegenerating = true;
+        opp.hp = Math.min(opp.maxHp, opp.hp + REGEN_RATE_PER_SEC * simDt);
+      } else {
+        opp.isRegenerating = false;
       }
 
       // Host spawns health packs periodically
@@ -806,6 +1221,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         isHost &&
         !endedRef.current &&
         healthPacksRef.current.length < HP_PACK_MAX &&
+        lastPackSpawnRef.current !== null &&
         now - lastPackSpawnRef.current >= HP_PACK_INTERVAL_MS
       ) {
         lastPackSpawnRef.current = now;
@@ -842,6 +1258,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
               duelId,
               id: pack.id,
               playerId: me.userId,
+              healAmount: pack.healAmount,
               sentAt: Date.now(),
             });
             break;
@@ -849,10 +1266,15 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         }
       }
 
-      // Step slashes
+      // Expire slashes & impact rings
       for (let i = slashesRef.current.length - 1; i >= 0; i--) {
         if (now - slashesRef.current[i].createdAt >= slashesRef.current[i].durationMs) {
           slashesRef.current.splice(i, 1);
+        }
+      }
+      for (let i = impactRingsRef.current.length - 1; i >= 0; i--) {
+        if (now - impactRingsRef.current[i].createdAt >= impactRingsRef.current[i].durationMs) {
+          impactRingsRef.current.splice(i, 1);
         }
       }
 
@@ -860,7 +1282,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       for (let i = projectilesRef.current.length - 1; i >= 0; i--) {
         const proj = projectilesRef.current[i];
         const weapon = WEAPON_SPECS[proj.weaponId] ?? WEAPON_SPECS.fists;
-        proj.spin += dt * 18;
+        proj.spin += simDt * 18;
 
         if (weapon.kind === 'boomerang' && proj.returning) {
           const owner = proj.ownerId === me.userId ? me : opp;
@@ -875,11 +1297,25 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
           proj.vy = (dy / dist) * proj.speed;
         }
 
-        const sx = proj.vx * dt;
-        const sy = proj.vy * dt;
+        const sx = proj.vx * simDt;
+        const sy = proj.vy * simDt;
         proj.x += sx;
         proj.y += sy;
         proj.travelled += Math.hypot(sx, sy);
+
+        // Trailing pastel mini-bubbles for Bubble Wand
+        if (proj.weaponId === 'bubble_wand' && simDt > 0 && Math.random() < simDt * 18) {
+          particlesRef.current.push({
+            x: proj.x + (Math.random() - 0.5) * 6,
+            y: proj.y - 6 + (Math.random() - 0.5) * 6,
+            vx: -proj.vx * 0.08 + (Math.random() - 0.5) * 18,
+            vy: -14 - Math.random() * 14,
+            color: Math.random() < 0.5 ? '#67e8f9' : '#f9a8d4',
+            life: 0.28,
+            maxLife: 0.28,
+            size: 2,
+          });
+        }
 
         const hitWall =
           proj.x < ARENA_PAD ||
@@ -898,7 +1334,19 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
             continue;
           }
         } else if (hitWall || proj.travelled >= proj.maxRange) {
-          if (hitWall) spawnSparks(proj.x, proj.y, proj.color, 5);
+          if (proj.weaponId === 'bubble_wand') {
+            spawnImpactBurst(
+              proj.x,
+              proj.y - 6,
+              proj.color,
+              proj.glow,
+              Math.atan2(proj.vy, proj.vx),
+              6,
+              'bubble_wand'
+            );
+          } else if (hitWall) {
+            spawnSparks(proj.x, proj.y, proj.color, 5);
+          }
           projectilesRef.current.splice(i, 1);
           continue;
         }
@@ -912,32 +1360,52 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
               projectilesRef.current.splice(i, 1);
             }
           }
+        } else if (!proj.isLocalOwned && !me.isDead && !proj.hitIds.has(me.userId)) {
+          if (Math.hypot(me.x - proj.x, me.y - 6 - proj.y) <= 24) {
+            proj.hitIds.add(me.userId);
+            const hitAng = Math.atan2(proj.vy, proj.vx);
+            spawnImpactBurst(
+              proj.x,
+              proj.y - 6,
+              proj.color,
+              proj.glow,
+              hitAng,
+              8,
+              proj.weaponId
+            );
+            if (weapon.kind === 'projectile') {
+              projectilesRef.current.splice(i, 1);
+            }
+          }
         }
       }
 
       // Step particles & floating texts
       for (let i = particlesRef.current.length - 1; i >= 0; i--) {
         const pt = particlesRef.current[i];
-        pt.life -= dt;
+        pt.life -= simDt;
         if (pt.life <= 0) {
           particlesRef.current.splice(i, 1);
           continue;
         }
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
+        pt.x += pt.vx * simDt;
+        pt.y += pt.vy * simDt;
       }
       for (let i = floatingTextsRef.current.length - 1; i >= 0; i--) {
         const ft = floatingTextsRef.current[i];
-        ft.life -= dt;
+        ft.life -= simDt;
         if (ft.life <= 0) {
           floatingTextsRef.current.splice(i, 1);
           continue;
         }
-        ft.y += ft.vy * dt;
+        ft.y += ft.vy * simDt;
       }
 
       if (shakeRef.current > 0.1) shakeRef.current *= Math.exp(-18 * dt);
       else shakeRef.current = 0;
+
+      const myWeapon = getWeaponForSkin(me.avatar.skin);
+      const myCdPct = Math.min(1, (now - lastAttackAtRef.current) / myWeapon.cooldownMs);
 
       // Render arena
       ctx.save();
@@ -985,7 +1453,26 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       ctx.lineWidth = 3;
       ctx.strokeRect(ARENA_PAD, ARENA_PAD, ARENA_W - ARENA_PAD * 2, ARENA_H - ARENA_PAD * 2);
 
-      // Cover pillars
+      // Subtle aim & hit-range telegraph on arena floor
+      if (!endedRef.current && !me.isDead) {
+        const oppInRange = isOpponentInRange(
+          me,
+          opp,
+          mousePosRef.current.x,
+          mousePosRef.current.y,
+          myWeapon
+        );
+        drawAimTelegraph(
+          ctx,
+          me,
+          mousePosRef.current.x,
+          mousePosRef.current.y,
+          myWeapon,
+          oppInRange
+        );
+      }
+
+      // Cover pillars with crisp top bevel highlight
       for (const p of ARENA_PILLARS) {
         ctx.fillStyle = '#0b1220';
         ctx.fillRect(p.x + 4, p.y + 6, p.w, p.h);
@@ -993,6 +1480,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         ctx.fillRect(p.x, p.y, p.w, p.h);
         ctx.fillStyle = '#334155';
         ctx.fillRect(p.x, p.y, p.w, p.h - 10);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.fillRect(p.x + 2, p.y + 2, p.w - 4, 3);
         ctx.strokeStyle = '#64748b';
         ctx.lineWidth = 1.5;
         ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
@@ -1018,107 +1507,36 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         ctx.fillRect(pack.x - 5, py - 2.5, 10, 5);
       }
 
+      // Ground impact & bubble-pop rings
+      for (const ring of impactRingsRef.current) {
+        drawImpactRing(ctx, ring, now);
+      }
+
       // Depth-sorted fighters
       const fighters = [
         { f: me, isMe: true },
         { f: opp, isMe: false },
       ].sort((a, b) => a.f.y - b.f.y);
       for (const entry of fighters) {
-        drawFighter(entry.f, entry.isMe, now);
+        drawFighter(entry.f, entry.isMe, now, myCdPct);
       }
 
-      // Slashes & shockwaves
+      // Slashes & shockwaves (including Hulk Smash & Patrick Star Smash)
       for (const slash of slashesRef.current) {
-        const progress = Math.max(0, Math.min(1, (now - slash.createdAt) / slash.durationMs));
-        ctx.save();
-        ctx.translate(slash.x, slash.y - 6);
-        ctx.globalAlpha = 1 - progress * progress;
-        if (slash.kind === 'shockwave') {
-          const r = slash.range * (0.25 + progress * 0.85);
-          ctx.strokeStyle = slash.color;
-          ctx.lineWidth = Math.max(2, 6 - progress * 4);
-          ctx.beginPath();
-          ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.stroke();
-        } else {
-          const halfArc = slash.arcRad / 2;
-          ctx.shadowColor = slash.color;
-          ctx.shadowBlur = 12;
-          ctx.strokeStyle = slash.color;
-          ctx.lineWidth = slash.weaponId === 'fists' ? 5 : 8;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.arc(0, 0, slash.range * (0.85 + progress * 0.15), slash.angle - halfArc, slash.angle + halfArc);
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(0, 0, slash.range * (0.85 + progress * 0.15), slash.angle - halfArc + 0.1, slash.angle + halfArc - 0.1);
-          ctx.stroke();
-        }
-        ctx.restore();
+        drawSlashEffect(ctx, slash, now);
       }
 
-      // Projectiles
+      // Projectiles (including SpongeBob Bubble Wand)
       for (const proj of projectilesRef.current) {
-        ctx.save();
-        ctx.translate(proj.x, proj.y - 6);
-        if (proj.weaponId === 'blaster') {
-          ctx.rotate(Math.atan2(proj.vy, proj.vx));
-          ctx.shadowColor = '#ef4444';
-          ctx.shadowBlur = 10;
-          ctx.fillStyle = '#ef4444';
-          ctx.fillRect(-10, -2.5, 20, 5);
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(-6, -1, 12, 2);
-        } else if (proj.weaponId === 'cap_shield') {
-          ctx.rotate(proj.spin);
-          ctx.fillStyle = '#dc2626';
-          ctx.beginPath();
-          ctx.arc(0, 0, 9, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#f8fafc';
-          ctx.beginPath();
-          ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#dc2626';
-          ctx.beginPath();
-          ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#2563eb';
-          ctx.beginPath();
-          ctx.arc(0, 0, 2.4, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (proj.weaponId === 'batarang') {
-          ctx.rotate(proj.spin);
-          ctx.fillStyle = '#facc15';
-          ctx.beginPath();
-          ctx.moveTo(-8, -4);
-          ctx.lineTo(0, 1);
-          ctx.lineTo(8, -4);
-          ctx.lineTo(5, 4);
-          ctx.lineTo(0, 2);
-          ctx.lineTo(-5, 4);
-          ctx.closePath();
-          ctx.fill();
-        } else {
-          ctx.fillStyle = '#f8fafc';
-          ctx.beginPath();
-          ctx.arc(0, 0, 5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#94a3b8';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-        ctx.restore();
+        drawProjectileEffect(ctx, proj, now);
       }
 
       // Particles
       for (const pt of particlesRef.current) {
+        const sz = pt.size ?? 3;
         ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
         ctx.fillStyle = pt.color;
-        ctx.fillRect(pt.x - 1.5, pt.y - 1.5, 3, 3);
+        ctx.fillRect(pt.x - sz / 2, pt.y - sz / 2, sz, sz);
       }
       ctx.globalAlpha = 1;
 
@@ -1142,15 +1560,32 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
 
       if (now - lastHudUpdate > 75) {
         lastHudUpdate = now;
-        const w = getWeaponForSkin(me.avatar.skin);
-        const cdPct = Math.min(1, (now - lastAttackAtRef.current) / w.cooldownMs);
-        setHud({
-          myHp: Math.round(me.hp),
-          oppHp: Math.round(opp.hp),
-          myRegen: me.isRegenerating,
-          myWeapon: w.label,
-          oppWeapon: getWeaponForSkin(opp.avatar.skin).label,
-          cdPct,
+        const nextMyHp = Math.round(me.hp);
+        const nextOppHp = Math.round(opp.hp);
+        const nextCd = Math.round(myCdPct * 100) / 100;
+        const nextMyWeapon = myWeapon.label;
+        const nextOppWeapon = getWeaponForSkin(opp.avatar.skin).label;
+        setHud((prev) => {
+          if (
+            prev.myHp === nextMyHp &&
+            prev.oppHp === nextOppHp &&
+            prev.myRegen === me.isRegenerating &&
+            prev.oppRegen === opp.isRegenerating &&
+            prev.myWeapon === nextMyWeapon &&
+            prev.oppWeapon === nextOppWeapon &&
+            prev.cdPct === nextCd
+          ) {
+            return prev;
+          }
+          return {
+            myHp: nextMyHp,
+            oppHp: nextOppHp,
+            myRegen: me.isRegenerating,
+            oppRegen: opp.isRegenerating,
+            myWeapon: nextMyWeapon,
+            oppWeapon: nextOppWeapon,
+            cdPct: nextCd,
+          };
         });
       }
 
@@ -1161,14 +1596,27 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [duelId, isHost]);
 
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    mousePosRef.current = {
+      x: ((e.clientX - rect.left) / rect.width) * ARENA_W,
+      y: ((e.clientY - rect.top) / rect.height) * ARENA_H,
+    };
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 || endedRef.current) return;
     e.preventDefault();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const tx = ((e.clientX - rect.left) / rect.width) * ARENA_W;
     const ty = ((e.clientY - rect.top) / rect.height) * ARENA_H;
+    mousePosRef.current = { x: tx, y: ty };
     performAttack(tx, ty);
   };
 
@@ -1213,7 +1661,10 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         <div className="flex-1">
           <div className="flex items-center justify-between text-xs font-bold">
             <span className="font-mono text-slate-200">{hud.oppHp} / 100</span>
-            <span className="text-rose-300 truncate">{opponent.displayName}</span>
+            <span className="text-rose-300 truncate">
+              {hud.oppRegen && <span className="mr-2 text-[10px] text-emerald-400">+REGEN</span>}
+              {opponent.displayName}
+            </span>
           </div>
           <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-800 border border-slate-700">
             <div
@@ -1232,6 +1683,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
           ref={canvasRef}
           width={ARENA_W}
           height={ARENA_H}
+          onPointerMove={handleCanvasPointerMove}
           onPointerDown={handleCanvasPointerDown}
           onContextMenu={(e) => e.preventDefault()}
           className="block w-full h-auto cursor-crosshair"
@@ -1249,7 +1701,11 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                 {duelResult.won ? 'VICTORY!' : 'DEFEATED'}
               </h2>
               <p className="mt-2 text-xs text-slate-300">
-                {duelResult.reason === 'forfeit'
+                {duelResult.reason === 'disconnect'
+                  ? duelResult.won
+                    ? `${opponent.displayName} disconnected — Victory!`
+                    : 'Disconnected from the duel.'
+                  : duelResult.reason === 'forfeit'
                   ? duelResult.won
                     ? `${opponent.displayName} forfeited the duel.`
                     : 'You forfeited the duel.'

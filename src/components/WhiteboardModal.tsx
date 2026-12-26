@@ -22,8 +22,11 @@ interface WhiteboardModalProps {
   onClose: () => void;
 }
 
-const COLORS = ['#0f172a', '#ef4444', '#2563eb', '#16a34a', '#d97706', '#9333ea', '#ffffff'];
+const CANVAS_BG = '#f8fafc';
+const COLORS = ['#0f172a', '#ef4444', '#2563eb', '#16a34a', '#d97706', '#9333ea', CANVAS_BG];
 const STICKY_COLORS = ['#fef08a', '#bae6fd', '#bbf7d0', '#fbcfe8'];
+const WB_BATCH_INTERVAL_MS = 110;
+const WB_MIN_POINT_DIST_PX = 3;
 
 export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
   userId,
@@ -44,8 +47,9 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
   const [width, setWidth] = useState(4);
   const [stickyDraft, setStickyDraft] = useState('');
   const [stickyColor, setStickyColor] = useState('#fef08a');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Active local stroke tracking + 70ms batch broadcast timer
+  // Active local stroke tracking + 110ms batch broadcast timer
   const drawingRef = useRef(false);
   const currentStrokeIdRef = useRef<string>('');
   const allPointsRef = useRef<WhiteboardPoint[]>([]);
@@ -59,7 +63,7 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = CANVAS_BG;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     // Subtle dot grid
@@ -126,6 +130,7 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = toCanvasPoint(e);
     drawingRef.current = true;
@@ -143,12 +148,15 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
     if (!drawingRef.current) return;
     const pt = toCanvasPoint(e);
     const prev = allPointsRef.current[allPointsRef.current.length - 1];
+    if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < WB_MIN_POINT_DIST_PX) {
+      return;
+    }
     allPointsRef.current.push(pt);
     batchQueueRef.current.push(pt);
     if (prev) drawImmediateSegment(prev, pt);
 
     const now = performance.now();
-    if (now - lastFlushRef.current >= 70 && batchQueueRef.current.length > 0) {
+    if (now - lastFlushRef.current >= WB_BATCH_INTERVAL_MS && batchQueueRef.current.length > 0) {
       onBroadcastBatch({
         strokeId: currentStrokeIdRef.current,
         userId,
@@ -182,13 +190,27 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
     }
 
     if (pts.length > 0) {
-      await onSaveStroke({
-        id: strokeId,
-        userId,
-        color,
-        width,
-        points: pts,
-      });
+      try {
+        setErrorMsg(null);
+        await onSaveStroke({
+          id: strokeId,
+          userId,
+          color,
+          width,
+          points: pts,
+        });
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to save stroke');
+      }
+    }
+  };
+
+  const handleClearBoard = async () => {
+    try {
+      setErrorMsg(null);
+      await onClearBoard();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to clear whiteboard');
     }
   };
 
@@ -197,16 +219,30 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
     const txt = stickyDraft.trim();
     if (!txt) return;
     const id = `sticky-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    await onUpsertSticky({
-      id,
-      userId,
-      authorName: userName,
-      text: txt,
-      color: stickyColor,
-      x: 24 + ((stickies.length * 28) % 520),
-      y: 24 + ((stickies.length * 24) % 240),
-    });
-    setStickyDraft('');
+    try {
+      setErrorMsg(null);
+      await onUpsertSticky({
+        id,
+        userId,
+        authorName: userName,
+        text: txt,
+        color: stickyColor,
+        x: 24 + ((stickies.length * 28) % 520),
+        y: 24 + ((stickies.length * 24) % 240),
+      });
+      setStickyDraft('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to pin sticky note');
+    }
+  };
+
+  const handleDeleteSticky = async (id: string) => {
+    try {
+      setErrorMsg(null);
+      await onDeleteSticky(id);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete sticky note');
+    }
   };
 
   return (
@@ -242,7 +278,7 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
                   color === c ? 'border-amber-400 scale-110' : 'border-slate-600'
                 }`}
                 style={{ backgroundColor: c }}
-                title={c === '#ffffff' ? 'Eraser' : c}
+                title={c === CANVAS_BG ? 'Eraser' : c}
               />
             ))}
             <RgbColorWheel
@@ -272,7 +308,7 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
           {canClear ? (
             <button
               type="button"
-              onClick={onClearBoard}
+              onClick={() => void handleClearBoard()}
               className="px-3 py-1 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-pixel cursor-pointer"
             >
               CLEAR BOARD
@@ -284,6 +320,19 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
           )}
         </div>
 
+        {errorMsg && (
+          <div className="px-4 py-1.5 bg-red-950/80 border-b border-red-500/40 text-red-200 text-xs flex items-center justify-between">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => setErrorMsg(null)}
+              className="text-red-300 hover:text-white text-xs cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         {/* Canvas + Stickies Overlay */}
         <div className="relative bg-slate-900 p-3 flex-1 overflow-auto flex justify-center">
           <div className="relative inline-block border-2 border-slate-700 rounded overflow-hidden">
@@ -293,8 +342,9 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
               height={420}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
-              onPointerUp={finishStroke}
-              onPointerCancel={finishStroke}
+              onPointerUp={() => void finishStroke()}
+              onPointerCancel={() => void finishStroke()}
+              onContextMenu={(e) => e.preventDefault()}
               className="block cursor-crosshair touch-none max-w-full h-auto"
             />
             {stickies.map((st) => (
@@ -311,7 +361,7 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
                   <span className="truncate">{st.authorName}</span>
                   <button
                     type="button"
-                    onClick={() => onDeleteSticky(st.id)}
+                    onClick={() => void handleDeleteSticky(st.id)}
                     className="text-slate-600 hover:text-red-700 font-bold cursor-pointer"
                   >
                     ×

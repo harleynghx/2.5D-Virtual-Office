@@ -17,7 +17,9 @@ export type SfxName =
   | 'hulkSmash'
   | 'hitImpact'
   | 'ko'
-  | 'respawn';
+  | 'respawn'
+  | 'bubblePop'
+  | 'starSmash';
 
 export interface JukeboxTrack {
   id: number;
@@ -64,9 +66,27 @@ export const JUKEBOX_TRACKS: JukeboxTrack[] = [
 
 const MUTE_KEY = 'virtual-office:muted:v1';
 
+function readMutedStorage(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(MUTE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeMutedStorage(mute: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(MUTE_KEY, String(mute));
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
-  private muted: boolean = localStorage.getItem(MUTE_KEY) === 'true';
+  private muted: boolean = readMutedStorage();
   private unlockBound = false;
 
   // Jukebox state
@@ -117,7 +137,10 @@ class SoundEngine {
 
   setMuted(mute: boolean): void {
     this.muted = mute;
-    localStorage.setItem(MUTE_KEY, String(mute));
+    writeMutedStorage(mute);
+    if (!mute && this.jukeboxPlaying) {
+      this.ensureContext();
+    }
     if (this.jukeboxGain && this.ctx) {
       this.jukeboxGain.gain.setTargetAtTime(
         mute ? 0 : this.jukeboxVolume,
@@ -130,7 +153,7 @@ class SoundEngine {
   playSfx(name: SfxName): void {
     if (this.muted) return;
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || ctx.state !== 'running') return;
 
     const now = ctx.currentTime;
 
@@ -212,6 +235,32 @@ class SoundEngine {
         this.playNoiseBurst(ctx, ctx.destination, now, 0.18, 0.08, 350);
         break;
       }
+      case 'bubblePop': {
+        // Sine chirp 340->980Hz + delayed pop 760->1320Hz + soft fizz
+        this.tone(ctx, now, 340, 980, 0.075, 'sine', 0.07);
+        this.tone(ctx, now + 0.045, 760, 1320, 0.045, 'sine', 0.08);
+        this.playNoiseBurst(ctx, ctx.destination, now + 0.045, 0.032, 0.035, 3600);
+        break;
+      }
+      case 'starSmash': {
+        // Bouncy triangle drop 220->48Hz + elastic sine wobble 150->260->70Hz + soft splash
+        this.tone(ctx, now, 220, 48, 0.24, 'triangle', 0.13);
+        const wobOsc = ctx.createOscillator();
+        const wobGain = ctx.createGain();
+        wobOsc.type = 'sine';
+        wobOsc.frequency.setValueAtTime(150, now);
+        wobOsc.frequency.exponentialRampToValueAtTime(260, now + 0.075);
+        wobOsc.frequency.exponentialRampToValueAtTime(70, now + 0.22);
+        wobGain.gain.setValueAtTime(0.0001, now);
+        wobGain.gain.linearRampToValueAtTime(0.095, now + 0.012);
+        wobGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.23);
+        wobOsc.connect(wobGain);
+        wobGain.connect(ctx.destination);
+        wobOsc.start(now);
+        wobOsc.stop(now + 0.24);
+        this.playNoiseBurst(ctx, ctx.destination, now + 0.01, 0.14, 0.065, 480);
+        break;
+      }
       case 'hitImpact': {
         this.tone(ctx, now, 240, 90, 0.06, 'square', 0.07);
         this.tone(ctx, now, 170, 65, 0.07, 'triangle', 0.09);
@@ -277,6 +326,15 @@ class SoundEngine {
 
     const tick = () => {
       if (!this.jukeboxPlaying || !this.ctx || !this.jukeboxGain) return;
+      if (
+        this.muted ||
+        this.ctx.state !== 'running' ||
+        (typeof document !== 'undefined' && document.hidden)
+      ) {
+        this.jukeboxStep++;
+        return;
+      }
+
       const now = this.ctx.currentTime;
       const stepInBar = this.jukeboxStep % 8;
       const chordIdx = Math.floor(this.jukeboxStep / 8) % track.chords.length;
@@ -343,6 +401,7 @@ class SoundEngine {
     volume: number,
     cutoffHz: number
   ): void {
+    if (ctx.state !== 'running') return;
     const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * duration));
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);

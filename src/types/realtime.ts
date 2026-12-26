@@ -30,7 +30,9 @@ export type WeaponId =
   | 'saber_red'
   | 'saber_blue'
   | 'saber_green'
-  | 'blaster';
+  | 'blaster'
+  | 'bubble_wand'
+  | 'star_smash';
 
 export interface AttackPayload {
   attackId: string;
@@ -110,6 +112,7 @@ export interface HealthPackPickupPayload {
   duelId: string;
   id: string;
   playerId: string;
+  healAmount?: number;
   sentAt: number;
 }
 
@@ -131,6 +134,8 @@ export interface VelocityPayload {
   dir: Direction;
   sittingChairId: string | null;
   seq: number;
+  duelId?: string;
+  hp?: number;
 }
 
 export interface EmotePayload {

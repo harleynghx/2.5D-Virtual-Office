@@ -62,6 +62,7 @@ type BroadcastBody =
   | { kind: 'layout'; senderId: string; layout: OfficeLayout }
   | { kind: 'desk_assign'; senderId: string; assignments: DeskAssignment[] }
   | { kind: 'desk_custom'; senderId: string; customization: DeskCustomization }
+  | { kind: 'desk_custom_deleted'; senderId: string; deskId: string }
   | { kind: 'chat'; senderId: string; message: ChatMessage }
   | { kind: 'chat_deleted'; senderId: string; messageId: string }
   | { kind: 'role_updated'; senderId: string; userId: string; role: UserRole }
@@ -97,7 +98,11 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 function writeJson(key: string, value: unknown): void {
-  localStorage.setItem(key, JSON.stringify(value));
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota/restricted errors
+  }
 }
 
 function makeId(prefix: string): string {
@@ -109,12 +114,12 @@ function makeId(prefix: string): string {
 
 type LanStateSnapshot = {
   layout?: OfficeLayout | null;
-  deskAssignments?: DeskAssignment[];
-  deskCustomizations?: Record<string, DeskCustomization>;
-  chatMessages?: ChatMessage[];
-  whiteboardStrokes?: WhiteboardStroke[];
-  whiteboardStickies?: WhiteboardSticky[];
-  dartScores?: DartScore[];
+  deskAssignments?: DeskAssignment[] | null;
+  deskCustomizations?: Record<string, DeskCustomization> | null;
+  chatMessages?: ChatMessage[] | null;
+  whiteboardStrokes?: WhiteboardStroke[] | null;
+  whiteboardStickies?: WhiteboardSticky[] | null;
+  dartScores?: DartScore[] | null;
   peers?: Record<string, PresenceState>;
 };
 
@@ -132,7 +137,7 @@ export class LocalDemoBackend implements OfficeBackend {
   private handlers: OfficeEventHandlers = {};
   private heartbeatTimer: number | null = null;
   private pruneTimer: number | null = null;
-  private unloadBound = false;
+  private unloadHandler: (() => void) | null = null;
   private seenMsgIds: string[] = [];
   private seenMsgSet = new Set<string>();
 
@@ -355,9 +360,8 @@ export class LocalDemoBackend implements OfficeBackend {
       }
     }, 3000);
 
-    if (!this.unloadBound) {
-      this.unloadBound = true;
-      window.addEventListener('beforeunload', () => {
+    if (!this.unloadHandler) {
+      this.unloadHandler = () => {
         if (this.profile) {
           const msg: BroadcastEnvelope = {
             kind: 'presence_leave',
@@ -370,42 +374,44 @@ export class LocalDemoBackend implements OfficeBackend {
             navigator.sendBeacon('/__vo_sync/emit', JSON.stringify(msg));
           }
         }
-      });
+      };
+      window.addEventListener('beforeunload', this.unloadHandler);
     }
 
     const layout =
       lanState?.layout ?? readJson<OfficeLayout>(LAYOUT_KEY, createDefaultOfficeLayout());
-    const deskAssignments =
-      lanState?.deskAssignments && lanState.deskAssignments.length > 0
-        ? lanState.deskAssignments
-        : readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
-    const deskIds = readJson<string[]>(DESK_CUSTOM_INDEX_KEY, []);
-    const deskCustomizations: Record<string, DeskCustomization> = {
-      ...(lanState?.deskCustomizations ?? {}),
-    };
-    for (const did of deskIds) {
-      if (!deskCustomizations[did]) {
+    const deskAssignments = Array.isArray(lanState?.deskAssignments)
+      ? lanState.deskAssignments
+      : readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
+    const deskCustomizations: Record<string, DeskCustomization> = {};
+    if (lanState?.deskCustomizations && typeof lanState.deskCustomizations === 'object') {
+      Object.assign(deskCustomizations, lanState.deskCustomizations);
+    } else {
+      const deskIds = readJson<string[]>(DESK_CUSTOM_INDEX_KEY, []);
+      for (const did of deskIds) {
         const custom = readJson<DeskCustomization | null>(`desk:${did}`, null);
         if (custom) deskCustomizations[did] = custom;
       }
     }
+    const assignedDeskIds = new Set(deskAssignments.map((a) => a.deskId));
+    for (const did of Object.keys(deskCustomizations)) {
+      if (!assignedDeskIds.has(did)) {
+        delete deskCustomizations[did];
+      }
+    }
 
-    const chatMessages =
-      lanState?.chatMessages && lanState.chatMessages.length > 0
-        ? lanState.chatMessages
-        : readJson<ChatMessage[]>(CHAT_KEY, []);
-    const whiteboardStrokes =
-      lanState?.whiteboardStrokes && lanState.whiteboardStrokes.length > 0
-        ? lanState.whiteboardStrokes
-        : readJson<WhiteboardStroke[]>(WB_STROKES_KEY, []);
-    const whiteboardStickies =
-      lanState?.whiteboardStickies && lanState.whiteboardStickies.length > 0
-        ? lanState.whiteboardStickies
-        : readJson<WhiteboardSticky[]>(WB_STICKIES_KEY, []);
-    const dartScores =
-      lanState?.dartScores && lanState.dartScores.length > 0
-        ? lanState.dartScores
-        : readJson<DartScore[]>(SCORES_KEY, []);
+    const chatMessages = Array.isArray(lanState?.chatMessages)
+      ? lanState.chatMessages
+      : readJson<ChatMessage[]>(CHAT_KEY, []);
+    const whiteboardStrokes = Array.isArray(lanState?.whiteboardStrokes)
+      ? lanState.whiteboardStrokes
+      : readJson<WhiteboardStroke[]>(WB_STROKES_KEY, []);
+    const whiteboardStickies = Array.isArray(lanState?.whiteboardStickies)
+      ? lanState.whiteboardStickies
+      : readJson<WhiteboardSticky[]>(WB_STICKIES_KEY, []);
+    const dartScores = Array.isArray(lanState?.dartScores)
+      ? lanState.dartScores
+      : readJson<DartScore[]>(SCORES_KEY, []);
 
     this.emitPresence();
     this.handlers.onConnectionStatusChange?.('connected');
@@ -430,6 +436,10 @@ export class LocalDemoBackend implements OfficeBackend {
     if (this.pruneTimer !== null) {
       window.clearInterval(this.pruneTimer);
       this.pruneTimer = null;
+    }
+    if (this.unloadHandler) {
+      window.removeEventListener('beforeunload', this.unloadHandler);
+      this.unloadHandler = null;
     }
     if (this.profile && (this.channel || this.lanRelayActive)) {
       this.post({ kind: 'presence_leave', senderId: this.profile.id });
@@ -524,6 +534,7 @@ export class LocalDemoBackend implements OfficeBackend {
         this.handlers.onWalkTarget?.(msg.payload);
         break;
       case 'vel_update':
+        // Duel velocity packets carry duelId and must never mutate office PresenceState
         this.handlers.onVelocityUpdate?.(msg.payload);
         break;
       case 'emote':
@@ -549,6 +560,9 @@ export class LocalDemoBackend implements OfficeBackend {
         break;
       case 'desk_custom':
         this.handlers.onDeskCustomizationUpdated?.(msg.customization);
+        break;
+      case 'desk_custom_deleted':
+        this.handlers.onDeskCustomizationDeleted?.(msg.deskId);
         break;
       case 'chat':
         this.handlers.onChatMessage?.(msg.message);
@@ -609,6 +623,7 @@ export class LocalDemoBackend implements OfficeBackend {
         this.handlers.onAttack?.(msg.payload);
         break;
       case 'damage':
+        // Duel damage packets carry duelId and must never mutate office PresenceState
         this.handlers.onDamage?.(msg.payload);
         break;
       case 'respawn':
@@ -654,7 +669,7 @@ export class LocalDemoBackend implements OfficeBackend {
 
   broadcastVelocity(payload: VelocityPayload): void {
     if (!this.profile) return;
-    if (this.localPresence) {
+    if (this.localPresence && !payload.duelId) {
       this.localPresence.x = payload.x;
       this.localPresence.y = payload.y;
       this.localPresence.dir = payload.dir;
@@ -735,6 +750,20 @@ export class LocalDemoBackend implements OfficeBackend {
     await this.saveLayout(defaultLayout);
   }
 
+  private removeDeskCustomizationLocal(deskId: string): void {
+    try {
+      localStorage.removeItem(`desk:${deskId}`);
+    } catch {
+      // ignore storage errors
+    }
+    const index = readJson<string[]>(DESK_CUSTOM_INDEX_KEY, []).filter((id) => id !== deskId);
+    writeJson(DESK_CUSTOM_INDEX_KEY, index);
+    if (this.profile) {
+      this.post({ kind: 'desk_custom_deleted', senderId: this.profile.id, deskId });
+    }
+    this.handlers.onDeskCustomizationDeleted?.(deskId);
+  }
+
   async claimDesk(
     deskId: string,
     userId: string,
@@ -745,12 +774,16 @@ export class LocalDemoBackend implements OfficeBackend {
     if (takenByOther) {
       throw new Error(`Desk already claimed by ${takenByOther.ownerName}`);
     }
+    const prevOwnDesks = existing.filter((a) => a.userId === userId && a.deskId !== deskId);
     const filtered = existing.filter((a) => a.userId !== userId && a.deskId !== deskId);
     const next: DeskAssignment[] = [
       ...filtered,
       { deskId, userId, ownerName, claimedAt: new Date().toISOString() },
     ];
     writeJson(DESK_ASSIGN_KEY, next);
+    for (const prev of prevOwnDesks) {
+      this.removeDeskCustomizationLocal(prev.deskId);
+    }
     if (this.profile) {
       this.post({ kind: 'desk_assign', senderId: this.profile.id, assignments: next });
     }
@@ -762,6 +795,7 @@ export class LocalDemoBackend implements OfficeBackend {
     const existing = readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
     const next = existing.filter((a) => a.deskId !== deskId);
     writeJson(DESK_ASSIGN_KEY, next);
+    this.removeDeskCustomizationLocal(deskId);
     if (this.profile) {
       this.post({ kind: 'desk_assign', senderId: this.profile.id, assignments: next });
     }

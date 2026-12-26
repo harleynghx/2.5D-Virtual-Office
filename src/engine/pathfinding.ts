@@ -72,13 +72,21 @@ export function getChairAtTile(
 ): FurnitureItem | null {
   const cx = tx + 0.5;
   const cy = ty + 0.5;
+  let roundMatch: FurnitureItem | null = null;
+  let floorMatch: FurnitureItem | null = null;
   for (const item of layout.furniture) {
     if (item.type !== 'chair') continue;
     if (cx >= item.x && cx < item.x + item.w && cy >= item.y && cy < item.y + item.h) {
       return item;
     }
+    if (!roundMatch && Math.round(item.x) === tx && Math.round(item.y) === ty) {
+      roundMatch = item;
+    }
+    if (!floorMatch && Math.floor(item.x) === tx && Math.floor(item.y) === ty) {
+      floorMatch = item;
+    }
   }
-  return null;
+  return roundMatch ?? floorMatch;
 }
 
 export interface TilePoint {
@@ -205,29 +213,51 @@ export function findPath(
   return [];
 }
 
-/** Find nearest walkable tile adjacent to a furniture item */
+/** Find nearest walkable tile adjacent to a furniture item (supports fractional free-placed coords) */
 export function findAdjacentWalkableTile(
   layout: OfficeLayout,
   item: FurnitureItem,
   fromX: number,
   fromY: number
 ): TilePoint | null {
-  const candidates: TilePoint[] = [];
-  for (let x = item.x - 1; x <= item.x + item.w; x++) {
-    for (let y = item.y - 1; y <= item.y + item.h; y++) {
+  const minX = Math.floor(item.x) - 1;
+  const maxX = Math.ceil(item.x + item.w);
+  const minY = Math.floor(item.y) - 1;
+  const maxY = Math.ceil(item.y + item.h);
+
+  const cardinalCandidates: TilePoint[] = [];
+  const diagonalCandidates: TilePoint[] = [];
+
+  for (let x = minX; x <= maxX; x++) {
+    for (let y = minY; y <= maxY; y++) {
+      if (x < 0 || y < 0 || x >= layout.width || y >= layout.height) continue;
+      const cx = x + 0.5;
+      const cy = y + 0.5;
       const inside =
-        x >= item.x && x < item.x + item.w && y >= item.y && y < item.y + item.h;
+        cx >= item.x && cx < item.x + item.w && cy >= item.y && cy < item.y + item.h;
       if (inside) continue;
-      // Prefer cardinal adjacency to footprint
-      const dx = x < item.x ? item.x - x : x >= item.x + item.w ? x - (item.x + item.w - 1) : 0;
-      const dy = y < item.y ? item.y - y : y >= item.y + item.h ? y - (item.y + item.h - 1) : 0;
-      if (dx + dy !== 1) continue;
+
+      const nearestX = Math.max(item.x, Math.min(cx, item.x + item.w));
+      const nearestY = Math.max(item.y, Math.min(cy, item.y + item.h));
+      const edgeDx = Math.abs(cx - nearestX);
+      const edgeDy = Math.abs(cy - nearestY);
+
+      const isCardinal =
+        (edgeDx === 0 && edgeDy <= 1.05) || (edgeDy === 0 && edgeDx <= 1.05);
+      const isDiagonal = !isCardinal && Math.hypot(edgeDx, edgeDy) <= 1.15;
+      if (!isCardinal && !isDiagonal) continue;
+
       if (!isTileSolid(layout, x, y, { allowChairTiles: true })) {
-        candidates.push({ x, y });
+        if (isCardinal) {
+          cardinalCandidates.push({ x, y });
+        } else {
+          diagonalCandidates.push({ x, y });
+        }
       }
     }
   }
 
+  const candidates = cardinalCandidates.length > 0 ? cardinalCandidates : diagonalCandidates;
   candidates.sort((a, b) => {
     const da = Math.abs(a.x - fromX) + Math.abs(a.y - fromY);
     const db = Math.abs(b.x - fromX) + Math.abs(b.y - fromY);

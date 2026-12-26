@@ -13,6 +13,17 @@
 
 ## Pending (Not on `main` yet)
 
+### Fix duel teleporting, desk chair spawning, and bundle splitting
+2026-12-27 00:13 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Fixed fighters teleporting during duels by separating office and duel movement streams, adding smooth prediction, and removing hard position snaps on attacks.
+  - Made desks automatically spawn and stay paired with working chairs in all four directions when placed, rotated, moved, or claimed in the office and Map Editor.
+  - Added unique Bubble Wand and Star Smash weapons for SpongeBob and Patrick, plus cleaner aim rings, cooldown arcs, hit flashes, and sound fixes.
+  - Fixed major office and sync bugs including Map Editor Save doubling the map, background input leaking into modals or duels, whiteboard throttling, and role/skin toast spam.
+  - Split React, Supabase, and modal code into lazy-loaded chunks to shrink the initial download from 877 kB to 313 kB for faster Vercel free-tier loading.
+- **Supabase SQL touched:** None
+
 ### Respawn button, 3x3 smooth Atrium Tree Bench, and tracked DEVLOG.md (v1.20.0)
 2026-12-24 15:48 · `main` · **Harley**
 
