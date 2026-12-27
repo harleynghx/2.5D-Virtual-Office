@@ -63,6 +63,7 @@ import type {
 import type {
   ChatMessage,
   DartScore,
+  DuelEndPayload,
   DuelInvitePayload,
   PresenceState,
   WhiteboardBatchPayload,
@@ -402,6 +403,9 @@ export const App: React.FC = () => {
   } | null>(null);
 
   const duelArenaHandleRef = useRef<DuelArenaHandle | null>(null);
+  const pendingDuelDisconnectRef = useRef<DuelEndPayload | null>(null);
+  const [pendingDisconnectDuelId, setPendingDisconnectDuelId] = useState<string | null>(null);
+  const hasBootedRef = useRef(false);
   const activeDuelRef = useRef(activeDuel);
   activeDuelRef.current = activeDuel;
   const incomingDuelRef = useRef(incomingDuel);
@@ -514,25 +518,98 @@ export const App: React.FC = () => {
     const timer = window.setTimeout(() => {
       const currentDuel = activeDuelRef.current;
       if (!currentDuel || currentDuel.duelId !== activeDuelId) return;
-      duelArenaHandleRef.current?.applyDuelEnd({
+      const endPayload: DuelEndPayload = {
         duelId: currentDuel.duelId,
         winnerId: localId,
         reason: 'disconnect',
         sentAt: Date.now(),
-      });
+      };
+      if (duelArenaHandleRef.current) {
+        duelArenaHandleRef.current.applyDuelEnd(endPayload);
+      } else {
+        pendingDuelDisconnectRef.current = endPayload;
+        setPendingDisconnectDuelId(currentDuel.duelId);
+      }
     }, 3000);
     return () => window.clearTimeout(timer);
   }, [activeDuelId, activeDuelOpponentId, opponentPresent, profile?.id]);
 
-  // Try restoring session on load
+  // Flush pending disconnect end payload as soon as lazy DuelArena attaches its handle
   useEffect(() => {
+    if (!pendingDisconnectDuelId) return;
+    const flush = () => {
+      const pending = pendingDuelDisconnectRef.current;
+      const currentDuel = activeDuelRef.current;
+      if (!pending || !currentDuel || currentDuel.duelId !== pending.duelId) {
+        pendingDuelDisconnectRef.current = null;
+        setPendingDisconnectDuelId(null);
+        return true;
+      }
+      if (duelArenaHandleRef.current) {
+        pendingDuelDisconnectRef.current = null;
+        setPendingDisconnectDuelId(null);
+        duelArenaHandleRef.current.applyDuelEnd(pending);
+        return true;
+      }
+      return false;
+    };
+    if (flush()) return;
+    const interval = window.setInterval(() => {
+      if (flush()) window.clearInterval(interval);
+    }, 50);
+    return () => window.clearInterval(interval);
+  }, [pendingDisconnectDuelId, activeDuelId]);
+
+  // Detect target disconnect while outgoing duel invite is pending (>3s absent from peers)
+  const outgoingDuelId = outgoingDuel?.duelId ?? null;
+  const outgoingTargetId = outgoingDuel?.targetId ?? null;
+  const outgoingTargetPresent = outgoingTargetId ? Boolean(peers[outgoingTargetId]) : true;
+  useEffect(() => {
+    if (!outgoingDuelId || !outgoingTargetId || outgoingTargetPresent) return;
+    const timer = window.setTimeout(() => {
+      const cur = outgoingDuelRef.current;
+      if (!cur || cur.duelId !== outgoingDuelId) return;
+      outgoingDuelRef.current = null;
+      setOutgoingDuel(null);
+      showToast(`${cur.targetName} left the office — duel canceled.`);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [outgoingDuelId, outgoingTargetId, outgoingTargetPresent, showToast]);
+
+  // Detect challenger disconnect while incoming duel invite is pending (>3s absent from peers)
+  const incomingDuelId = incomingDuel?.duelId ?? null;
+  const incomingSenderId = incomingDuel?.fromId ?? null;
+  const incomingSenderPresent = incomingSenderId ? Boolean(peers[incomingSenderId]) : true;
+  useEffect(() => {
+    if (!incomingDuelId || !incomingSenderId || incomingSenderPresent) return;
+    const timer = window.setTimeout(() => {
+      const cur = incomingDuelRef.current;
+      if (!cur || cur.duelId !== incomingDuelId) return;
+      incomingDuelRef.current = null;
+      setIncomingDuel(null);
+      showToast(`${cur.fromName} left the office — duel invite expired.`);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [incomingDuelId, incomingSenderId, incomingSenderPresent, showToast]);
+
+  // Try restoring session once on initial boot (never re-run when backend switches on sign-in/demo join)
+  useEffect(() => {
+    if (hasBootedRef.current) return;
     let active = true;
     (async () => {
-      const restored = await backend.restoreSession();
-      if (active && restored) {
-        setProfile(restored);
+      try {
+        const restored = await backend.restoreSession();
+        if (active && restored) {
+          setProfile(restored);
+        }
+      } catch {
+        // Fall through to AuthScreen on restore failure
+      } finally {
+        if (active) {
+          hasBootedRef.current = true;
+          setBooting(false);
+        }
       }
-      if (active) setBooting(false);
     })();
     return () => {
       active = false;
@@ -650,9 +727,11 @@ export const App: React.FC = () => {
           if (!cancelled) setPeers(nextPeers);
         },
         onWalkTarget: (payload) => {
+          if (cancelled) return;
           canvasHandleRef.current?.applyRemoteWalk(payload);
         },
         onVelocityUpdate: (payload) => {
+          if (cancelled) return;
           if (payload.duelId) {
             if (
               activeDuelRef.current?.duelId === payload.duelId &&
@@ -665,24 +744,29 @@ export const App: React.FC = () => {
           canvasHandleRef.current?.applyRemoteVel(payload);
         },
         onEmote: (payload) => {
+          if (cancelled) return;
           canvasHandleRef.current?.applyRemoteEmote(payload);
         },
         onAttack: (payload) => {
+          if (cancelled) return;
           if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
             duelArenaHandleRef.current?.applyRemoteAttack(payload);
           }
         },
         onDamage: (payload) => {
+          if (cancelled) return;
           if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
             duelArenaHandleRef.current?.applyRemoteDamage(payload);
           }
         },
         onDuelInvite: (payload) => {
+          if (cancelled) return;
           if (payload.toId !== activeProfile.id) return;
           const out = outgoingDuelRef.current;
-          if (out && out.targetId === payload.fromId) {
+          if (!activeDuelRef.current && out && out.targetId === payload.fromId) {
             // Resolve mutual simultaneous invite deterministically by userId order
             if (activeProfile.id > payload.fromId) {
+              outgoingDuelRef.current = null;
               setOutgoingDuel(null);
               backend.broadcastDuelResponse({
                 duelId: payload.duelId,
@@ -693,7 +777,7 @@ export const App: React.FC = () => {
               });
               soundEngine.playSfx('respawn');
               setPracticeDuel(null);
-              setActiveDuel({
+              const nextActiveDuel = {
                 duelId: payload.duelId,
                 isHost: false,
                 opponent: {
@@ -701,11 +785,13 @@ export const App: React.FC = () => {
                   displayName: payload.fromName,
                   avatar: payload.fromAvatar,
                 },
-              });
+              };
+              activeDuelRef.current = nextActiveDuel;
+              setActiveDuel(nextActiveDuel);
             }
             return;
           }
-          if (activeDuelRef.current || incomingDuelRef.current) {
+          if (activeDuelRef.current || incomingDuelRef.current || outgoingDuelRef.current) {
             backend.broadcastDuelResponse({
               duelId: payload.duelId,
               accepted: false,
@@ -719,19 +805,31 @@ export const App: React.FC = () => {
           soundEngine.playSfx('emoteChime');
         },
         onDuelResponse: (payload) => {
+          if (cancelled) return;
           const inc = incomingDuelRef.current;
           if (inc && inc.duelId === payload.duelId && !payload.accepted) {
+            incomingDuelRef.current = null;
             setIncomingDuel(null);
             showToast(`${payload.responderName} canceled the duel invite.`);
             return;
           }
           const out = outgoingDuelRef.current;
           if (!out || out.duelId !== payload.duelId) return;
+          outgoingDuelRef.current = null;
           setOutgoingDuel(null);
           if (payload.accepted) {
+            if (activeDuelRef.current) {
+              backend.broadcastDuelEnd({
+                duelId: payload.duelId,
+                winnerId: out.targetId,
+                reason: 'forfeit',
+                sentAt: Date.now(),
+              });
+              return;
+            }
             soundEngine.playSfx('respawn');
             setPracticeDuel(null);
-            setActiveDuel({
+            const nextActiveDuel = {
               duelId: out.duelId,
               isHost: true,
               opponent: {
@@ -739,27 +837,40 @@ export const App: React.FC = () => {
                 displayName: out.targetName,
                 avatar: out.targetAvatar,
               },
-            });
+            };
+            activeDuelRef.current = nextActiveDuel;
+            setActiveDuel(nextActiveDuel);
           } else {
             showToast(`${payload.responderName} declined the duel.`);
           }
         },
         onDuelEnd: (payload) => {
+          if (cancelled) return;
           if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
-            duelArenaHandleRef.current?.applyDuelEnd(payload);
+            if (duelArenaHandleRef.current) {
+              pendingDuelDisconnectRef.current = null;
+              setPendingDisconnectDuelId(null);
+              duelArenaHandleRef.current.applyDuelEnd(payload);
+            } else {
+              pendingDuelDisconnectRef.current = payload;
+              setPendingDisconnectDuelId(payload.duelId);
+            }
           }
         },
         onHealthPackSpawn: (payload) => {
+          if (cancelled) return;
           if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
             duelArenaHandleRef.current?.applyHealthPackSpawn(payload);
           }
         },
         onHealthPackPickup: (payload) => {
+          if (cancelled) return;
           if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
             duelArenaHandleRef.current?.applyHealthPackPickup(payload);
           }
         },
         onWhiteboardBatch: (batch) => {
+          if (cancelled) return;
           if (batch.isEnd) {
             delete liveStrokeTimestampsRef.current[batch.strokeId];
           } else {
@@ -785,30 +896,37 @@ export const App: React.FC = () => {
           });
         },
         onWhiteboardCleared: () => {
+          if (cancelled) return;
           liveStrokeTimestampsRef.current = {};
           setWhiteboardStrokes([]);
           setLiveStrokes({});
         },
         onWhiteboardStrokeSaved: (stroke) => {
+          if (cancelled) return;
           setWhiteboardStrokes((prev) => {
             if (prev.some((s) => s.id === stroke.id)) return prev;
             return [...prev, stroke].slice(-500);
           });
         },
         onWhiteboardStickiesUpdated: (stickies) => {
+          if (cancelled) return;
           setWhiteboardStickies(stickies);
         },
         onLayoutUpdated: (nextLayout) => {
+          if (cancelled) return;
           setLayout(nextLayout);
           clampLocalPlayerToLayout(nextLayout, false);
         },
         onDeskAssignmentsUpdated: (assigns) => {
+          if (cancelled) return;
           setDeskAssignments(assigns);
         },
         onDeskCustomizationUpdated: (custom) => {
+          if (cancelled) return;
           setDeskCustomizations((prev) => ({ ...prev, [custom.deskId]: custom }));
         },
         onDeskCustomizationDeleted: (deskId) => {
+          if (cancelled) return;
           setDeskCustomizations((prev) => {
             if (!(deskId in prev)) return prev;
             const next = { ...prev };
@@ -817,6 +935,7 @@ export const App: React.FC = () => {
           });
         },
         onChatMessage: (msg) => {
+          if (cancelled) return;
           setChatMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
             return [...prev, msg].slice(-120);
@@ -832,6 +951,7 @@ export const App: React.FC = () => {
           }
         },
         onChatMessageDeleted: (messageId) => {
+          if (cancelled) return;
           setChatMessages((prev) => prev.filter((m) => m.id !== messageId));
         },
         onChatHistorySync: (msgs) => {
@@ -847,6 +967,7 @@ export const App: React.FC = () => {
           if (!cancelled) setConnectionStatus(st);
         },
         onProfileRoleUpdated: (userId, nextRole) => {
+          if (cancelled) return;
           if (userId === activeProfile.id) {
             const changed = profileRef.current?.role !== nextRole;
             setProfile((prev) => (prev ? { ...prev, role: nextRole } : prev));
@@ -867,6 +988,7 @@ export const App: React.FC = () => {
           }
         },
         onProfileSkinUpdated: (userId, nextSkin) => {
+          if (cancelled) return;
           if (userId === activeProfile.id) {
             const changed = (profileRef.current?.avatar.skin ?? 'none') !== nextSkin;
             setProfile((prev) =>
@@ -893,9 +1015,11 @@ export const App: React.FC = () => {
           }
         },
         onDartScoresUpdated: (scores) => {
+          if (cancelled) return;
           setDartScores(scores);
         },
         onJukeboxState: (st) => {
+          if (cancelled) return;
           setJukeboxState({ playing: st.playing, trackIndex: st.trackIndex });
           if (!st.playing) {
             soundEngine.stopJukebox();
@@ -990,8 +1114,9 @@ export const App: React.FC = () => {
         setSnapshotLoaded(true);
       })
       .catch((err) => {
+        if (cancelled) return;
         showToast(err instanceof Error ? err.message : 'Failed to connect');
-        if (!cancelled) setSnapshotLoaded(true);
+        setSnapshotLoaded(true);
       });
 
     return () => {
@@ -1390,13 +1515,8 @@ export const App: React.FC = () => {
     return undefined;
   }, [activeFloorLayout.furniture, deskModalId, floors]);
 
-  const shortcutsDisabled = Boolean(
-    !profile ||
-      !snapshotLoaded ||
-      activeDuel ||
-      practiceDuel ||
-      adminEditMode ||
-      showAvatarModal ||
+  const blockingModalOpen = Boolean(
+    showAvatarModal ||
       (deskModalId && activeDeskItem) ||
       showWhiteboard ||
       showJukebox ||
@@ -1408,6 +1528,15 @@ export const App: React.FC = () => {
       showElevatorModal ||
       challengeTarget ||
       incomingDuel
+  );
+
+  const shortcutsDisabled = Boolean(
+    !profile ||
+      !snapshotLoaded ||
+      activeDuel ||
+      practiceDuel ||
+      adminEditMode ||
+      blockingModalOpen
   );
 
   // `[` / `]` floor switching shortcuts
@@ -1651,7 +1780,14 @@ export const App: React.FC = () => {
 
   // Auto-follow across floors & clean up if the followed peer leaves or their floor is deleted
   useEffect(() => {
-    if (!followTargetUserId || !snapshotLoaded || activeDuel || practiceDuel || adminEditMode) {
+    if (
+      !followTargetUserId ||
+      !snapshotLoaded ||
+      activeDuel ||
+      practiceDuel ||
+      adminEditMode ||
+      blockingModalOpen
+    ) {
       return;
     }
     const peer = peers[followTargetUserId];
@@ -1681,6 +1817,7 @@ export const App: React.FC = () => {
     activeDuel,
     activeFloor.id,
     adminEditMode,
+    blockingModalOpen,
     floors,
     followTargetUserId,
     layout,
@@ -1835,7 +1972,7 @@ export const App: React.FC = () => {
             onSyncLocalState={(patch) => updateLocalPresence(patch)}
             onInteractFurniture={handleInteractFurniture}
             onChallengePlayer={(peer) => {
-              if (!activeDuel && !outgoingDuel && peer.userId !== profile.id) {
+              if (!activeDuel && !outgoingDuel && !incomingDuel && peer.userId !== profile.id) {
                 setChallengeTarget(peer);
                 soundEngine.playSfx('uiClick');
               }
@@ -1865,7 +2002,14 @@ export const App: React.FC = () => {
 
           {followTargetName && !canvasPaused && (
             <div
-              className="absolute top-14 left-3 z-20 flex items-center gap-2 rounded-full bg-[#0d1422]/92 border border-[#f5c84c]/60 px-3 py-1 shadow-xl backdrop-blur-sm"
+              className={`absolute z-20 flex items-center gap-2 rounded-full bg-[#0b1220]/85 border border-[#f5c84c]/50 px-3 py-1 shadow-xl backdrop-blur-md ${
+                (backend.mode === 'supabase' && connectionStatus !== 'connected') ||
+                (incomingDuel && !activeDuel) ||
+                (outgoingDuel && !activeDuel) ||
+                floorTransitionBanner
+                  ? 'top-14 left-3'
+                  : 'top-3 left-14'
+              }`}
               role="status"
               aria-live="polite"
             >
@@ -1876,7 +2020,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={handleCancelFollow}
-                className="px-1.5 py-0.5 rounded bg-[#1b2638] hover:bg-rose-950/70 border border-[#5b6f8c] hover:border-rose-400/70 font-pixel text-[9px] text-amber-200 hover:text-rose-200 cursor-pointer"
+                className="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-rose-950/70 border border-white/10 hover:border-rose-400/70 font-pixel text-[9px] text-amber-200 hover:text-rose-200 cursor-pointer"
                 title="Stop following"
               >
                 STOP
@@ -1889,6 +2033,7 @@ export const App: React.FC = () => {
             activeFloorId={activeFloor.id}
             floorCounts={floorCounts}
             myDeskFloorId={myDeskFloorId}
+            minimapOpen={minimapOpen}
             onSelectFloor={(floorId) => switchFloor(floorId, { arrivalPrefer: 'elevator' })}
           />
 
@@ -1910,21 +2055,160 @@ export const App: React.FC = () => {
             </Suspense>
           )}
 
-          {floorTransitionBanner && (
-            <div
-              className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-[#0d1422]/95 border border-[#f5c84c]/70 px-4 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm transition-opacity duration-300"
-              role="status"
-              aria-live="polite"
-            >
-              <span className="font-pixel text-xs font-bold text-[#f5c84c]">
-                {floorTransitionBanner.shortLabel}
-              </span>
-              <span className="text-slate-600">•</span>
-              <span className="font-pixel text-[11px] text-slate-100 uppercase tracking-wide">
-                {floorTransitionBanner.name}
-              </span>
-            </div>
-          )}
+          {/* Unified top-center canvas banner stack */}
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 w-full max-w-sm px-3">
+            {backend.mode === 'supabase' && connectionStatus !== 'connected' && (
+              <div
+                className={`pointer-events-auto px-3.5 py-1.5 rounded-full border shadow-xl flex items-center gap-2.5 text-[11px] font-pixel backdrop-blur-md ${
+                  connectionStatus === 'offline'
+                    ? 'bg-red-950/95 border-red-400/70 text-red-200'
+                    : 'bg-amber-950/95 border-amber-400/70 text-amber-200'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    connectionStatus === 'offline'
+                      ? 'bg-red-400'
+                      : 'bg-amber-400 animate-pulse'
+                  }`}
+                />
+                <span>
+                  {connectionStatus === 'offline'
+                    ? 'Offline — waiting for network...'
+                    : 'Reconnecting to office...'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void backend.reconnect();
+                  }}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                    connectionStatus === 'offline'
+                      ? 'bg-red-500/25 hover:bg-red-500/40 border-red-300/60 text-red-100'
+                      : 'bg-amber-500/25 hover:bg-amber-500/40 border-amber-300/60 text-amber-100'
+                  }`}
+                >
+                  {connectionStatus === 'offline' ? 'RECONNECT' : 'RETRY NOW'}
+                </button>
+              </div>
+            )}
+
+            {incomingDuel && !activeDuel && (
+              <div className="pointer-events-auto w-full rounded-xl border border-rose-500/60 bg-[#0b1220]/95 backdrop-blur-md p-4 shadow-[0_0_40px_rgba(244,63,94,0.3)]">
+                <div className="flex items-center gap-3">
+                  <span className="text-2xl">⚔️</span>
+                  <div className="min-w-0">
+                    <div className="font-pixel text-xs text-rose-300">DUEL CHALLENGE</div>
+                    <div className="text-xs text-slate-200 mt-0.5 truncate">
+                      <span className="font-semibold text-white">{incomingDuel.fromName}</span> challenged you to an arena duel!
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const inv = incomingDuel;
+                      incomingDuelRef.current = null;
+                      setIncomingDuel(null);
+                      const out = outgoingDuelRef.current;
+                      if (out) {
+                        outgoingDuelRef.current = null;
+                        setOutgoingDuel(null);
+                        backend.broadcastDuelResponse({
+                          duelId: out.duelId,
+                          accepted: false,
+                          responderId: profile.id,
+                          responderName: profile.displayName,
+                          sentAt: Date.now(),
+                        });
+                      }
+                      backend.broadcastDuelResponse({
+                        duelId: inv.duelId,
+                        accepted: true,
+                        responderId: profile.id,
+                        responderName: profile.displayName,
+                        sentAt: Date.now(),
+                      });
+                      soundEngine.playSfx('respawn');
+                      setPracticeDuel(null);
+                      setActiveDuel({
+                        duelId: inv.duelId,
+                        isHost: false,
+                        opponent: {
+                          userId: inv.fromId,
+                          displayName: inv.fromName,
+                          avatar: inv.fromAvatar,
+                        },
+                      });
+                    }}
+                    className="flex-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-2 font-pixel text-[11px] text-slate-950 cursor-pointer"
+                  >
+                    ACCEPT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const inv = incomingDuel;
+                      incomingDuelRef.current = null;
+                      setIncomingDuel(null);
+                      backend.broadcastDuelResponse({
+                        duelId: inv.duelId,
+                        accepted: false,
+                        responderId: profile.id,
+                        responderName: profile.displayName,
+                        sentAt: Date.now(),
+                      });
+                    }}
+                    className="flex-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-2 font-pixel text-[11px] text-slate-200 cursor-pointer"
+                  >
+                    DECLINE
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {outgoingDuel && !activeDuel && (
+              <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-amber-400/60 bg-[#0b1220]/95 backdrop-blur-md px-4 py-2 text-xs text-amber-200 shadow-xl">
+                <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                <span className="truncate">Waiting for {outgoingDuel.targetName} to accept duel...</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const out = outgoingDuel;
+                    outgoingDuelRef.current = null;
+                    setOutgoingDuel(null);
+                    backend.broadcastDuelResponse({
+                      duelId: out.duelId,
+                      accepted: false,
+                      responderId: profile.id,
+                      responderName: profile.displayName,
+                      sentAt: Date.now(),
+                    });
+                  }}
+                  className="rounded px-2 py-0.5 text-[10px] font-pixel bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer shrink-0"
+                >
+                  CANCEL
+                </button>
+              </div>
+            )}
+
+            {floorTransitionBanner && (
+              <div
+                className="pointer-events-none flex items-center gap-2 rounded-full bg-[#0b1220]/95 border border-[#f5c84c]/70 px-4 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-md transition-opacity duration-300"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="font-pixel text-xs font-bold text-[#f5c84c]">
+                  {floorTransitionBanner.shortLabel}
+                </span>
+                <span className="text-slate-600">•</span>
+                <span className="font-pixel text-[11px] text-slate-100 uppercase tracking-wide">
+                  {floorTransitionBanner.name}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
 
         <RightSidebar
@@ -1977,7 +2261,7 @@ export const App: React.FC = () => {
             canvasHandleRef.current?.focusAt(p.x, p.y);
           }}
           onChallengePlayer={(p) => {
-            if (!activeDuel && !outgoingDuel && p.userId !== profile.id) {
+            if (!activeDuel && !outgoingDuel && !incomingDuel && p.userId !== profile.id) {
               setChallengeTarget(p);
               soundEngine.playSfx('uiClick');
             }
@@ -2002,61 +2286,93 @@ export const App: React.FC = () => {
                 sentAt: Date.now(),
               });
             }
+            if (incomingDuelRef.current) {
+              backend.broadcastDuelResponse({
+                duelId: incomingDuelRef.current.duelId,
+                accepted: false,
+                responderId: profile.id,
+                responderName: profile.displayName,
+                sentAt: Date.now(),
+              });
+            }
+            if (activeDuelRef.current) {
+              backend.broadcastDuelEnd({
+                duelId: activeDuelRef.current.duelId,
+                winnerId: activeDuelRef.current.opponent.userId,
+                reason: 'forfeit',
+                sentAt: Date.now(),
+              });
+            }
             soundEngine.stopJukebox();
             ambientEngine.stopAll();
-            await backend.signOut();
-            localPresenceRef.current = null;
-            liveStrokeTimestampsRef.current = {};
-            activeFloorIdRef.current = DEFAULT_FLOOR_ID;
-            followTargetNameRef.current = null;
-            setFollowTargetUserId(null);
-            setShowPomodoro(false);
-            setShowAmbient(false);
-            pomodoroEndsAtRef.current = null;
-            setPomodoroRunning(false);
-            document.title = DEFAULT_DOCUMENT_TITLE;
-            setPomodoroPhase('focus');
-            pomodoroPhaseRef.current = 'focus';
-            const resetTotal = pomodoroPresetRef.current.focusMin * 60;
-            pomodoroRemainingRef.current = resetTotal;
-            setPomodoroTotalSec(resetTotal);
-            setPomodoroRemainingSec(resetTotal);
-            setAmbientLevels({ ...DEFAULT_AMBIENT_LEVELS });
-            setProfile(null);
-            setLocalPresence(null);
-            setPeers({});
-            setDeskAssignments([]);
-            setDeskCustomizations({});
-            setChatMessages([]);
-            setWhiteboardStrokes([]);
-            setWhiteboardStickies([]);
-            setLiveStrokes({});
-            setDartScores([]);
-            setUnreadChat(0);
-            setJukeboxState({ playing: false, trackIndex: 0 });
-            setFloorLampStates({});
-            setToast(null);
-            setFloorTransitionBanner(null);
-            setAdminEditMode(false);
-            setShowAvatarModal(false);
-            setDeskModalId(null);
-            setShowWhiteboard(false);
-            setShowJukebox(false);
-            setShowPingPong(false);
-            setShowDartboard(false);
-            setArcadeModalMode(null);
-            setShowRoleManager(false);
-            setShowChangelog(false);
-            setShowElevatorModal(false);
-            setChallengeTarget(null);
-            setIncomingDuel(null);
-            setOutgoingDuel(null);
-            setActiveDuel(null);
-            setPracticeDuel(null);
-            setActiveFloorId(DEFAULT_FLOOR_ID);
-            setSnapshotLoaded(false);
-            setLayout(createDefaultOfficeLayout());
-            setConnectionStatus('connected');
+            try {
+              await backend.signOut();
+            } catch {
+              // Proceed with full local teardown even if remote sign-out fails
+            } finally {
+              localPresenceRef.current = null;
+              liveStrokeTimestampsRef.current = {};
+              activeFloorIdRef.current = DEFAULT_FLOOR_ID;
+              followTargetNameRef.current = null;
+              pendingDuelDisconnectRef.current = null;
+              setPendingDisconnectDuelId(null);
+              outgoingDuelRef.current = null;
+              incomingDuelRef.current = null;
+              activeDuelRef.current = null;
+              setFollowTargetUserId(null);
+              setShowPomodoro(false);
+              setShowAmbient(false);
+              pomodoroEndsAtRef.current = null;
+              setPomodoroRunning(false);
+              document.title = DEFAULT_DOCUMENT_TITLE;
+              setPomodoroPhase('focus');
+              pomodoroPhaseRef.current = 'focus';
+              const resetTotal = pomodoroPresetRef.current.focusMin * 60;
+              pomodoroRemainingRef.current = resetTotal;
+              setPomodoroTotalSec(resetTotal);
+              setPomodoroRemainingSec(resetTotal);
+              try {
+                window.localStorage.removeItem(AMBIENT_LEVELS_KEY);
+              } catch {
+                // ignore storage failure
+              }
+              setAmbientLevels({ ...DEFAULT_AMBIENT_LEVELS });
+              setProfile(null);
+              setLocalPresence(null);
+              setPeers({});
+              setDeskAssignments([]);
+              setDeskCustomizations({});
+              setChatMessages([]);
+              setWhiteboardStrokes([]);
+              setWhiteboardStickies([]);
+              setLiveStrokes({});
+              setDartScores([]);
+              setUnreadChat(0);
+              setJukeboxState({ playing: false, trackIndex: 0 });
+              setFloorLampStates({});
+              setToast(null);
+              setFloorTransitionBanner(null);
+              setAdminEditMode(false);
+              setShowAvatarModal(false);
+              setDeskModalId(null);
+              setShowWhiteboard(false);
+              setShowJukebox(false);
+              setShowPingPong(false);
+              setShowDartboard(false);
+              setArcadeModalMode(null);
+              setShowRoleManager(false);
+              setShowChangelog(false);
+              setShowElevatorModal(false);
+              setChallengeTarget(null);
+              setIncomingDuel(null);
+              setOutgoingDuel(null);
+              setActiveDuel(null);
+              setPracticeDuel(null);
+              setActiveFloorId(DEFAULT_FLOOR_ID);
+              setSnapshotLoaded(false);
+              setLayout(createDefaultOfficeLayout());
+              setConnectionStatus('connected');
+            }
           }}
           mode={backend.mode}
           connectionStatus={connectionStatus}
@@ -2111,44 +2427,8 @@ export const App: React.FC = () => {
           </Suspense>
         )}
 
-        {backend.mode === 'supabase' && connectionStatus !== 'connected' && (
-          <div
-            className={`fixed top-12 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full border shadow-xl flex items-center gap-2.5 text-[11px] font-pixel ${
-              connectionStatus === 'offline'
-                ? 'bg-red-950/95 border-red-400/70 text-red-200'
-                : 'bg-amber-950/95 border-amber-400/70 text-amber-200'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                connectionStatus === 'offline'
-                  ? 'bg-red-400'
-                  : 'bg-amber-400 animate-pulse'
-              }`}
-            />
-            <span>
-              {connectionStatus === 'offline'
-                ? 'Offline — waiting for network...'
-                : 'Reconnecting to office...'}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void backend.reconnect();
-              }}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
-                connectionStatus === 'offline'
-                  ? 'bg-red-500/25 hover:bg-red-500/40 border-red-300/60 text-red-100'
-                  : 'bg-amber-500/25 hover:bg-amber-500/40 border-amber-300/60 text-amber-100'
-              }`}
-            >
-              {connectionStatus === 'offline' ? 'RECONNECT' : 'RETRY NOW'}
-            </button>
-          </div>
-        )}
-
         {toast && (
-          <div className="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-40 bg-[#161b26]/95 border border-amber-400/60 text-amber-200 px-4 py-2 rounded shadow-xl font-pixel text-xs">
+          <div className="pointer-events-none fixed bottom-14 left-1/2 -translate-x-1/2 z-40 bg-[#0b1220]/95 backdrop-blur-md border border-amber-400/60 text-amber-200 px-4 py-2 rounded shadow-xl font-pixel text-xs">
             {toast}
           </div>
         )}
@@ -2473,93 +2753,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Outgoing duel waiting pill */}
-      {outgoingDuel && !activeDuel && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full border border-amber-400/60 bg-[#0d1422]/95 px-4 py-2 text-xs text-amber-200 shadow-xl">
-          <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-          <span>Waiting for {outgoingDuel.targetName} to accept duel...</span>
-          <button
-            type="button"
-            onClick={() => {
-              const out = outgoingDuel;
-              setOutgoingDuel(null);
-              backend.broadcastDuelResponse({
-                duelId: out.duelId,
-                accepted: false,
-                responderId: profile.id,
-                responderName: profile.displayName,
-                sentAt: Date.now(),
-              });
-            }}
-            className="rounded px-2 py-0.5 text-[10px] font-pixel bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-          >
-            CANCEL
-          </button>
-        </div>
-      )}
-
-      {/* Incoming duel challenge banner */}
-      {incomingDuel && !activeDuel && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 w-full max-w-sm rounded-xl border border-rose-500/60 bg-[#0f1625]/96 p-4 shadow-[0_0_40px_rgba(244,63,94,0.3)]">
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">⚔️</span>
-            <div className="min-w-0">
-              <div className="font-pixel text-xs text-rose-300">DUEL CHALLENGE</div>
-              <div className="text-xs text-slate-200 mt-0.5 truncate">
-                <span className="font-semibold text-white">{incomingDuel.fromName}</span> challenged you to an arena duel!
-              </div>
-            </div>
-          </div>
-          <div className="mt-3.5 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const inv = incomingDuel;
-                setIncomingDuel(null);
-                backend.broadcastDuelResponse({
-                  duelId: inv.duelId,
-                  accepted: true,
-                  responderId: profile.id,
-                  responderName: profile.displayName,
-                  sentAt: Date.now(),
-                });
-                soundEngine.playSfx('respawn');
-                setPracticeDuel(null);
-                setActiveDuel({
-                  duelId: inv.duelId,
-                  isHost: false,
-                  opponent: {
-                    userId: inv.fromId,
-                    displayName: inv.fromName,
-                    avatar: inv.fromAvatar,
-                  },
-                });
-              }}
-              className="flex-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-2 font-pixel text-[11px] text-slate-950 cursor-pointer"
-            >
-              ACCEPT
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const inv = incomingDuel;
-                setIncomingDuel(null);
-                backend.broadcastDuelResponse({
-                  duelId: inv.duelId,
-                  accepted: false,
-                  responderId: profile.id,
-                  responderName: profile.displayName,
-                  sentAt: Date.now(),
-                });
-              }}
-              className="flex-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-2 font-pixel text-[11px] text-slate-200 cursor-pointer"
-            >
-              DECLINE
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Confirm duel challenge modal */}
       {challengeTarget && !activeDuel && (
         <div
@@ -2586,14 +2779,19 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => {
                   const target = challengeTarget;
-                  const duelId = `duel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
                   setChallengeTarget(null);
-                  setOutgoingDuel({
+                  if (activeDuelRef.current || outgoingDuelRef.current || incomingDuelRef.current) {
+                    return;
+                  }
+                  const duelId = `duel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                  const nextOut = {
                     duelId,
                     targetId: target.userId,
                     targetName: target.displayName,
                     targetAvatar: target.avatar,
-                  });
+                  };
+                  outgoingDuelRef.current = nextOut;
+                  setOutgoingDuel(nextOut);
                   backend.broadcastDuelInvite({
                     duelId,
                     fromId: profile.id,
@@ -2647,6 +2845,9 @@ export const App: React.FC = () => {
             onBroadcastHealthPackSpawn={(payload) => backend.broadcastHealthPackSpawn(payload)}
             onBroadcastHealthPackPickup={(payload) => backend.broadcastHealthPackPickup(payload)}
             onExit={() => {
+              pendingDuelDisconnectRef.current = null;
+              setPendingDisconnectDuelId(null);
+              activeDuelRef.current = null;
               setActiveDuel(null);
               showToast('Returned to the office');
             }}

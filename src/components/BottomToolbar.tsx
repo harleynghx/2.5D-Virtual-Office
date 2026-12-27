@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   EMOTE_META,
   STATUS_META,
@@ -62,6 +62,15 @@ interface BottomToolbarProps {
   onClosePopovers?: () => void;
 }
 
+const CONTROL_PILL_BASE =
+  'h-8 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 transition-colors cursor-pointer whitespace-nowrap';
+
+const POPOVER_SURFACE =
+  'bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl';
+
+const MENU_ROW_BASE =
+  'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer text-left';
+
 export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   status,
   customStatus,
@@ -99,28 +108,57 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
 }) => {
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const [showEmotes, setShowEmotes] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [statusInput, setStatusInput] = useState(customStatus);
 
-  React.useEffect(() => {
-    if (!showStatusMenu && !showEmotes) return;
+  const statusRef = useRef<HTMLDivElement>(null);
+  const emotesRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+
+  const closeAllMenus = () => {
+    setShowStatusMenu(false);
+    setShowEmotes(false);
+    setShowMoreMenu(false);
+  };
+
+  useEffect(() => {
+    if (!showStatusMenu && !showEmotes && !showMoreMenu) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowStatusMenu(false);
-        setShowEmotes(false);
+        closeAllMenus();
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        !statusRef.current?.contains(target) &&
+        !emotesRef.current?.contains(target) &&
+        !moreRef.current?.contains(target)
+      ) {
+        closeAllMenus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showStatusMenu, showEmotes]);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [showStatusMenu, showEmotes, showMoreMenu]);
 
   const curMeta = STATUS_META[status];
   const isAdmin = isAdminRole(userRole);
+  const hasAdminOrDemoSection = isAdmin || (demoMode && Boolean(onToggleDemoRole));
+  const moreHasActiveIndicator = ambientActive || jukeboxPlaying || adminEditMode;
+  const lightingLabel =
+    lighting === 'day' ? 'Day' : lighting === 'evening' ? 'Evening' : 'Night';
 
   return (
-    <div className="h-13 bg-[#0d1422] border-t border-[#243247] px-2 flex items-center justify-between gap-1.5 z-30 shrink-0 overflow-visible relative">
-      {/* Left Dock: Status, Emotes, Avatar Studio, Personal Desk, Edit Office */}
-      <div className="flex items-center gap-1 relative min-w-0">
-        <div className="relative">
+    <div className="h-12 bg-[#0b1220]/85 backdrop-blur-md border-t border-white/10 px-3 flex items-center justify-between gap-2 z-30 shrink-0 overflow-visible relative">
+      {/* Left Dock: Status, Emotes, Avatar, Arena, My Desk (max 5 visible) */}
+      <div className="flex items-center gap-1.5 relative min-w-0">
+        <div className="relative" ref={statusRef}>
           <button
             type="button"
             onClick={() => {
@@ -128,9 +166,20 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
               setStatusInput(customStatus);
               setShowStatusMenu(next);
               setShowEmotes(false);
+              setShowMoreMenu(false);
               if (next) onClosePopovers?.();
             }}
-            className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer"
+            aria-haspopup="menu"
+            aria-expanded={showStatusMenu}
+            aria-label={`Status: ${curMeta.label}`}
+            title={
+              customStatus
+                ? `Status: ${curMeta.label} — ${customStatus}`
+                : `Status: ${curMeta.label}`
+            }
+            className={`${CONTROL_PILL_BASE} px-2.5 text-xs flex items-center gap-2 ${
+              showStatusMenu ? 'bg-white/[0.1] border-white/25' : ''
+            }`}
           >
             <span
               className="w-2 h-2 rounded-full shrink-0"
@@ -142,30 +191,39 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           </button>
 
           {showStatusMenu && (
-            <div className="absolute bottom-12 left-0 w-60 bg-[#131c2c] border border-[#5b6f8c] rounded-lg shadow-2xl p-2.5 space-y-2 z-50">
-              <div className="text-[10px] font-pixel text-slate-400">SET STATUS</div>
+            <div
+              role="menu"
+              aria-label="Set status"
+              className={`absolute bottom-12 left-0 w-60 ${POPOVER_SURFACE} p-2.5 space-y-2 z-50`}
+            >
+              <div className="text-[10px] font-pixel text-slate-400 tracking-wide">
+                SET STATUS
+              </div>
               <div className="grid grid-cols-2 gap-1">
                 {(Object.keys(STATUS_META) as UserStatus[]).map((st) => {
                   const m = STATUS_META[st];
+                  const active = status === st;
                   return (
                     <button
                       key={st}
                       type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
                       onClick={() => {
                         onChangeStatus(st);
                         setShowStatusMenu(false);
                       }}
-                      className={`px-2 py-1.5 rounded text-xs flex items-center gap-1.5 cursor-pointer ${
-                        status === st
-                          ? 'bg-[#1b2638] border border-[#f5c84c] text-white'
-                          : 'bg-[#0d1422] text-slate-300 hover:bg-[#1b2638]'
+                      className={`px-2 py-1.5 rounded-md text-xs flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-amber-400/15 border-amber-400/50 text-amber-200'
+                          : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-slate-300'
                       }`}
                     >
                       <span
-                        className="w-2 h-2 rounded-full"
+                        className="w-2 h-2 rounded-full shrink-0"
                         style={{ backgroundColor: m.dotColor }}
                       />
-                      <span>{m.label}</span>
+                      <span className="truncate">{m.label}</span>
                     </button>
                   );
                 })}
@@ -176,7 +234,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
                   onChangeCustomStatus(statusInput.trim());
                   setShowStatusMenu(false);
                 }}
-                className="flex gap-1 pt-1 border-t border-[#243247]"
+                className="flex gap-1.5 pt-2 border-t border-white/10"
               >
                 <input
                   type="text"
@@ -184,11 +242,12 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
                   value={statusInput}
                   onChange={(e) => setStatusInput(e.target.value)}
                   placeholder="Custom note..."
-                  className="flex-1 bg-[#070b13] border border-[#243247] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-sky-400"
+                  aria-label="Custom status note"
+                  className="flex-1 min-w-0 bg-[#070b13]/80 border border-white/10 rounded-md px-2 py-1 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
                 />
                 <button
                   type="submit"
-                  className="bg-[#f5c84c] text-[#1a1405] font-pixel text-[10px] font-bold px-2 rounded cursor-pointer"
+                  className="bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-amber-200 font-pixel text-[10px] font-bold px-2.5 rounded-md cursor-pointer transition-colors"
                 >
                   OK
                 </button>
@@ -197,38 +256,50 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           )}
         </div>
 
-        <div className="relative">
+        <div className="relative" ref={emotesRef}>
           <button
             type="button"
             onClick={() => {
               const next = !showEmotes;
               setShowEmotes(next);
               setShowStatusMenu(false);
+              setShowMoreMenu(false);
               if (next) onClosePopovers?.();
             }}
-            className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-xs font-pixel text-[#f5c84c] whitespace-nowrap cursor-pointer"
+            aria-haspopup="menu"
+            aria-expanded={showEmotes}
+            aria-label="Emotes"
             title="Emotes (Keys 1-7)"
+            className={`${CONTROL_PILL_BASE} px-2.5 text-[11px] font-pixel text-amber-200 flex items-center ${
+              showEmotes ? 'bg-amber-400/15 border-amber-400/50' : ''
+            }`}
           >
-            EMOTES<span className="hidden 2xl:inline"> [1-7]</span>
+            EMOTES
           </button>
 
           {showEmotes && (
-            <div className="absolute bottom-12 left-0 bg-[#131c2c] border border-[#5b6f8c] rounded-lg shadow-2xl p-2 flex gap-1.5 z-50">
+            <div
+              role="menu"
+              aria-label="Emotes"
+              className={`absolute bottom-12 left-0 ${POPOVER_SURFACE} p-2 flex gap-1.5 z-50`}
+            >
               {(Object.keys(EMOTE_META) as EmoteId[]).map((id) => {
                 const em = EMOTE_META[id];
                 return (
                   <button
                     key={id}
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       onTriggerEmote(id);
                       setShowEmotes(false);
                     }}
-                    className="flex flex-col items-center px-2 py-1.5 rounded bg-[#0d1422] hover:bg-[#1b2638] border border-[#243247] cursor-pointer"
+                    className="flex flex-col items-center px-2 py-1.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 transition-colors cursor-pointer"
                     title={`${em.label} (${em.key})`}
+                    aria-label={`${em.label} (Key ${em.key})`}
                   >
-                    <span className="text-base">{em.icon}</span>
-                    <span className="text-[9px] font-pixel text-slate-400">
+                    <span className="text-base leading-none">{em.icon}</span>
+                    <span className="text-[9px] font-pixel text-slate-400 mt-1">
                       {em.key}
                     </span>
                   </button>
@@ -240,97 +311,78 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
 
         <button
           type="button"
-          onClick={onOpenAvatarEditor}
-          className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1 whitespace-nowrap cursor-pointer"
+          onClick={() => {
+            closeAllMenus();
+            onOpenAvatarEditor();
+          }}
+          className={`${CONTROL_PILL_BASE} px-2.5 text-[11px] font-pixel text-slate-200 flex items-center gap-1.5`}
           title="Avatar Studio"
+          aria-label="Avatar Studio"
         >
           <IconAvatar className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-          <span className="hidden sm:inline">AVATAR</span>
+          <span className="hidden md:inline">AVATAR</span>
         </button>
 
         {onOpenPracticeArena && (
           <button
             type="button"
-            onClick={onOpenPracticeArena}
-            className="bg-[#131c2c] hover:bg-rose-950/60 border border-rose-500/40 hover:border-rose-400/70 rounded-md px-2 py-1.5 text-xs font-pixel text-rose-300 flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            onClick={() => {
+              closeAllMenus();
+              onOpenPracticeArena();
+            }}
+            className="h-8 rounded-md bg-white/[0.04] hover:bg-rose-500/15 border border-white/10 hover:border-rose-400/40 px-2.5 text-[11px] font-pixel text-rose-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             title="Solo Weapon Practice & Sparring (0 network usage)"
+            aria-label="Practice Arena"
           >
-            <IconSwords className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">ARENA</span>
+            <IconSwords className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+            <span className="hidden md:inline">ARENA</span>
           </button>
         )}
 
         {hasClaimedDesk && (
           <button
             type="button"
-            onClick={onOpenDeskEditor}
-            className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#f5c84c]/40 rounded-md px-2 py-1.5 text-xs font-pixel text-[#f5c84c] flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            onClick={() => {
+              closeAllMenus();
+              onOpenDeskEditor();
+            }}
+            className="h-8 rounded-md bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/40 px-2.5 text-[11px] font-pixel text-amber-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             title="Customize My Desk"
+            aria-label="Customize My Desk"
           >
             <IconDesk className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden xl:inline">
-              <span className="hidden 2xl:inline">MY </span>DESK
-            </span>
+            <span className="hidden lg:inline">DESK</span>
           </button>
-        )}
-
-        {isAdmin && (
-          <>
-            <button
-              type="button"
-              onClick={onToggleAdminEditor}
-              className={`border rounded-md px-2 py-1.5 text-xs font-pixel flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                adminEditMode
-                  ? 'bg-[#f5c84c] text-[#1a1405] border-amber-300 font-bold'
-                  : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-200'
-              }`}
-              title={adminEditMode ? 'Close Map Editor' : 'Open Map Editor'}
-            >
-              <IconEdit className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden xl:inline">
-                {adminEditMode ? (
-                  <>
-                    <span className="hidden 2xl:inline">MAP EDITOR </span>ON
-                  </>
-                ) : (
-                  <>
-                    <span className="hidden 2xl:inline">MAP </span>EDIT
-                  </>
-                )}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenRoleManager}
-              className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1 whitespace-nowrap cursor-pointer"
-              title="Roles & Access Control"
-            >
-              <IconShield className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span className="hidden xl:inline">ROLES</span>
-            </button>
-          </>
         )}
       </div>
 
-      {/* Right Dock: Focus, Ambient, Minimap, Demo Role, Respawn, Lo-fi, Lighting, Sound, Chat */}
-      <div className="flex items-center gap-1 shrink-0">
+      {/* Right Dock: Focus, Map, Mute, More, Divider + Chat CTA (5 items total) */}
+      <div className="flex items-center gap-1.5 shrink-0">
         {onTogglePomodoro && (
           <button
             type="button"
-            onClick={onTogglePomodoro}
-            className={`border rounded-md px-2 py-1.5 text-xs font-pixel flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+            onClick={() => {
+              closeAllMenus();
+              onTogglePomodoro();
+            }}
+            className={`h-8 border rounded-md px-2.5 text-[11px] font-pixel flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
               pomodoroRunning
                 ? pomodoroPhase === 'break'
-                  ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200'
-                  : 'bg-amber-500/20 border-amber-400/70 text-amber-200'
+                  ? 'bg-emerald-400/15 border-emerald-400/50 text-emerald-200'
+                  : 'bg-amber-400/15 border-amber-400/50 text-amber-200'
                 : pomodoroLabel
-                ? 'bg-[#1b2638] border-amber-400/40 text-amber-200'
-                : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-200'
+                ? 'bg-amber-400/10 border-amber-400/35 text-amber-200'
+                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-slate-200'
             }`}
             title={
               pomodoroLabel
                 ? `Focus Timer (${pomodoroPhase === 'break' ? 'Break' : 'Focus'} ${pomodoroLabel})`
                 : 'Focus Timer (Pomodoro)'
+            }
+            aria-label={
+              pomodoroLabel
+                ? `Focus Timer: ${pomodoroPhase === 'break' ? 'Break' : 'Focus'} ${pomodoroLabel}`
+                : 'Focus Timer'
             }
           >
             <IconTimer
@@ -345,109 +397,39 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             {pomodoroLabel ? (
               <span className="tabular-nums font-bold text-[11px]">{pomodoroLabel}</span>
             ) : (
-              <span className="hidden lg:inline">FOCUS</span>
+              <span className="hidden md:inline">FOCUS</span>
             )}
-          </button>
-        )}
-
-        {onToggleAmbient && (
-          <button
-            type="button"
-            onClick={onToggleAmbient}
-            className={`border rounded-md px-2 py-1.5 text-xs font-pixel flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
-              ambientActive
-                ? 'bg-sky-500/20 border-sky-400/70 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.28)]'
-                : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-300'
-            }`}
-            title="Ambient Soundscape Mixer"
-          >
-            <IconRain className={`w-3.5 h-3.5 shrink-0 ${ambientActive ? 'text-sky-300' : ''}`} />
-            <span className="hidden 2xl:inline">AMBIENT</span>
           </button>
         )}
 
         {onToggleMinimap && (
           <button
             type="button"
-            onClick={onToggleMinimap}
-            className={`border rounded-md px-2 py-1.5 text-xs font-pixel flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+            onClick={() => {
+              closeAllMenus();
+              onToggleMinimap();
+            }}
+            aria-pressed={minimapOpen}
+            aria-label="Toggle Minimap"
+            className={`h-8 border rounded-md px-2.5 text-[11px] font-pixel flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
               minimapOpen
-                ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-300'
+                ? 'bg-sky-400/15 border-sky-400/50 text-sky-200'
+                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-slate-200'
             }`}
             title="Toggle Minimap (M)"
           >
             <IconMap className={`w-3.5 h-3.5 shrink-0 ${minimapOpen ? 'text-sky-300' : ''}`} />
-            <span className="hidden lg:inline">MAP</span>
-            <span
-              className={`hidden 2xl:inline text-[9px] px-1 rounded border leading-tight ${
-                minimapOpen
-                  ? 'border-sky-400/40 text-sky-200/90 bg-sky-950/40'
-                  : 'border-slate-600/70 text-slate-400 bg-slate-900/60'
-              }`}
-            >
-              M
-            </span>
+            <span className="hidden md:inline">MAP</span>
           </button>
         )}
-
-        {demoMode && onToggleDemoRole && (
-          <button
-            type="button"
-            onClick={onToggleDemoRole}
-            className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-[10px] font-pixel text-slate-300 whitespace-nowrap cursor-pointer"
-            title="Cycle Demo Role (Owner / Admin / Member) to test permissions"
-          >
-            <span className="hidden 2xl:inline">ROLE: </span>
-            {userRole.toUpperCase()}
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={onRespawn}
-          className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1 whitespace-nowrap cursor-pointer"
-          title="Respawn at office spawn point (unstuck)"
-        >
-          <IconRespawn className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-          <span className="hidden 2xl:inline">RESPAWN</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenJukebox}
-          className={`border rounded-md px-2 py-1.5 text-xs font-pixel flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-            jukeboxPlaying
-              ? 'bg-pink-500/20 border-pink-500/50 text-pink-300'
-              : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-300'
-          }`}
-          title="Lo-fi Jukebox"
-        >
-          <IconMusic className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden 2xl:inline">{jukeboxPlaying ? 'PLAYING' : 'LO-FI'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onCycleLighting}
-          className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md px-2 py-1.5 text-xs font-pixel text-slate-200 flex items-center gap-1 whitespace-nowrap cursor-pointer"
-          title={`Toggle Day / Evening / Night lighting (${lighting.toUpperCase()})`}
-        >
-          {lighting === 'day' ? (
-            <IconSun className="w-3.5 h-3.5 text-[#f5c84c] shrink-0" />
-          ) : lighting === 'evening' ? (
-            <IconSunset className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-          ) : (
-            <IconMoon className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
-          )}
-          <span className="hidden 2xl:inline uppercase">{lighting}</span>
-        </button>
 
         <button
           type="button"
           onClick={onToggleMute}
-          className="bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md p-1.5 text-slate-200 cursor-pointer shrink-0"
+          aria-pressed={muted}
+          aria-label={muted ? 'Unmute Sound' : 'Mute Sound'}
           title={muted ? 'Unmute Sound' : 'Mute Sound'}
+          className={`${CONTROL_PILL_BASE} w-8 h-8 flex items-center justify-center shrink-0`}
         >
           {muted ? (
             <IconSoundOff className="w-4 h-4 text-red-400" />
@@ -456,18 +438,263 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           )}
         </button>
 
-        <div className="h-5 w-px bg-[#243247] mx-0.5 shrink-0" />
+        <div className="relative" ref={moreRef}>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showMoreMenu;
+              setShowMoreMenu(next);
+              setShowStatusMenu(false);
+              setShowEmotes(false);
+              if (next) onClosePopovers?.();
+            }}
+            aria-haspopup="menu"
+            aria-expanded={showMoreMenu}
+            aria-label="More controls"
+            title="Audio, world & admin controls"
+            className={`${CONTROL_PILL_BASE} px-2.5 text-[11px] font-pixel flex items-center gap-1.5 ${
+              showMoreMenu
+                ? 'bg-white/[0.1] border-white/25 text-white'
+                : 'text-slate-200'
+            }`}
+          >
+            <span>MORE</span>
+            {moreHasActiveIndicator && (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                aria-hidden="true"
+              />
+            )}
+            <span
+              className={`text-[9px] text-slate-400 leading-none transition-transform ${
+                showMoreMenu ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            >
+              ▾
+            </span>
+          </button>
+
+          {showMoreMenu && (
+            <div
+              role="menu"
+              aria-label="More controls"
+              className={`absolute bottom-12 right-0 w-60 ${POPOVER_SURFACE} p-2 space-y-2 z-50`}
+            >
+              {/* Audio Section */}
+              <div className="space-y-0.5">
+                <div className="px-2 pt-0.5 pb-1 text-[10px] font-pixel text-slate-400 tracking-wide">
+                  AUDIO
+                </div>
+
+                {onToggleAmbient && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onToggleAmbient();
+                      setShowMoreMenu(false);
+                    }}
+                    title="Ambient Soundscape Mixer"
+                    className={MENU_ROW_BASE}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <IconRain
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          ambientActive ? 'text-sky-300' : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">Ambient Mixer</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      {ambientActive && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-sky-400"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span
+                        className={`font-pixel text-[9px] ${
+                          ambientActive ? 'text-sky-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {ambientActive ? 'ON' : 'OPEN'}
+                      </span>
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onOpenJukebox();
+                    setShowMoreMenu(false);
+                  }}
+                  title="Lo-fi Jukebox"
+                  className={MENU_ROW_BASE}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <IconMusic
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        jukeboxPlaying ? 'text-pink-300' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">Lo-fi Jukebox</span>
+                  </span>
+                  <span
+                    className={`font-pixel text-[9px] shrink-0 ${
+                      jukeboxPlaying ? 'text-pink-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {jukeboxPlaying ? 'PLAYING' : 'OPEN'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="h-px bg-white/10" />
+
+              {/* World Section */}
+              <div className="space-y-0.5">
+                <div className="px-2 pt-0.5 pb-1 text-[10px] font-pixel text-slate-400 tracking-wide">
+                  WORLD
+                </div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={onCycleLighting}
+                  title={`Toggle Day / Evening / Night lighting (${lighting.toUpperCase()})`}
+                  className={MENU_ROW_BASE}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    {lighting === 'day' ? (
+                      <IconSun className="w-3.5 h-3.5 text-[#f5c84c] shrink-0" />
+                    ) : lighting === 'evening' ? (
+                      <IconSunset className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                    ) : (
+                      <IconMoon className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                    )}
+                    <span className="truncate">Lighting</span>
+                  </span>
+                  <span className="font-pixel text-[9px] text-slate-300 shrink-0">
+                    {lightingLabel}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onRespawn();
+                    setShowMoreMenu(false);
+                  }}
+                  title="Respawn at office spawn point (unstuck)"
+                  className={MENU_ROW_BASE}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <IconRespawn className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    <span className="truncate">Respawn at Spawn</span>
+                  </span>
+                </button>
+              </div>
+
+              {/* Admin / Demo Section */}
+              {hasAdminOrDemoSection && (
+                <>
+                  <div className="h-px bg-white/10" />
+                  <div className="space-y-0.5">
+                    <div className="px-2 pt-0.5 pb-1 text-[10px] font-pixel text-slate-400 tracking-wide">
+                      ADMIN / DEMO
+                    </div>
+
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onToggleAdminEditor();
+                            setShowMoreMenu(false);
+                          }}
+                          title={adminEditMode ? 'Close Map Editor' : 'Open Map Editor'}
+                          className={`${MENU_ROW_BASE} ${
+                            adminEditMode
+                              ? 'bg-amber-400/15 border border-amber-400/50 text-amber-200 hover:bg-amber-400/20'
+                              : ''
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <IconEdit
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                adminEditMode ? 'text-amber-300' : 'text-slate-400'
+                              }`}
+                            />
+                            <span className="truncate">Map Editor</span>
+                          </span>
+                          <span
+                            className={`font-pixel text-[9px] shrink-0 ${
+                              adminEditMode ? 'text-amber-200' : 'text-slate-500'
+                            }`}
+                          >
+                            {adminEditMode ? 'OPEN' : 'OFF'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onOpenRoleManager();
+                            setShowMoreMenu(false);
+                          }}
+                          title="Roles & Access Control"
+                          className={MENU_ROW_BASE}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <IconShield className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                            <span className="truncate">Roles & Access</span>
+                          </span>
+                        </button>
+                      </>
+                    )}
+
+                    {demoMode && onToggleDemoRole && (
+                      <div className="pt-1 px-1">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={onToggleDemoRole}
+                          title="Cycle Demo Role (Owner / Admin / Member) to test permissions"
+                          className="w-full h-7 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-[10px] font-pixel text-slate-300 flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          ROLE: {userRole.toUpperCase()}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="h-5 w-px bg-white/10 mx-0.5 shrink-0" />
 
         <button
           type="button"
-          onClick={onOpenChat}
-          className="bg-[#f5c84c] hover:bg-amber-300 text-[#1a1405] font-pixel font-bold text-xs px-2.5 py-1.5 rounded-md flex items-center gap-1.5 shadow whitespace-nowrap cursor-pointer"
+          onClick={() => {
+            closeAllMenus();
+            onOpenChat();
+          }}
+          className="h-8 bg-[#f5c84c] hover:bg-amber-300 text-[#1a1405] font-pixel font-bold text-[11px] px-3 rounded-md flex items-center gap-1.5 shadow whitespace-nowrap cursor-pointer transition-colors"
           title="Open Team Chat"
+          aria-label={unreadChat > 0 ? `Open Team Chat (${unreadChat} unread)` : 'Open Team Chat'}
         >
           <IconChat className="w-3.5 h-3.5 shrink-0" />
           <span>CHAT</span>
           {unreadChat > 0 && (
-            <span className="bg-[#0d1422] text-[#f5c84c] px-1.5 py-0.5 rounded-full text-[9px] leading-none">
+            <span className="bg-[#0b1220] text-[#f5c84c] px-1.5 py-0.5 rounded-full text-[9px] leading-none tabular-nums">
               {unreadChat}
             </span>
           )}

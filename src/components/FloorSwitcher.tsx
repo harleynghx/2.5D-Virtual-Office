@@ -7,6 +7,7 @@ export interface FloorSwitcherProps {
   floorCounts: Record<string, number>;
   myDeskFloorId: string | null;
   onSelectFloor: (floorId: string) => void;
+  minimapOpen?: boolean;
 }
 
 export interface ElevatorModalProps {
@@ -63,6 +64,7 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
   floorCounts,
   myDeskFloorId,
   onSelectFloor,
+  minimapOpen = false,
 }) => {
   if (floors.length <= 1) return null;
 
@@ -70,7 +72,9 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
 
   return (
     <div
-      className="absolute bottom-4 left-4 z-20 flex items-center gap-1.5 bg-[#0d1422]/92 border border-[#243247] rounded-lg shadow-xl px-1.5 py-1 backdrop-blur-sm max-w-[calc(100%-5rem)]"
+      className={`absolute bottom-4 left-4 z-20 flex items-center gap-1.5 bg-[#0b1220]/85 border border-white/10 rounded-lg shadow-xl px-1.5 py-1 backdrop-blur-md ${
+        minimapOpen ? 'max-w-[calc(100%-17rem)]' : 'max-w-[calc(100%-5rem)]'
+      }`}
       role="navigation"
       aria-label="Floor switcher"
     >
@@ -90,10 +94,10 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
               title={`${floor.shortLabel} · ${floor.name} (${count} online)${
                 hasMyDesk ? ' • Your desk' : ''
               }`}
-              className={`relative px-2 py-1 rounded border font-pixel text-[11px] flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+              className={`relative px-2 py-1 rounded-md border font-pixel text-[11px] flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                 active
                   ? 'bg-[#f5c84c] border-amber-200 text-[#1a1405] font-bold shadow-[0_0_12px_rgba(245,200,76,0.28)]'
-                  : 'bg-[#131c2c] border-[#243247] text-slate-200 hover:bg-[#1b2638] hover:border-[#5b6f8c]'
+                  : 'bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.08] hover:border-white/20'
               }`}
             >
               <span>{floor.shortLabel}</span>
@@ -102,7 +106,7 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
                   className={`px-1 py-0.2 rounded-full text-[9px] font-mono leading-tight ${
                     active
                       ? 'bg-[#1a1405]/20 text-[#1a1405] font-bold'
-                      : 'bg-[#070b13] text-slate-300 border border-[#243247]'
+                      : 'bg-white/[0.06] text-slate-300 border border-white/10'
                   }`}
                 >
                   {count}
@@ -113,7 +117,7 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
                   className={`absolute -top-1 -right-1 w-2 h-2 rounded-full border ${
                     active
                       ? 'bg-amber-100 border-[#1a1405]'
-                      : 'bg-[#f5c84c] border-[#0d1422]'
+                      : 'bg-[#f5c84c] border-[#0b1220]'
                   }`}
                   title="Your desk is on this floor"
                 />
@@ -123,12 +127,12 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
         })}
       </div>
 
-      <div className="hidden sm:flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-[#243247] min-w-0">
-        <span className="font-pixel text-[10px] text-amber-200 truncate max-w-[148px]">
+      <div className="hidden xl:flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-white/10 min-w-0">
+        <span className="font-pixel text-[10px] text-amber-200 whitespace-nowrap truncate max-w-[168px]">
           {activeFloor.name}
         </span>
         <span
-          className="text-[9px] font-mono text-slate-400 bg-[#070b13] border border-[#243247] rounded px-1 py-0.5 shrink-0"
+          className="text-[9px] font-mono text-slate-400 bg-white/[0.04] border border-white/10 rounded px-1 py-0.5 shrink-0"
           title="Switch floors with [ and ]"
         >
           [ / ]

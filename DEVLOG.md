@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Minimalist dark-glass UI overhaul and deep codebase bug sweep
+2026-12-27 15:48 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Redesigned the HUD with a cohesive minimalist dark-glass theme: grouped `BottomToolbar` into 5 left + 5 right controls with a `MORE ▾` menu (`Audio`, `World`, `Admin / Demo`), replaced the wrapping top control hint with a collapsible `?` shortcut chip, consolidated top-center banners into one non-overlapping stack, and moved the `Following` pill clear of banners.
+  - Cleaned up `RightSidebar` so `"VIRTUAL OFFICE"` stays on one line with an icon-only Patch Notes button and added the missing `DND` filter pill (`Work`/`Idle`/`Meet`/`Break`/`DND`); added responsive `FloorSwitcher` width caps (`hidden xl:flex` subtitle + safe truncation) so it never collides with `OfficeMinimap` at `1024px–1280px`.
+  - Fixed high-priority runtime bugs across `App.tsx`, `OfficeCanvas.tsx`, `DuelArena.tsx`, and `MapEditorStudio.tsx`: guarded `restoreSession` so Local Demo reload persistence works and errors never freeze boot, prevented duel invite/response hijack and incomplete sign-out teardown, added `e.repeat` and hitstop bot guards, moved live duel KO authority to the defender, blocked edits during Map Editor save, restored `Escape` mid-drag state, gated 2.5D preview shortcuts, and prevented editor rotations from overwriting main office camera prefs.
+  - Hardened backend parity and stability: removed duplicate timer cleanup in `supabaseBackend.connect()`, added backup/restore rollback safety to `claimDesk()`, cleared `lastKnownPeers` on connect/disconnect, added `.catch()` guards on transport calls, synced `localDemoBackend` floor limits and peer updates, and switched `WhiteboardModal` fallback IDs to valid RFC4122 v4 UUIDs.
+- **Supabase SQL touched:** None
+
 ### Upgrade arcade mini-games and add procedural atmosphere & art juice
 2026-12-27 15:18 · `aryan-dev` · **Aryan**
 

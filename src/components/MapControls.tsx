@@ -37,7 +37,7 @@ export const MapControls: React.FC<MapControlsProps> = ({
 
   return (
     <div
-      className="absolute bottom-4 right-4 z-20 flex flex-col items-center bg-[#0d1422]/92 border border-[#243247] rounded-lg shadow-xl p-1 gap-1 backdrop-blur-sm"
+      className="absolute bottom-4 right-4 z-20 flex flex-col items-center bg-[#0b1220]/85 border border-white/10 rounded-lg shadow-xl p-1 gap-1 backdrop-blur-md"
       role="toolbar"
       aria-label="Map controls"
     >
@@ -45,7 +45,7 @@ export const MapControls: React.FC<MapControlsProps> = ({
         type="button"
         onClick={onZoomIn}
         disabled={zoomIndex >= ZOOM_STEPS.length - 1}
-        className="w-8 h-8 rounded hover:bg-[#1b2638] disabled:opacity-35 text-slate-200 font-pixel text-sm flex items-center justify-center cursor-pointer"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 font-pixel text-sm flex items-center justify-center cursor-pointer transition"
         title="Zoom in (+)"
       >
         +
@@ -57,18 +57,18 @@ export const MapControls: React.FC<MapControlsProps> = ({
         type="button"
         onClick={onZoomOut}
         disabled={zoomIndex <= 0}
-        className="w-8 h-8 rounded hover:bg-[#1b2638] disabled:opacity-35 text-slate-200 font-pixel text-sm flex items-center justify-center cursor-pointer"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 font-pixel text-sm flex items-center justify-center cursor-pointer transition"
         title="Zoom out (-)"
       >
         -
       </button>
 
-      <div className="w-6 h-px bg-[#243247] my-0.5" />
+      <div className="w-6 h-px bg-white/10 my-0.5" />
 
       <button
         type="button"
         onClick={onFitOffice}
-        className="w-8 h-8 rounded hover:bg-[#1b2638] text-slate-200 flex items-center justify-center cursor-pointer"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] text-slate-200 flex items-center justify-center cursor-pointer transition"
         title="Fit whole office (0)"
       >
         <IconFit className="w-4 h-4" />
@@ -76,19 +76,19 @@ export const MapControls: React.FC<MapControlsProps> = ({
       <button
         type="button"
         onClick={onRecenter}
-        className="w-8 h-8 rounded hover:bg-[#1b2638] text-slate-200 flex items-center justify-center cursor-pointer"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] text-slate-200 flex items-center justify-center cursor-pointer transition"
         title="Center on my avatar"
       >
         <IconTarget className="w-4 h-4 text-sky-300" />
       </button>
 
-      <div className="w-6 h-px bg-[#243247] my-0.5" />
+      <div className="w-6 h-px bg-white/10 my-0.5" />
 
       <button
         type="button"
         onClick={onRotateLeft}
         disabled={adminEditMode}
-        className="w-8 h-8 rounded hover:bg-[#1b2638] disabled:opacity-35 text-slate-200 flex items-center justify-center cursor-pointer"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 flex items-center justify-center cursor-pointer transition"
         title={adminEditMode ? 'Exit Edit Mode to rotate view' : 'Turn office left (Q)'}
       >
         <IconTurnLeft className="w-4 h-4" />
@@ -97,7 +97,7 @@ export const MapControls: React.FC<MapControlsProps> = ({
         type="button"
         onClick={onRotateRight}
         disabled={adminEditMode}
-        className="w-8 h-8 rounded hover:bg-[#1b2638] disabled:opacity-35 text-slate-200 flex items-center justify-center cursor-pointer"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 flex items-center justify-center cursor-pointer transition"
         title={adminEditMode ? 'Exit Edit Mode to rotate view' : 'Turn office right (R)'}
       >
         <IconTurnRight className="w-4 h-4" />
@@ -109,7 +109,7 @@ export const MapControls: React.FC<MapControlsProps> = ({
         className={`w-8 h-8 rounded flex items-center justify-center cursor-pointer transition ${
           is25D
             ? 'bg-[#f5c84c] text-[#1a1405] font-bold'
-            : 'hover:bg-[#1b2638] text-slate-300'
+            : 'hover:bg-white/[0.08] text-slate-300'
         } disabled:opacity-35`}
         title={
           adminEditMode

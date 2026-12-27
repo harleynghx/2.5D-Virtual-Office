@@ -1,4 +1,5 @@
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
+import { MAX_FLOORS, MAX_TOTAL_TILES } from '../engine/floorUtils';
 import {
   COMPANION_PET_META,
   DEFAULT_AVATAR_CONFIG,
@@ -527,6 +528,7 @@ export class LocalDemoBackend implements OfficeBackend {
     }
     this.lanRelayActive = false;
     this.peers.clear();
+    this.localPresence = null;
   }
 
   async disconnect(): Promise<void> {
@@ -657,9 +659,18 @@ export class LocalDemoBackend implements OfficeBackend {
         );
         break;
       }
-      case 'emote':
+      case 'emote': {
+        const peer = this.peers.get(msg.payload.userId);
+        if (peer) {
+          this.peers.set(msg.payload.userId, {
+            ...peer,
+            activeEmote: msg.payload.emote,
+            lastSeen: Date.now(),
+          });
+        }
         this.handlers.onEmote?.(msg.payload);
         break;
+      }
       case 'wb_batch':
         this.handlers.onWhiteboardBatch?.(msg.payload);
         break;
@@ -742,13 +753,41 @@ export class LocalDemoBackend implements OfficeBackend {
       case 'attack':
         this.handlers.onAttack?.(msg.payload);
         break;
-      case 'damage':
+      case 'damage': {
         // Duel damage packets carry duelId and must never mutate office PresenceState
+        if (msg.payload.targetId && !msg.payload.duelId) {
+          const peer = this.peers.get(msg.payload.targetId);
+          if (peer) {
+            this.peers.set(msg.payload.targetId, {
+              ...peer,
+              hp: msg.payload.newHp,
+              isDead: msg.payload.killed,
+              lastSeen: Date.now(),
+            });
+          }
+        }
         this.handlers.onDamage?.(msg.payload);
         break;
-      case 'respawn':
+      }
+      case 'respawn': {
+        // Duel respawn packets carry duelId and must never mutate office PresenceState
+        if (msg.payload.userId && !msg.payload.duelId) {
+          const peer = this.peers.get(msg.payload.userId);
+          if (peer) {
+            this.peers.set(msg.payload.userId, {
+              ...peer,
+              x: msg.payload.x,
+              y: msg.payload.y,
+              hp: msg.payload.hp,
+              maxHp: msg.payload.maxHp,
+              isDead: false,
+              lastSeen: Date.now(),
+            });
+          }
+        }
         this.handlers.onRespawn?.(msg.payload);
         break;
+      }
       case 'duel_invite':
         this.handlers.onDuelInvite?.(msg.payload);
         break;
@@ -879,6 +918,18 @@ export class LocalDemoBackend implements OfficeBackend {
   async saveLayout(layout: OfficeLayout): Promise<void> {
     if (!this.profile || !isAdminRole(this.profile.role)) {
       throw new Error('Only admins can save the global office layout');
+    }
+    const floorsList = layout.floors && layout.floors.length > 0 ? layout.floors : [layout];
+    if (floorsList.length > MAX_FLOORS) {
+      throw new Error(
+        `Cannot save layout: floor count (${floorsList.length}) exceeds maximum of ${MAX_FLOORS}.`
+      );
+    }
+    const totalTiles = floorsList.reduce((sum, f) => sum + f.width * f.height, 0);
+    if (totalTiles > MAX_TOTAL_TILES) {
+      throw new Error(
+        `Cannot save layout: total tile count (${totalTiles.toLocaleString()}) exceeds maximum of ${MAX_TOTAL_TILES.toLocaleString()}.`
+      );
     }
     writeJson(LAYOUT_KEY, layout);
     this.post({ kind: 'layout', senderId: this.profile.id, layout });

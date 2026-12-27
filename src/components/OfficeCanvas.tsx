@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import { FURNITURE_SPECS, getRotatedFootprint } from '../data/defaultOffice';
 import {
@@ -305,6 +305,30 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const lastFollowPathAtRef = useRef(0);
   const lastFollowGoalRef = useRef<{ tx: number; ty: number } | null>(null);
   const followBackoffUntilRef = useRef(0);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (adminEditMode || paused) setShortcutsOpen(false);
+  }, [adminEditMode, paused]);
+
+  useEffect(() => {
+    if (!shortcutsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShortcutsOpen(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (shortcutsRef.current && !shortcutsRef.current.contains(e.target as Node)) {
+        setShortcutsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [shortcutsOpen]);
 
   useEffect(() => {
     lastFollowPathAtRef.current = 0;
@@ -374,6 +398,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     lastVelVectorRef.current = { vx: 0, vy: 0 };
     lastFollowPathAtRef.current = 0;
     lastFollowGoalRef.current = null;
+    followBackoffUntilRef.current = 0;
 
     const me = localSimRef.current;
     const maxX = Math.max(48, (effectiveLayout.width - 1.5) * TILE_SIZE);
@@ -693,6 +718,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         r.targetX = null;
         r.targetY = null;
         r.sittingChairId = null;
+        if (r.activeEmote === 'dance') {
+          r.activeEmote = null;
+          r.emoteExpiresAt = null;
+        }
         r.path = findPath(
           propsRef.current.layout,
           start.tx,
@@ -911,17 +940,23 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     }
   }, [paused]);
 
-  // Clear held keys when modals/overlays suppress office keyboard input
+  // Clear held keys and click-to-walk path when modals/overlays suppress office keyboard input
   useEffect(() => {
     if (!inputDisabled) return;
     const hadKeys = keysDownRef.current.size > 0;
+    const me = localSimRef.current;
+    const hadPath = me.path.length > 0 || me.isMoving;
     keysDownRef.current.clear();
+    pendingInteractRef.current = null;
+    walkMarkerRef.current = null;
     const wasMovingByKeys =
       hadKeys ||
+      hadPath ||
       Math.abs(lastVelVectorRef.current.vx) > 1e-4 ||
       Math.abs(lastVelVectorRef.current.vy) > 1e-4;
     lastVelVectorRef.current = { vx: 0, vy: 0 };
-    const me = localSimRef.current;
+    me.path = [];
+    me.isMoving = false;
     me.vx = 0;
     me.vy = 0;
     if (wasMovingByKeys && !propsRef.current.paused) {
@@ -2282,15 +2317,72 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           adminEditMode && adminTool.kind === 'move' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         }`}
       />
-      <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 bg-[#0d1422]/88 border border-[#243247] rounded-full px-3.5 py-1 text-[11px] text-slate-300 hidden md:flex items-center gap-3">
-        <span>WASD / Click to Walk</span>
-        <span className="text-slate-600">•</span>
-        <span>Q/R Turn • V 2D/2.5D</span>
-        <span className="text-slate-600">•</span>
-        <span>E / Click Props</span>
-        <span className="text-slate-600">•</span>
-        <span>Click Player to Duel</span>
-      </div>
+      {!adminEditMode && !paused && (
+        <div ref={shortcutsRef} className="absolute top-3 left-3 z-20">
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen((open) => !open)}
+            aria-expanded={shortcutsOpen}
+            title="Controls & shortcuts"
+            className={`w-8 h-8 rounded-full backdrop-blur-md border text-xs font-pixel flex items-center justify-center cursor-pointer transition-colors ${
+              shortcutsOpen
+                ? 'bg-[#0b1220]/95 border-amber-400/50 text-amber-200'
+                : 'bg-[#0b1220]/85 border-white/10 hover:border-white/25 text-slate-300'
+            }`}
+          >
+            ?
+          </button>
+          {shortcutsOpen && (
+            <div className="mt-2 w-60 bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl p-3 shadow-2xl text-[11px]">
+              <div className="font-pixel text-[10px] text-amber-300 tracking-wide mb-2">
+                CONTROLS &amp; SHORTCUTS
+              </div>
+              <div className="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-1.5 items-center text-slate-300">
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  WASD / ↑↓←→
+                </kbd>
+                <span>Walk / click floor</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  Q / R
+                </kbd>
+                <span>Rotate view</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  V
+                </kbd>
+                <span>2D / 2.5D</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  E / Click
+                </kbd>
+                <span>Interact prop</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  Click Player
+                </kbd>
+                <span>Duel challenge</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  [ / ]
+                </kbd>
+                <span>Switch floor</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  M
+                </kbd>
+                <span>Minimap</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  0
+                </kbd>
+                <span>Fit office</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  1–7
+                </kbd>
+                <span>Emotes</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
+                  /
+                </kbd>
+                <span>Find teammate</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       <MapControls
         zoomIndex={zoomIndex}
         viewMode={viewMode}

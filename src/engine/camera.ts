@@ -126,12 +126,14 @@ export function stepCamera(cam: CameraState, forceFlat: boolean, dtMs: number): 
   return moving;
 }
 
-export function rotateCamera(cam: CameraState, steps: number): void {
+export function rotateCamera(cam: CameraState, steps: number, persist = true): void {
   cam.viewMode = '2.5d';
   const stepRad = Math.PI / 4; // 45 degrees
   const snapped = Math.round(cam.yawTarget / stepRad) * stepRad;
   cam.yawTarget = wrapAngle(snapped + steps * stepRad);
-  saveViewPrefs(cam);
+  if (persist) {
+    saveViewPrefs(cam);
+  }
 }
 
 export function toggleViewMode(cam: CameraState): ViewMode {

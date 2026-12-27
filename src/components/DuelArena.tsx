@@ -606,6 +606,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   }));
 
   const callbacksRef = useRef({
+    isHost,
+    localPlayer,
+    opponent,
     practiceMode,
     onBroadcastVel,
     onBroadcastAttack,
@@ -616,6 +619,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     onExit,
   });
   callbacksRef.current = {
+    isHost,
+    localPlayer,
+    opponent,
     practiceMode,
     onBroadcastVel,
     onBroadcastAttack,
@@ -817,7 +823,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   ) => {
     if (endedRef.current) return;
     endedRef.current = true;
-    const won = winnerId === localPlayer.userId;
+    const won = winnerId === callbacksRef.current.localPlayer.userId;
     setDuelResult({ won, reason });
     triggerPetCheer(won ? 'me' : 'opp', 'victory', Number.POSITIVE_INFINITY, '#fde047');
     triggerPetCheer(won ? 'opp' : 'me', 'defeat', Number.POSITIVE_INFINITY);
@@ -834,30 +840,31 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
 
   const resetPracticeMatch = () => {
     const now = performance.now();
-    const mySpawnX = isHost ? 120 : ARENA_W - 120;
-    const oppSpawnX = isHost ? ARENA_W - 120 : 120;
+    const { isHost: curIsHost, localPlayer: curLocal, opponent: curOpp } = callbacksRef.current;
+    const mySpawnX = curIsHost ? 120 : ARENA_W - 120;
+    const oppSpawnX = curIsHost ? ARENA_W - 120 : 120;
     const me = meRef.current;
     const opp = oppRef.current;
     if (me) {
       const keptAvatar = me.avatar;
       meRef.current = makeArenaFighter(
-        { ...localPlayer, avatar: keptAvatar },
+        { ...curLocal, avatar: keptAvatar },
         mySpawnX,
         ARENA_H / 2,
-        isHost ? 'right' : 'left',
+        curIsHost ? 'right' : 'left',
         now
       );
       myCombatRef.current = makeFighterCombatState(keptAvatar);
     }
     if (opp) {
       oppRef.current = makeArenaFighter(
-        opponent,
+        curOpp,
         oppSpawnX,
         ARENA_H / 2,
-        isHost ? 'left' : 'right',
+        curIsHost ? 'left' : 'right',
         now
       );
-      oppCombatRef.current = makeFighterCombatState(opponent.avatar);
+      oppCombatRef.current = makeFighterCombatState(curOpp.avatar);
     }
     slashesRef.current = [];
     projectilesRef.current = [];
@@ -1073,7 +1080,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     const knockbackX = Math.cos(angle) * weapon.knockback;
     const knockbackY = Math.sin(angle) * weapon.knockback;
 
-    opp.hp = nextHp;
+    opp.hp = callbacksRef.current.practiceMode ? nextHp : Math.max(1, nextHp);
     opp.lastDamagedAt = now;
     opp.isRegenerating = false;
     opp.hitFlashUntil = now + HIT_FLASH_DURATION_MS;
@@ -1126,9 +1133,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       });
     }
 
-    if (killed) {
+    if (killed && callbacksRef.current.practiceMode) {
       opp.isDead = true;
-      finishDuel(me.userId, 'ko', !callbacksRef.current.practiceMode);
+      finishDuel(me.userId, 'ko', false);
     }
   };
 
@@ -1293,7 +1300,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         }
       },
       applyRemoteAttack: (payload) => {
-        if (callbacksRef.current.practiceMode || payload.duelId !== duelId) return;
+        if (callbacksRef.current.practiceMode || payload.duelId !== duelId || endedRef.current)
+          return;
         const opp = oppRef.current;
         const oppCombat = oppCombatRef.current;
         if (!opp || payload.attackerId !== opp.userId) return;
@@ -1384,6 +1392,17 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       },
       applyDuelEnd: (payload) => {
         if (callbacksRef.current.practiceMode || payload.duelId !== duelId) return;
+        if (payload.reason === 'ko') {
+          const opp = oppRef.current;
+          const me = meRef.current;
+          if (opp && payload.winnerId !== opp.userId) {
+            opp.hp = 0;
+            opp.isDead = true;
+          } else if (me && payload.winnerId !== me.userId) {
+            me.hp = 0;
+            me.isDead = true;
+          }
+        }
         finishDuel(payload.winnerId, payload.reason, false);
       },
       applyHealthPackSpawn: (payload) => {
@@ -1398,7 +1417,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         });
       },
       applyHealthPackPickup: (payload) => {
-        if (callbacksRef.current.practiceMode || payload.duelId !== duelId) return;
+        if (callbacksRef.current.practiceMode || payload.duelId !== duelId || endedRef.current)
+          return;
         const dedupeKey = `${payload.id}:${payload.playerId}`;
         if (processedPickupsRef.current.has(dedupeKey)) return;
         processedPickupsRef.current.add(dedupeKey);
@@ -1425,15 +1445,17 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
+        if (e.repeat) return;
         if (endedRef.current || callbacksRef.current.practiceMode) {
           callbacksRef.current.onExit();
         } else {
-          finishDuel(opponent.userId, 'forfeit', true);
+          finishDuel(callbacksRef.current.opponent.userId, 'forfeit', true);
         }
         return;
       }
       if (endedRef.current && (e.code === 'Space' || e.code === 'Enter')) {
         e.preventDefault();
+        if (e.repeat) return;
         if (callbacksRef.current.practiceMode) {
           resetPracticeMatch();
         } else {
@@ -1576,7 +1598,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       now: number
     ) => {
       const botState = botStateRef.current;
-      if (endedRef.current || bot.isDead || target.isDead) {
+      if (endedRef.current || bot.isDead || target.isDead || dt <= 0) {
         stepFighter(bot, botCombat, 0, 0, dt, now);
         return;
       }

@@ -558,13 +558,13 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
 
   return (
     <div
-      className="absolute bottom-4 right-[66px] z-20 w-[184px] bg-[#0d1422]/92 border border-[#243247] rounded-lg shadow-xl backdrop-blur-sm overflow-hidden select-none"
+      className="hidden sm:block absolute bottom-4 right-[66px] z-20 w-[184px] bg-[#0b1220]/85 border border-white/10 rounded-lg shadow-xl backdrop-blur-md overflow-hidden select-none"
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       aria-label="Office minimap"
     >
       {/* Header strip */}
-      <div className="px-2 py-1 border-b border-[#243247] bg-[#131c2c]/90 flex items-center justify-between gap-1">
+      <div className="px-2 py-1 border-b border-white/10 bg-white/[0.04] flex items-center justify-between gap-1">
         <span className="font-pixel text-[9px] text-[#f5c84c] tracking-wide truncate">
           MAP · {resolvedLabel}
         </span>
@@ -577,7 +577,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
                 e.stopPropagation();
                 onClose();
               }}
-              className="w-4 h-4 rounded hover:bg-[#1b2638] text-slate-400 hover:text-white flex items-center justify-center text-xs leading-none cursor-pointer"
+              className="w-4 h-4 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center text-xs leading-none cursor-pointer transition"
               title="Hide minimap (M)"
               aria-label="Hide minimap"
             >
@@ -588,7 +588,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
       </div>
 
       {/* Radar Canvas */}
-      <div className="relative p-1.5 flex items-center justify-center bg-[#070b13]/75">
+      <div className="relative p-1.5 flex items-center justify-center bg-[#070b13]/70">
         <canvas
           ref={canvasRef}
           onClick={handleCanvasClick}
@@ -600,7 +600,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
         />
         {hoverTip && (
           <div
-            className={`pointer-events-none absolute left-1.5 right-1.5 z-10 px-1.5 py-0.5 rounded bg-[#0d1422]/95 border border-[#5b6f8c]/80 shadow-lg flex items-center gap-1.5 text-[9px] font-pixel ${
+            className={`pointer-events-none absolute left-1.5 right-1.5 z-10 px-1.5 py-0.5 rounded bg-[#0b1220]/95 border border-white/15 shadow-lg flex items-center gap-1.5 text-[9px] font-pixel ${
               hoverTip.y > dims.cssH * 0.5 ? 'top-1.5' : 'bottom-1.5'
             }`}
           >
@@ -619,7 +619,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
       </div>
 
       {/* Micro Legend */}
-      <div className="px-2 py-1 border-t border-[#243247]/80 bg-[#0d1422]/90 flex items-center justify-between text-[8px] font-pixel text-slate-400">
+      <div className="px-2 py-1 border-t border-white/10 bg-transparent flex items-center justify-between text-[8px] font-pixel text-slate-400">
         <span className="flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-white ring-1 ring-amber-400 inline-block" />
           YOU

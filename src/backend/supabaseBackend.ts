@@ -326,11 +326,13 @@ export class SupabaseBackend implements OfficeBackend {
       }
       return;
     }
-    void this.channel.send({
-      type: 'broadcast',
-      event,
-      payload,
-    });
+    void this.channel
+      .send({
+        type: 'broadcast',
+        event,
+        payload,
+      })
+      .catch(() => {});
   }
 
   private scheduleReconnect(explicitDelayMs?: number): void {
@@ -1359,6 +1361,7 @@ export class SupabaseBackend implements OfficeBackend {
     this.pendingManualRebuild = false;
     this.clearTimersAndListeners();
     this.activePeers.clear();
+    this.lastKnownPeers.clear();
     this.localSentChatIds.clear();
     this.localSentStrokeIds.clear();
 
@@ -1399,8 +1402,6 @@ export class SupabaseBackend implements OfficeBackend {
       return snap;
     }
 
-    this.clearTimersAndListeners();
-
     // Keep Realtime WebSocket auth token fresh on token refreshes
     const { data: authListener } = this.client.auth.onAuthStateChange(
       (event, session) => {
@@ -1409,7 +1410,7 @@ export class SupabaseBackend implements OfficeBackend {
           session?.access_token &&
           (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')
         ) {
-          void this.client.realtime.setAuth(session.access_token);
+          void this.client.realtime.setAuth(session.access_token).catch(() => {});
         }
       }
     );
@@ -1495,6 +1496,7 @@ export class SupabaseBackend implements OfficeBackend {
 
     this.clearTimersAndListeners();
     this.activePeers.clear();
+    this.lastKnownPeers.clear();
     this.knownCustomDeskIds.clear();
     this.localSentChatIds.clear();
     this.localSentStrokeIds.clear();
@@ -1613,33 +1615,177 @@ export class SupabaseBackend implements OfficeBackend {
       throw new Error(`Desk already claimed by ${existingTarget.owner_name}`);
     }
 
-    // Only release previous desk & insert when claiming a different/unclaimed desk
+    // Only release previous desk & insert when claiming a different/unclaimed desk.
+    // Note: desk_assignments.user_id is UNIQUE and desk_customizations.desk_id uses
+    // ON DELETE CASCADE without ON UPDATE CASCADE. An atomic Postgres RPC would
+    // eliminate the remaining delete-then-insert race window when moving a
+    // desk that already has a saved customization.
     if (!existingTarget) {
+      const throwClaimConflict = async (err: { code?: string; message: string }): Promise<never> => {
+        if (err.code === '23505') {
+          const { data: taken } = await this.client
+            .from('desk_assignments')
+            .select('user_id, owner_name')
+            .eq('desk_id', deskId)
+            .maybeSingle();
+          if (taken && taken.user_id !== userId) {
+            throw new Error(`Desk already claimed by ${taken.owner_name}`);
+          }
+          throw new Error('Could not claim desk due to a concurrent update. Please try again.');
+        }
+        throw new Error(err.message);
+      };
+
       const { data: prevOwn, error: prevErr } = await this.client
         .from('desk_assignments')
-        .select('desk_id')
+        .select('desk_id, user_id, owner_name, claimed_at')
         .eq('user_id', userId);
       if (prevErr) throw new Error(prevErr.message);
 
-      const { error: delErr } = await this.client
-        .from('desk_assignments')
-        .delete()
-        .eq('user_id', userId);
-      if (delErr) throw new Error(delErr.message);
+      const prevRows = prevOwn ?? [];
+      if (prevRows.length === 0) {
+        const { error } = await this.client.from('desk_assignments').insert({
+          desk_id: deskId,
+          user_id: userId,
+          owner_name: ownerName,
+        });
+        if (error) await throwClaimConflict(error);
+      } else {
+        const prevDeskIds = prevRows.map((r) => r.desk_id).filter(Boolean);
+        let { data: prevCustoms, error: customFetchErr } = await this.client
+          .from('desk_customizations')
+          .select('desk_id, owner_id, config, updated_at')
+          .in('desk_id', prevDeskIds);
+        if (customFetchErr) throw new Error(customFetchErr.message);
 
-      for (const row of prevOwn ?? []) {
-        if (row.desk_id && row.desk_id !== deskId) {
-          this.knownCustomDeskIds.delete(row.desk_id);
-          this.handlers.onDeskCustomizationDeleted?.(row.desk_id);
+        let moved = false;
+
+        // When no customization references the old desk, UPDATE moves desk_id
+        // atomically in Postgres so a 23505 conflict leaves the old desk intact.
+        if ((prevCustoms ?? []).length === 0 && prevRows.length === 1) {
+          const prev = prevRows[0];
+          const { data: updatedRows, error: updateErr } = await this.client
+            .from('desk_assignments')
+            .update({
+              desk_id: deskId,
+              owner_name: ownerName,
+              claimed_at: new Date().toISOString(),
+            })
+            .eq('user_id', userId)
+            .eq('desk_id', prev.desk_id)
+            .select('desk_id');
+
+          if (!updateErr) {
+            if (updatedRows && updatedRows.length > 0) {
+              moved = true;
+            } else {
+              // Previous desk was concurrently removed; safe to insert directly
+              const { error: insertErr } = await this.client.from('desk_assignments').insert({
+                desk_id: deskId,
+                user_id: userId,
+                owner_name: ownerName,
+              });
+              if (insertErr) await throwClaimConflict(insertErr);
+              moved = true;
+            }
+          } else if (updateErr.code === '23503') {
+            // A customization row appeared concurrently; re-fetch and fall through to backup/restore
+            const refetch = await this.client
+              .from('desk_customizations')
+              .select('desk_id, owner_id, config, updated_at')
+              .in('desk_id', prevDeskIds);
+            if (refetch.error) throw new Error(refetch.error.message);
+            prevCustoms = refetch.data ?? [];
+          } else {
+            await throwClaimConflict(updateErr);
+          }
+        }
+
+        if (!moved) {
+          const backedUpCustoms = prevCustoms ?? [];
+          const { error: delErr } = await this.client
+            .from('desk_assignments')
+            .delete()
+            .eq('user_id', userId);
+          if (delErr) throw new Error(delErr.message);
+
+          const { error: insertErr } = await this.client.from('desk_assignments').insert({
+            desk_id: deskId,
+            user_id: userId,
+            owner_name: ownerName,
+          });
+
+          if (insertErr) {
+            // Restore previous assignment(s) and cascaded customization(s) on failure
+            const restoredDeskIds = new Set<string>();
+            for (const row of prevRows) {
+              const { error: restoreAssignErr } = await this.client
+                .from('desk_assignments')
+                .insert({
+                  desk_id: row.desk_id,
+                  user_id: row.user_id,
+                  owner_name: row.owner_name,
+                  claimed_at: row.claimed_at,
+                });
+              if (!restoreAssignErr) {
+                restoredDeskIds.add(row.desk_id);
+              }
+            }
+            for (const custom of backedUpCustoms) {
+              if (!restoredDeskIds.has(custom.desk_id)) continue;
+              const { error: restoreCustomErr } = await this.client
+                .from('desk_customizations')
+                .upsert({
+                  desk_id: custom.desk_id,
+                  owner_id: custom.owner_id,
+                  config: custom.config,
+                  updated_at: custom.updated_at,
+                });
+              if (!restoreCustomErr && custom.config) {
+                this.knownCustomDeskIds.add(custom.desk_id);
+                this.handlers.onDeskCustomizationUpdated?.({
+                  ...(custom.config as DeskCustomization),
+                  deskId: custom.desk_id,
+                  ownerId: custom.owner_id,
+                  updatedAt: custom.updated_at,
+                });
+              } else {
+                this.knownCustomDeskIds.delete(custom.desk_id);
+                this.handlers.onDeskCustomizationDeleted?.(custom.desk_id);
+              }
+            }
+            for (const row of prevRows) {
+              if (!restoredDeskIds.has(row.desk_id)) {
+                this.knownCustomDeskIds.delete(row.desk_id);
+                this.handlers.onDeskCustomizationDeleted?.(row.desk_id);
+              }
+            }
+            try {
+              const { data: freshRows } = await this.client.from('desk_assignments').select('*');
+              if (freshRows) {
+                this.handlers.onDeskAssignmentsUpdated?.(
+                  freshRows.map((r) => ({
+                    deskId: r.desk_id,
+                    userId: r.user_id,
+                    ownerName: r.owner_name,
+                    claimedAt: r.claimed_at,
+                  }))
+                );
+              }
+            } catch {
+              // ignore refresh failure; original conflict error is thrown below
+            }
+            await throwClaimConflict(insertErr);
+          }
+
+          for (const row of prevRows) {
+            if (row.desk_id && row.desk_id !== deskId) {
+              this.knownCustomDeskIds.delete(row.desk_id);
+              this.handlers.onDeskCustomizationDeleted?.(row.desk_id);
+            }
+          }
         }
       }
-
-      const { error } = await this.client.from('desk_assignments').insert({
-        desk_id: deskId,
-        user_id: userId,
-        owner_name: ownerName,
-      });
-      if (error) throw new Error(error.message);
     }
 
     const { data, error: selectErr } = await this.client.from('desk_assignments').select('*');
