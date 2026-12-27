@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Add personal badges shelf, auto-lighting mode, and Arena/Studio polish
+2026-12-28 00:17 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added a local-only **Personal Badges Shelf** (`src/data/achievements.ts`) inside the `FOCUS → RITUALS` tab displaying a compact `4×2` trophy grid (`Focus`, `3d Streak`, `Hydrated`, `Gym Rat`, `Snake 5+`, `Darts 60+`, `Paddle`, `All-Rounder`) computed strictly from existing `localStorage` milestones with hover unlock hints.
+  - Added **Auto-Lighting by Local Time** (`vo:lighting:v1`): cycling lighting in `MORE ▾` now includes `Auto · Day/Evening/Night`, automatically switching between Day (`07:00–17:59`), Evening (`18:00–20:59`), and Night (`21:00–06:59`) on a 60s timer only while `'auto'` is selected.
+  - Polished **Duel Arena** and **Map Editor Studio**: added dark-glass chrome, narrow-viewport padding, capture-safe `Escape` guards, `aria-pressed` & `focus-visible` states, dynamic DPR resync inside the editor render loop, safe `onPointerCancel` drag restore, scrollable narrow-laptop header controls, and a `fixed` Layers popover that auto-closes cleanly on toolbar scroll or window resize.
+  - Moved the first-time onboarding micro-tip cleanly below the `?` button (`top-14 left-3`) to stay clear of top-center banners and auto-dismisses on `E`, `1–7` emotes, or opening `?`.
+- **Supabase SQL touched:** None
+
 ### Slim bundle chunks, add desk sticky bubbles, sky life, and fix emote/floor bugs
 2026-12-28 00:07 · `aryan-dev` · **Aryan**
 

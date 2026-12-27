@@ -1445,6 +1445,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
         if (e.repeat) return;
         if (endedRef.current || callbacksRef.current.practiceMode) {
           callbacksRef.current.onExit();
@@ -2617,7 +2620,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-[#060911]/98 p-2 select-none overflow-hidden">
       {/* Top Versus Bar */}
-      <div className="flex w-full max-w-[880px] shrink-0 items-center justify-between gap-4 rounded-xl border border-slate-700/80 bg-[#0d1422]/95 px-4 py-1.5 shadow-xl">
+      <div className="flex w-full max-w-[880px] shrink-0 items-center justify-between gap-2 sm:gap-4 rounded-xl border border-white/15 bg-[#0b1220]/95 backdrop-blur-md px-2.5 sm:px-4 py-1.5 shadow-xl">
         {/* Local Player */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between text-xs font-bold">
@@ -2642,17 +2645,18 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-col items-center px-2 shrink-0">
+        <div className="flex flex-col items-center px-1.5 sm:px-2 shrink-0">
           <span className="font-pixel text-[11px] text-amber-300 tracking-widest">
             {practiceMode ? 'SPARRING' : 'VS'}
           </span>
           <button
             type="button"
+            aria-label={duelResult || practiceMode ? 'Exit arena' : 'Forfeit duel'}
             onClick={() => {
               if (duelResult || practiceMode) onExit();
               else finishDuel(opponent.userId, 'forfeit', true);
             }}
-            className="mt-0.5 rounded border border-red-500/40 bg-red-500/15 hover:bg-red-500/30 px-2 py-0.5 text-[10px] font-pixel text-red-300 cursor-pointer"
+            className="mt-0.5 rounded border border-red-500/40 bg-red-500/15 hover:bg-red-500/30 px-2 py-0.5 text-[10px] font-pixel text-red-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
           >
             {duelResult || practiceMode ? 'EXIT' : 'FORFEIT'}
           </button>
@@ -2695,7 +2699,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
 
           {duelResult && (
             <div className="absolute inset-0 flex items-center justify-center bg-[#060911]/82 backdrop-blur-sm">
-              <div className="w-full max-w-sm rounded-xl border border-slate-600/80 bg-[#0f1625]/95 p-6 text-center shadow-2xl">
+              <div className="w-full max-w-sm rounded-xl border border-white/15 bg-[#0b1220]/95 backdrop-blur-md p-6 text-center shadow-2xl">
                 <div className="text-4xl mb-2">{duelResult.won ? '🏆' : '💀'}</div>
                 <h2
                   className={`font-pixel text-2xl tracking-widest ${
@@ -2722,14 +2726,14 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                     <button
                       type="button"
                       onClick={resetPracticeMatch}
-                      className="w-full rounded-lg bg-sky-500 hover:bg-sky-400 px-4 py-2.5 font-pixel text-xs text-slate-950 cursor-pointer"
+                      className="w-full rounded-lg bg-sky-500 hover:bg-sky-400 px-4 py-2.5 font-pixel text-xs text-slate-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
                     >
                       REMATCH [SPACE]
                     </button>
                     <button
                       type="button"
                       onClick={onExit}
-                      className="w-full rounded-lg border border-slate-600 bg-slate-800/80 hover:bg-slate-700 px-4 py-2 font-pixel text-[11px] text-slate-200 cursor-pointer"
+                      className="w-full rounded-lg border border-white/15 bg-slate-800/80 hover:bg-slate-700 px-4 py-2 font-pixel text-[11px] text-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
                     >
                       RETURN TO OFFICE [ESC]
                     </button>
@@ -2738,7 +2742,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                   <button
                     type="button"
                     onClick={onExit}
-                    className="mt-5 w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 font-pixel text-xs text-slate-950 cursor-pointer"
+                    className="mt-5 w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 font-pixel text-xs text-slate-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
                   >
                     RETURN TO OFFICE [SPACE]
                   </button>
@@ -2750,8 +2754,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       </div>
 
       {/* Bottom Controls, Weapon & Dash Bar */}
-      <div className="flex w-full max-w-[880px] shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-[#0d1422]/90 px-3.5 py-1.5 text-xs">
-        <div className="flex items-center gap-4">
+      <div className="flex w-full max-w-[880px] shrink-0 flex-wrap items-center justify-between gap-2 sm:gap-4 rounded-xl border border-white/15 bg-[#0b1220]/95 backdrop-blur-md px-2.5 sm:px-4 py-1.5 text-xs">
+        <div className="flex items-center gap-2 sm:gap-4">
           <div className="flex items-center gap-2">
             <span className="text-slate-400">Weapon:</span>
             <span className="font-semibold text-amber-300">{hud.myWeapon}</span>
@@ -2782,7 +2786,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
 
       {/* Inline Solo Practice Loadout Switcher (0 network usage) */}
       {practiceMode && (
-        <div className="flex w-full max-w-[880px] shrink-0 flex-col gap-1 rounded-xl border border-sky-500/30 bg-[#0d1422]/95 px-3 py-1.5">
+        <div className="flex w-full max-w-[880px] shrink-0 flex-col gap-1 rounded-xl border border-white/15 bg-[#0b1220]/95 backdrop-blur-md px-2.5 sm:px-4 py-1.5">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <span className="shrink-0 font-pixel text-[9px] text-sky-300 w-12">CLASS</span>
             {PRACTICE_CLASSES.map((cls) => {
@@ -2792,12 +2796,13 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                 <button
                   key={cls}
                   type="button"
+                  aria-pressed={active}
                   onClick={(e) => {
                     selectPracticeClass(cls);
                     e.currentTarget.blur();
                   }}
                   title={`${meta.label} — ${meta.weaponLabel}`}
-                  className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
+                  className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                     active
                       ? 'border-sky-400 bg-sky-500/25 text-sky-100'
                       : 'border-slate-700/80 bg-slate-800/70 text-slate-300 hover:border-slate-500 hover:text-white'
@@ -2815,7 +2820,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                   e.currentTarget.blur();
                 }}
                 title="Cycle sideline cheering companion pet (0 net msgs)"
-                className="shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors"
+                className="shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
                 style={{
                   borderColor:
                     practicePet === 'none'
@@ -2847,12 +2852,13 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                 <button
                   key={skin}
                   type="button"
+                  aria-pressed={active}
                   onClick={(e) => {
                     selectPracticeSkin(skin);
                     e.currentTarget.blur();
                   }}
                   title={meta.label}
-                  className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
+                  className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                     active
                       ? 'border-amber-400 bg-amber-500/25 text-amber-100'
                       : 'border-slate-700/80 bg-slate-800/70 text-slate-300 hover:border-slate-500 hover:text-white'

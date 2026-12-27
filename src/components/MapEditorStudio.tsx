@@ -339,6 +339,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     ...DEFAULT_EDITOR_LAYERS,
   }));
   const [layersOpen, setLayersOpen] = useState(false);
+  const [layersPopoverPos, setLayersPopoverPos] = useState<{ top: number; right: number } | null>(
+    null
+  );
 
   // Floor Manager inline popovers
   const [addFloorOpen, setAddFloorOpen] = useState(false);
@@ -541,8 +544,15 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         setRenameFloorOpen(false);
       }
     };
+    const onResize = () => {
+      if (layersOpen) setLayersOpen(false);
+    };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('resize', onResize);
+    };
   }, [layersOpen, addFloorOpen, renameFloorOpen]);
 
   const tileThumbs = useMemo(
@@ -1643,7 +1653,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
       const rect = el.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.max(1, Math.round(rect.width * dpr));
       canvas.height = Math.max(1, Math.round(rect.height * dpr));
       cameraRef.current.baseScale = computeFitScale(
@@ -1675,8 +1685,21 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (canvas && el) {
         const ctx = canvas.getContext('2d');
         const rect = el.getBoundingClientRect();
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
         if (ctx && rect.width > 0 && rect.height > 0) {
+          const targetW = Math.max(1, Math.round(rect.width * dpr));
+          const targetH = Math.max(1, Math.round(rect.height * dpr));
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+            cameraRef.current.baseScale = computeFitScale(
+              cameraRef.current,
+              draftRef.current.width * TILE_SIZE,
+              draftRef.current.height * TILE_SIZE,
+              rect.width,
+              rect.height
+            );
+          }
           stepCamera(cameraRef.current, !preview25DRef.current, dt);
 
           const curMode = modeRef.current;
@@ -1958,6 +1981,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         return;
       }
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
         const activeDrag = dragStateRef.current;
         if (
           activeDrag &&
@@ -2616,6 +2642,30 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     [commitFloorView, eraseTopAt, flashStatus, getWorldFromPointer, pushUndoSnapshot, setSelection]
   );
 
+  const handlePointerCancel = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const drag = dragStateRef.current;
+    dragStateRef.current = null;
+    rectPreviewRef.current = null;
+    marqueeRectRef.current = null;
+    if (!drag) return;
+    if (
+      drag.kind === 'brush' ||
+      drag.kind === 'erase' ||
+      drag.kind === 'move_furniture'
+    ) {
+      const restored = drag.before;
+      const resolvedFloorId = resolveFloorId(restored, activeFloorIdRef.current);
+      draftFullRef.current = restored;
+      activeFloorIdRef.current = resolvedFloorId;
+      draftRef.current = getFloorAsLayout(restored, resolvedFloorId);
+      setDraftFull(restored);
+      setActiveFloorId(resolvedFloorId);
+    }
+  }, []);
+
   const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     const dir = e.deltaY < 0 ? 1 : -1;
@@ -2735,7 +2785,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         </div>
 
         {/* Middle Controls */}
-        <div className="flex items-center gap-1 min-w-0 whitespace-nowrap">
+        <div
+          onScroll={() => {
+            if (layersOpen) setLayersOpen(false);
+          }}
+          className="flex items-center gap-1 min-w-0 overflow-x-auto whitespace-nowrap"
+        >
           {/* Map Size */}
           <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded px-1 py-0.5 shrink-0">
             <input
@@ -2749,6 +2804,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               }}
               className="w-8 bg-[#131c2c] border border-slate-700 rounded px-0.5 py-0.5 text-[10px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
               title={`Width (${MIN_MAP_WIDTH}-${MAX_MAP_WIDTH})`}
+              aria-label={`Map width (${MIN_MAP_WIDTH}-${MAX_MAP_WIDTH})`}
             />
             <span className="text-[9px] text-slate-400">×</span>
             <input
@@ -2762,11 +2818,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               }}
               className="w-8 bg-[#131c2c] border border-slate-700 rounded px-0.5 py-0.5 text-[10px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
               title={`Height (${MIN_MAP_HEIGHT}-${MAX_MAP_HEIGHT})`}
+              aria-label={`Map height (${MIN_MAP_HEIGHT}-${MAX_MAP_HEIGHT})`}
             />
             <button
               type="button"
               onClick={handleResize}
-              className="px-1 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-[9px] font-pixel text-white cursor-pointer"
+              className="px-1 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-[9px] font-pixel text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             >
               SIZE
             </button>
@@ -2775,7 +2832,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <button
             type="button"
             onClick={handleEmptyRoom}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer shrink-0"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Start current floor from a blank room shell"
           >
             EMPTY
@@ -2783,7 +2840,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <button
             type="button"
             onClick={handleBuildSideBySide}
-            className="px-1.5 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/50 text-[9px] font-pixel text-emerald-200 cursor-pointer shrink-0"
+            className="px-1.5 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/50 text-[9px] font-pixel text-emerald-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title={
               isSideBySide
                 ? 'Keep Old Office on left and start a fresh New Map wing on right'
@@ -2796,7 +2853,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             type="button"
             onClick={handleClearObjects}
             disabled={draft.furniture.length === 0}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[9px] font-pixel text-slate-200 hover:text-red-200 cursor-pointer disabled:opacity-35 shrink-0"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[9px] font-pixel text-slate-200 hover:text-red-200 cursor-pointer disabled:opacity-35 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Remove all placed objects on current floor"
           >
             CLEAR
@@ -2806,7 +2863,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               type="button"
               onClick={handleResetDefault}
               disabled={saving}
-              className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[9px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40 shrink-0"
+              className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[9px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
               title="Owner only: Reset live office to default multi-floor template"
             >
               RESET
@@ -2820,7 +2877,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             type="button"
             onClick={handleUndo}
             disabled={undoStack.length === 0}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35 shrink-0"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Undo (Ctrl+Z)"
           >
             UNDO ({undoStack.length})
@@ -2829,7 +2886,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             type="button"
             onClick={handleRedo}
             disabled={redoStack.length === 0}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35 shrink-0"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Redo (Ctrl+Y)"
           >
             REDO ({redoStack.length})
@@ -2841,11 +2898,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               <button
                 key={opt.px}
                 type="button"
+                aria-pressed={snapPx === opt.px}
                 onClick={() => {
                   snapPxRef.current = opt.px;
                   setSnapPx(opt.px);
                 }}
-                className={`px-1 py-0.5 rounded text-[9px] font-pixel cursor-pointer ${
+                className={`px-1 py-0.5 rounded text-[9px] font-pixel cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                   snapPx === opt.px
                     ? opt.px === 32
                       ? 'bg-amber-400 text-slate-950 font-bold'
@@ -2861,8 +2919,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
           <button
             type="button"
+            aria-pressed={showGrid}
             onClick={() => setShowGrid((g) => !g)}
-            className={`px-1.5 py-1 rounded border text-[9px] font-pixel cursor-pointer shrink-0 ${
+            className={`px-1.5 py-1 rounded border text-[9px] font-pixel cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
               showGrid
                 ? 'bg-slate-700 border-slate-500 text-white'
                 : 'bg-[#131c2c] border-[#243247] text-slate-400'
@@ -2875,8 +2934,21 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <div ref={layersWrapRef} className="relative shrink-0">
             <button
               type="button"
-              onClick={() => setLayersOpen((v) => !v)}
-              className={`px-1.5 py-1 rounded border text-[9px] font-pixel flex items-center gap-1 cursor-pointer ${
+              aria-expanded={layersOpen}
+              onClick={() => {
+                setLayersOpen((v) => {
+                  const next = !v;
+                  if (next && layersWrapRef.current) {
+                    const r = layersWrapRef.current.getBoundingClientRect();
+                    setLayersPopoverPos({
+                      top: r.bottom + 6,
+                      right: Math.max(8, window.innerWidth - r.right),
+                    });
+                  }
+                  return next;
+                });
+              }}
+              className={`px-1.5 py-1 rounded border text-[9px] font-pixel flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                 layersOpen || hasCustomLayers
                   ? 'bg-cyan-900/60 border-cyan-400/70 text-cyan-200'
                   : 'bg-[#131c2c] border-[#243247] text-slate-200 hover:bg-[#1e293b]'
@@ -2887,13 +2959,20 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               {hasCustomLayers && <span className="w-1.5 h-1.5 rounded-full bg-cyan-300" />}
             </button>
             {layersOpen && (
-              <div className="absolute right-0 top-full mt-1.5 z-50 w-48 rounded-lg bg-[#101829] border border-cyan-400/60 shadow-2xl p-2 space-y-1">
+              <div
+                style={
+                  layersPopoverPos
+                    ? { top: layersPopoverPos.top, right: layersPopoverPos.right }
+                    : undefined
+                }
+                className="fixed z-50 w-48 rounded-lg bg-[#101829] border border-cyan-400/60 shadow-2xl p-2 space-y-1"
+              >
                 <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#243247]">
                   <span className="font-pixel text-[9px] text-cyan-300">VISIBILITY LAYERS</span>
                   <button
                     type="button"
                     onClick={() => setEditorLayers({ ...DEFAULT_EDITOR_LAYERS })}
-                    className="text-[9px] font-pixel text-slate-400 hover:text-white cursor-pointer"
+                    className="text-[9px] font-pixel text-slate-400 hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 rounded"
                   >
                     RESET
                   </button>
@@ -2921,8 +3000,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
           <button
             type="button"
+            aria-pressed={preview25D}
             onClick={() => setPreview25D((v) => !v)}
-            className={`px-1.5 py-1 rounded border text-[9px] font-pixel flex items-center gap-0.5 cursor-pointer shrink-0 ${
+            className={`px-1.5 py-1 rounded border text-[9px] font-pixel flex items-center gap-0.5 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
               preview25D
                 ? 'bg-indigo-500 border-indigo-300 text-white font-bold'
                 : 'bg-[#131c2c] border-[#243247] text-slate-200 hover:bg-[#1e293b]'
@@ -2937,16 +3017,18 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
+                aria-label="Rotate 2.5D view left"
                 onClick={() => rotateCamera(cameraRef.current, -1, false)}
-                className="p-0.5 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-slate-200 cursor-pointer"
+                className="p-0.5 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                 title="Rotate 2.5D view left"
               >
                 <IconTurnLeft className="w-3 h-3" />
               </button>
               <button
                 type="button"
+                aria-label="Rotate 2.5D view right"
                 onClick={() => rotateCamera(cameraRef.current, 1, false)}
-                className="p-0.5 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-slate-200 cursor-pointer"
+                className="p-0.5 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                 title="Rotate 2.5D view right"
               >
                 <IconTurnRight className="w-3 h-3" />
@@ -2958,7 +3040,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <button
             type="button"
             onClick={handleExportJson}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-sky-200 cursor-pointer shrink-0"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-sky-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Export multi-floor layout JSON (virtual-office-layout.json)"
           >
             EXPORT
@@ -2966,7 +3048,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-emerald-200 cursor-pointer shrink-0"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-emerald-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Import multi-floor layout JSON (validated strictly)"
           >
             IMPORT
@@ -2976,8 +3058,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5 shrink-0">
             <button
               type="button"
+              aria-label="Zoom out"
               onClick={() => handleZoomStep(-1)}
-              className="px-1 py-0.5 rounded hover:bg-[#1e293b] text-[10px] font-mono text-slate-200 cursor-pointer leading-none"
+              className="px-1 py-0.5 rounded hover:bg-[#1e293b] text-[10px] font-mono text-slate-200 cursor-pointer leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
               title="Zoom out"
             >
               -
@@ -2985,8 +3068,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             <span className="text-[9px] font-mono text-slate-300 w-7 text-center">{zoomLabel}</span>
             <button
               type="button"
+              aria-label="Zoom in"
               onClick={() => handleZoomStep(1)}
-              className="px-1 py-0.5 rounded hover:bg-[#1e293b] text-[10px] font-mono text-slate-200 cursor-pointer leading-none"
+              className="px-1 py-0.5 rounded hover:bg-[#1e293b] text-[10px] font-mono text-slate-200 cursor-pointer leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
               title="Zoom in"
             >
               +
@@ -2998,8 +3082,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         <div className="flex items-center gap-1 shrink-0 pl-1.5 border-l border-[#243247] whitespace-nowrap">
           <button
             type="button"
+            aria-label="Fit active floor"
             onClick={() => fitView()}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-amber-300 flex items-center gap-0.5 cursor-pointer"
+            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-amber-300 flex items-center gap-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Fit active floor"
           >
             <IconFit className="w-3 h-3" />
@@ -3009,7 +3094,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             type="button"
             disabled={saving}
             onClick={handleCancel}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-slate-600 text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-40"
+            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-slate-600 text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
           >
             CANCEL
           </button>
@@ -3018,7 +3103,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             disabled={saving}
             onClick={() => void handleSave()}
             title="Save and publish all floors for all teammates (Ctrl+S)"
-            className="px-2 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-pixel font-bold text-[9px] shadow cursor-pointer disabled:opacity-50"
+            className="px-2 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-pixel font-bold text-[9px] shadow cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
           >
             {saving ? 'SAVING...' : 'SAVE & PUBLISH'}
           </button>
@@ -3040,6 +3125,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 <button
                   key={fl.id}
                   type="button"
+                  aria-pressed={isActive}
                   onClick={() => {
                     if (fl.id !== activeFloor.id) {
                       switchEditorFloor(fl.id);
@@ -3047,7 +3133,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                       flashStatus(`Editing ${fl.shortLabel} · ${fl.name}`);
                     }
                   }}
-                  className={`px-2 py-1 rounded border text-[9px] font-pixel flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                  className={`px-2 py-1 rounded border text-[9px] font-pixel flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                     isActive
                       ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-bold'
                       : 'bg-[#101829] border-[#243247] text-slate-300 hover:border-slate-500 hover:text-white'
@@ -3070,7 +3156,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               setRenameFloorOpen(false);
               setAddFloorOpen((v) => !v);
             }}
-            className="px-2 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/60 text-[9px] font-pixel text-emerald-200 cursor-pointer disabled:opacity-35 shrink-0"
+            className="px-2 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/60 text-[9px] font-pixel text-emerald-200 cursor-pointer disabled:opacity-35 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title={
               floors.length >= MAX_FLOORS
                 ? `Maximum ${MAX_FLOORS} floors reached`
@@ -3086,7 +3172,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <button
             type="button"
             onClick={handleOpenRename}
-            className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel cursor-pointer ${
+            className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
               renameFloorOpen
                 ? 'bg-sky-600/40 border-sky-400 text-sky-100'
                 : 'bg-[#101829] hover:bg-[#1a2538] border-[#243247] text-slate-300'
@@ -3099,7 +3185,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             type="button"
             disabled={floors.length >= MAX_FLOORS}
             onClick={handleDuplicateFloor}
-            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer disabled:opacity-35"
+            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title={
               floors.length >= MAX_FLOORS
                 ? `Maximum ${MAX_FLOORS} floors reached`
@@ -3110,18 +3196,20 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           </button>
           <button
             type="button"
+            aria-label="Move floor left"
             disabled={activeFloorIndex <= 0}
             onClick={() => handleReorderFloor(-1)}
-            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-mono text-slate-300 cursor-pointer disabled:opacity-35"
+            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-mono text-slate-300 cursor-pointer disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Move floor left / down one level"
           >
             ◀
           </button>
           <button
             type="button"
+            aria-label="Move floor right"
             disabled={activeFloorIndex >= floors.length - 1}
             onClick={() => handleReorderFloor(1)}
-            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-mono text-slate-300 cursor-pointer disabled:opacity-35"
+            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-mono text-slate-300 cursor-pointer disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title="Move floor right / up one level"
           >
             ▶
@@ -3130,7 +3218,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             type="button"
             disabled={floors.length <= 1}
             onClick={handleDeleteFloor}
-            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-red-950/70 border border-[#243247] hover:border-red-500/60 text-[9px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-35"
+            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-red-950/70 border border-[#243247] hover:border-red-500/60 text-[9px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             title={floors.length <= 1 ? 'At least 1 floor is required' : 'Delete active floor'}
           >
             Delete
@@ -3162,7 +3250,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               onChange={(e) => setNewFloorName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleAddFloorSubmit();
-                if (e.key === 'Escape') setAddFloorOpen(false);
+                if (e.key === 'Escape') {
+                  if (e.defaultPrevented) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setAddFloorOpen(false);
+                }
               }}
               placeholder={`Floor ${floors.length + 1} name...`}
               autoFocus
@@ -3173,8 +3266,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 <button
                   key={t.id}
                   type="button"
+                  aria-pressed={newFloorTheme === t.id}
                   onClick={() => setNewFloorTheme(t.id)}
-                  className={`py-1 px-1.5 rounded border text-[9px] font-pixel flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`py-1 px-1.5 rounded border text-[9px] font-pixel flex items-center justify-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                     newFloorTheme === t.id
                       ? 'bg-emerald-500/25 border-emerald-300 text-white font-bold'
                       : 'bg-[#0b101b] border-[#243247] text-slate-400 hover:text-slate-200'
@@ -3189,14 +3283,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               <button
                 type="button"
                 onClick={() => setAddFloorOpen(false)}
-                className="px-2 py-1 rounded bg-[#131c2c] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer"
+                className="px-2 py-1 rounded bg-[#131c2c] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
               >
                 CANCEL
               </button>
               <button
                 type="button"
                 onClick={handleAddFloorSubmit}
-                className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[9px] font-pixel font-bold text-slate-950 cursor-pointer"
+                className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[9px] font-pixel font-bold text-slate-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
               >
                 CREATE
               </button>
@@ -3218,7 +3312,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 onChange={(e) => setRenameFloorShort(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleRenameFloorSubmit();
-                  if (e.key === 'Escape') setRenameFloorOpen(false);
+                  if (e.key === 'Escape') {
+                    if (e.defaultPrevented) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRenameFloorOpen(false);
+                  }
                 }}
                 placeholder="1F"
                 className="w-14 bg-[#070b13] border border-[#243247] rounded px-2 py-1 text-xs font-mono text-white text-center focus:outline-none focus:border-sky-400"
@@ -3231,7 +3330,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                 onChange={(e) => setRenameFloorName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleRenameFloorSubmit();
-                  if (e.key === 'Escape') setRenameFloorOpen(false);
+                  if (e.key === 'Escape') {
+                    if (e.defaultPrevented) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRenameFloorOpen(false);
+                  }
                 }}
                 placeholder="Floor name..."
                 autoFocus
@@ -3242,14 +3346,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               <button
                 type="button"
                 onClick={() => setRenameFloorOpen(false)}
-                className="px-2 py-1 rounded bg-[#131c2c] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer"
+                className="px-2 py-1 rounded bg-[#131c2c] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
               >
                 CANCEL
               </button>
               <button
                 type="button"
                 onClick={handleRenameFloorSubmit}
-                className="px-2.5 py-1 rounded bg-sky-500 hover:bg-sky-400 text-[9px] font-pixel font-bold text-slate-950 cursor-pointer"
+                className="px-2.5 py-1 rounded bg-sky-500 hover:bg-sky-400 text-[9px] font-pixel font-bold text-slate-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
               >
                 APPLY
               </button>
@@ -3284,6 +3388,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                   <button
                     key={btn.id}
                     type="button"
+                    aria-pressed={active}
                     title={btn.title}
                     onClick={() => {
                       setMode(btn.id);
@@ -3299,7 +3404,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                         }
                       }
                     }}
-                    className={`py-1.5 px-0.5 rounded border flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    className={`py-1.5 px-0.5 rounded border flex flex-col items-center justify-center gap-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                       active
                         ? btn.id === 'delete'
                           ? 'bg-red-500 border-red-300 text-white font-bold'
@@ -3482,8 +3587,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                     <button
                       key={d.dir}
                       type="button"
+                      aria-pressed={placeDir === d.dir}
                       onClick={() => setPlaceDir(d.dir)}
-                      className={`py-1 rounded text-[10px] font-pixel border cursor-pointer ${
+                      className={`py-1 rounded text-[10px] font-pixel border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                         placeDir === d.dir
                           ? 'bg-amber-400 border-amber-200 text-slate-950 font-bold'
                           : 'bg-[#131c2c] border-[#243247] text-slate-300 hover:bg-[#1e293b]'
@@ -3571,8 +3677,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <div className="flex border-b border-[#243247] bg-[#0d1422] shrink-0">
             <button
               type="button"
+              aria-pressed={catalogTab === 'furniture'}
               onClick={() => setCatalogTab('furniture')}
-              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 ${
+              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                 catalogTab === 'furniture'
                   ? 'border-amber-400 text-amber-300 bg-[#131c2c]'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -3582,8 +3689,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={catalogTab === 'tiles'}
               onClick={() => setCatalogTab('tiles')}
-              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 ${
+              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                 catalogTab === 'tiles'
                   ? 'border-amber-400 text-amber-300 bg-[#131c2c]'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -3593,8 +3701,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={catalogTab === 'prefabs'}
               onClick={() => setCatalogTab('prefabs')}
-              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 ${
+              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                 catalogTab === 'prefabs'
                   ? 'border-amber-400 text-amber-300 bg-[#131c2c]'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -3618,9 +3727,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               {catalogQuery && (
                 <button
                   type="button"
+                  aria-label="Clear search"
                   onClick={() => setCatalogQuery('')}
                   title="Clear search"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded flex items-center justify-center text-[10px] text-slate-400 hover:text-slate-100 cursor-pointer"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded flex items-center justify-center text-[10px] text-slate-400 hover:text-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                 >
                   ×
                 </button>
@@ -3806,7 +3916,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onWheel={handleWheel}
           onDragOver={handleDragOver}
           onDrop={handleDrop}
@@ -3828,33 +3938,37 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             )}
             <button
               type="button"
+              aria-label="Rotate (R)"
               onClick={() => handleRotateAction()}
               title="Rotate (R)"
-              className="w-6 h-6 rounded bg-amber-500/20 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 text-xs flex items-center justify-center cursor-pointer"
+              className="w-6 h-6 rounded bg-amber-500/20 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 text-xs flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             >
               ↻
             </button>
             <button
               type="button"
+              aria-label="Copy across floors (Ctrl+C)"
               onClick={handleCopySelected}
               title="Copy across floors (Ctrl+C)"
-              className="w-6 h-6 rounded bg-violet-500/20 hover:bg-violet-500/40 border border-violet-400/50 text-violet-200 text-[10px] font-pixel flex items-center justify-center cursor-pointer"
+              className="w-6 h-6 rounded bg-violet-500/20 hover:bg-violet-500/40 border border-violet-400/50 text-violet-200 text-[10px] font-pixel flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             >
               C
             </button>
             <button
               type="button"
+              aria-label="Clone (Ctrl+D)"
               onClick={handleDuplicateSelected}
               title="Clone (Ctrl+D)"
-              className="w-6 h-6 rounded bg-sky-500/20 hover:bg-sky-500/40 border border-sky-400/50 text-sky-200 text-xs flex items-center justify-center cursor-pointer"
+              className="w-6 h-6 rounded bg-sky-500/20 hover:bg-sky-500/40 border border-sky-400/50 text-sky-200 text-xs flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             >
               ⧉
             </button>
             <button
               type="button"
+              aria-label="Delete (Del)"
               onClick={handleDeleteSelected}
               title="Delete (Del)"
-              className="w-6 h-6 rounded bg-red-500/25 hover:bg-red-500/50 border border-red-400/60 text-red-200 text-xs flex items-center justify-center cursor-pointer"
+              className="w-6 h-6 rounded bg-red-500/25 hover:bg-red-500/50 border border-red-400/60 text-red-200 text-xs flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
             >
               ✕
             </button>

@@ -5,6 +5,7 @@ import {
   type DailyRitualSnapshot,
   type GymActivityKey,
 } from '../data/dailyRituals';
+import { computeAchievements } from '../data/achievements';
 
 export type PomodoroPhase = 'focus' | 'break';
 
@@ -109,6 +110,13 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
   const ritualPct = totalRituals > 0 ? Math.round((doneCount / totalRituals) * 100) : 0;
   const allRitualsDone = doneCount === totalRituals && totalRituals > 0;
   const totalGymSessions = effectiveRituals.gym.totalReps;
+  const badges = useMemo(
+    () => computeAchievements(effectiveRituals),
+    [effectiveRituals, activeTab, visibilityTick]
+  );
+  const unlockedBadgeCount = badges.reduce((acc, b) => acc + (b.unlocked ? 1 : 0), 0);
+  const totalBadges = badges.length;
+  const allBadgesUnlocked = totalBadges > 0 && unlockedBadgeCount === totalBadges;
 
   return (
     <div
@@ -290,6 +298,56 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
                       }`}
                     >
                       {count}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Personal Badges 4×2 shelf */}
+          <div className="pt-2 border-t border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-pixel text-slate-300">BADGES</span>
+              <span
+                className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel font-bold tabular-nums ${
+                  allBadgesUnlocked
+                    ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                    : unlockedBadgeCount > 0
+                    ? 'bg-amber-500/15 border-amber-400/50 text-[#f5c84c]'
+                    : 'bg-white/[0.04] border-white/10 text-slate-400'
+                }`}
+              >
+                {unlockedBadgeCount}/{totalBadges}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1" role="list" aria-label="Personal badges">
+              {badges.map((badge) => {
+                const statusLabel = badge.unlocked ? 'Unlocked' : 'Locked';
+                const tooltip = `${badge.label} — ${statusLabel}: ${badge.hint}${
+                  badge.progress ? ` (${badge.progress})` : ''
+                }`;
+                const chipClass = badge.unlocked
+                  ? badge.id === 'all_rounder' || allBadgesUnlocked
+                    ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+                    : 'bg-amber-500/15 border-amber-400/50 text-[#f5c84c]'
+                  : 'bg-white/[0.02] border-white/10 text-slate-500';
+                return (
+                  <div
+                    key={badge.id}
+                    role="listitem"
+                    title={tooltip}
+                    aria-label={tooltip}
+                    className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 rounded-md border min-w-0 transition-colors ${chipClass}`}
+                  >
+                    <span
+                      className={`text-xs leading-none ${badge.unlocked ? '' : 'grayscale opacity-45'}`}
+                      aria-hidden="true"
+                    >
+                      {badge.glyph}
+                    </span>
+                    <span className="font-pixel text-[8px] leading-tight tracking-tight w-full text-center truncate">
+                      {badge.label}
                     </span>
                   </div>
                 );

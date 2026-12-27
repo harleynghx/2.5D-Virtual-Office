@@ -12,6 +12,7 @@ import {
   IconChat,
   IconDesk,
   IconEdit,
+  IconHistory,
   IconMap,
   IconMoon,
   IconMusic,
@@ -33,6 +34,7 @@ interface BottomToolbarProps {
   onChangeCustomStatus: (text: string) => void;
   onTriggerEmote: (emote: EmoteId) => void;
   lighting: LightingMode;
+  lightingPref?: LightingMode | 'auto';
   onCycleLighting: () => void;
   muted: boolean;
   onToggleMute: () => void;
@@ -79,6 +81,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onChangeCustomStatus,
   onTriggerEmote,
   lighting,
+  lightingPref,
   onCycleLighting,
   muted,
   onToggleMute,
@@ -162,8 +165,15 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   const isAdmin = isAdminRole(userRole);
   const hasAdminOrDemoSection = isAdmin || (demoMode && Boolean(onToggleDemoRole));
   const moreHasActiveIndicator = ambientActive || jukeboxPlaying || adminEditMode;
-  const lightingLabel =
+  const isAutoLighting = lightingPref === 'auto';
+  const lightingPhaseLabel =
     lighting === 'day' ? 'Day' : lighting === 'evening' ? 'Evening' : 'Night';
+  const lightingLabel = isAutoLighting
+    ? `Auto · ${lightingPhaseLabel}`
+    : lightingPhaseLabel;
+  const lightingTitle = isAutoLighting
+    ? 'Lighting: Auto (local time) — click to cycle'
+    : `Toggle Day / Evening / Night / Auto lighting (${lightingPhaseLabel.toUpperCase()})`;
 
   return (
     <div className="h-12 bg-[#0b1220]/85 backdrop-blur-md border-t border-white/10 px-3 flex items-center justify-between gap-2 z-40 shrink-0 overflow-visible relative">
@@ -575,7 +585,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
                   type="button"
                   role="menuitem"
                   onClick={onCycleLighting}
-                  title={`Toggle Day / Evening / Night lighting (${lighting.toUpperCase()})`}
+                  title={lightingTitle}
                   className={MENU_ROW_BASE}
                 >
                   <span className="flex items-center gap-2 min-w-0">
@@ -588,8 +598,15 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
                     )}
                     <span className="truncate">Lighting</span>
                   </span>
-                  <span className="font-pixel text-[9px] text-slate-300 shrink-0">
-                    {lightingLabel}
+                  <span
+                    className={`flex items-center gap-1 font-pixel text-[9px] shrink-0 ${
+                      isAutoLighting ? 'text-sky-300' : 'text-slate-300'
+                    }`}
+                  >
+                    {isAutoLighting && (
+                      <IconHistory className="w-2.5 h-2.5 text-sky-300/90 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{lightingLabel}</span>
                   </span>
                 </button>
 

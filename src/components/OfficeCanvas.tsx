@@ -1215,6 +1215,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
 
       if (e.code === 'KeyE') {
+        if (!propsRef.current.adminEditMode) {
+          dismissOnboardTip();
+        }
         const me = localSimRef.current;
         const nearest = findNearestInteractiveFurniture(propsRef.current.layout, me.x, me.y);
         if (nearest) interactWithFurniture(nearest);
@@ -1241,6 +1244,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       const emote = emoteKeys[e.code] ?? emoteKeyFallback[e.key];
       if (emote) {
         if (e.repeat) return;
+        if (!propsRef.current.adminEditMode) {
+          dismissOnboardTip();
+        }
         handleRef.current?.triggerLocalEmote(emote);
         callbacksRef.current.onLocalEmoteTriggered(emote);
       }
@@ -2486,7 +2492,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         <div ref={shortcutsRef} className="absolute top-3 left-3 z-20">
           <button
             type="button"
-            onClick={() => setShortcutsOpen((open) => !open)}
+            onClick={() => {
+              if (!shortcutsOpen) dismissOnboardTip();
+              setShortcutsOpen((open) => !open);
+            }}
             aria-expanded={shortcutsOpen}
             title="Controls & shortcuts"
             className={`w-8 h-8 rounded-full backdrop-blur-md border text-xs font-pixel flex items-center justify-center cursor-pointer transition-colors ${
@@ -2551,7 +2560,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       {!adminEditMode && !paused && !shortcutsOpen && !followTargetUserId && !onboardDismissed && (
         <div
           role="status"
-          className="absolute top-3 left-14 z-20 flex items-center gap-2 h-8 px-2.5 rounded-full bg-[#0b1220]/85 backdrop-blur-md border border-white/10 shadow-xl text-[11px] text-slate-200 max-w-[calc(100%-4.5rem)]"
+          className="absolute top-14 left-3 z-20 flex items-center gap-2 h-8 px-2.5 rounded-full bg-[#0b1220]/85 backdrop-blur-md border border-white/10 shadow-xl text-[11px] text-slate-200 max-w-[calc(100%-1.5rem)]"
         >
           <span className="truncate whitespace-nowrap">
             WASD / Click walk · E interact · 1–7 emote · ? keys

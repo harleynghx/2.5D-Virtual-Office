@@ -138,6 +138,35 @@ const DEFAULT_DOCUMENT_TITLE = '2.5D Virtual Office — Cozy Pixel HQ';
 const AMBIENT_LEVELS_KEY = 'vo:ambient_levels:v1';
 const AMBIENT_BG_KEY = 'vo:ambient_bg:v1';
 const POMODORO_STREAK_KEY = 'vo:pomodoro_streak:v1';
+const LIGHTING_PREF_KEY = 'vo:lighting:v1';
+
+type LightingPref = LightingMode | 'auto';
+
+function resolveAutoLighting(hour = new Date().getHours()): LightingMode {
+  if (hour >= 7 && hour <= 17) return 'day';
+  if (hour >= 18 && hour <= 20) return 'evening';
+  return 'night';
+}
+
+function loadSavedLightingPref(): LightingPref {
+  try {
+    const raw = window.localStorage.getItem(LIGHTING_PREF_KEY);
+    if (raw === 'day' || raw === 'evening' || raw === 'night' || raw === 'auto') {
+      return raw;
+    }
+    return 'day';
+  } catch {
+    return 'day';
+  }
+}
+
+function saveLightingPref(pref: LightingPref): void {
+  try {
+    window.localStorage.setItem(LIGHTING_PREF_KEY, pref);
+  } catch {
+    // ignore storage failure
+  }
+}
 
 function getTodayDateKey(): string {
   const d = new Date();
@@ -320,7 +349,27 @@ export const App: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<'team' | 'chat'>('team');
   const [unreadChat, setUnreadChat] = useState(0);
-  const [lighting, setLighting] = useState<LightingMode>('day');
+  const [lightingPref, setLightingPref] = useState<LightingPref>(loadSavedLightingPref);
+  const [autoLighting, setAutoLighting] = useState<LightingMode>(() => resolveAutoLighting());
+  const lighting: LightingMode = lightingPref === 'auto' ? autoLighting : lightingPref;
+
+  useEffect(() => {
+    if (lightingPref !== 'auto') return;
+    const sync = () => {
+      const next = resolveAutoLighting();
+      setAutoLighting((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    const id = window.setInterval(sync, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') sync();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [lightingPref]);
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [zoomIndex, setZoomIndex] = useState(0); // 0 = Fit whole office
   const [jukeboxState, setJukeboxState] = useState({ playing: false, trackIndex: 0 });
@@ -2545,8 +2594,18 @@ export const App: React.FC = () => {
         onChangeCustomStatus={(txt) => updateLocalPresence({ customStatus: txt })}
         onTriggerEmote={handleTriggerEmote}
         lighting={lighting}
+        lightingPref={lightingPref}
         onCycleLighting={() => {
-          setLighting((l) => (l === 'day' ? 'evening' : l === 'evening' ? 'night' : 'day'));
+          const next: LightingPref =
+            lightingPref === 'day'
+              ? 'evening'
+              : lightingPref === 'evening'
+                ? 'night'
+                : lightingPref === 'night'
+                  ? 'auto'
+                  : 'day';
+          setLightingPref(next);
+          saveLightingPref(next);
           soundEngine.playSfx('uiClick');
         }}
         muted={muted}
