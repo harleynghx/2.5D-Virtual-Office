@@ -1286,6 +1286,237 @@ export function getFurnitureStack(
         m.box(46, 11, 21, 3, 3, 2, '#fb7185');
         return m;
       });
+    case 'treadmill':
+      return getOrBake('furn:treadmill', () => {
+        const m = new VoxelModel(28, 60, 34);
+        // Heavy matte chassis deck base
+        m.box(2, 2, 0, 24, 56, 4, '#1e293b');
+        m.box(3, 3, 4, 22, 54, 1, '#334155');
+        // Brushed silver side foot rails
+        m.box(2, 14, 4, 4, 44, 2, '#94a3b8');
+        m.box(22, 14, 4, 4, 44, 2, '#94a3b8');
+        m.box(3, 15, 6, 2, 42, 1, '#cbd5e1');
+        m.box(23, 15, 6, 2, 42, 1, '#cbd5e1');
+        // Dark rubber running belt tread + groove stripes
+        m.box(6, 14, 4, 16, 43, 2, '#0f172a');
+        for (let ty = 17; ty <= 54; ty += 5) {
+          m.box(7, ty, 6, 14, 1, 1, '#1e293b');
+        }
+        // Front motor shroud
+        m.box(2, 2, 4, 24, 12, 5, '#1e293b');
+        m.box(4, 3, 9, 20, 9, 1, '#334155');
+        // Angled dual uprights rising toward console
+        for (let iz = 6; iz < 26; iz++) {
+          const yOff = 10 - Math.floor((iz - 6) * 0.25);
+          m.box(2, yOff, iz, 3, 3, 1, '#334155');
+          m.box(23, yOff, iz, 3, 3, 1, '#334155');
+        }
+        // Side handrails
+        m.box(2, 8, 22, 2, 18, 2, '#64748b');
+        m.box(24, 8, 22, 2, 18, 2, '#64748b');
+        m.box(2, 18, 23, 2, 7, 1, '#94a3b8');
+        m.box(24, 18, 23, 2, 7, 1, '#94a3b8');
+        // Angled upper console hood
+        m.box(1, 2, 25, 26, 11, 7, '#0f172a');
+        m.box(2, 3, 26, 24, 10, 6, '#1e293b');
+        m.box(3, 4, 32, 22, 7, 2, '#334155');
+        // Glowing LED telemetry display facing the runner (+y)
+        m.box(5, 11, 27, 18, 2, 4, '#04121f');
+        m.box(6, 12, 29, 7, 1, 1, '#38bdf8');
+        m.box(6, 12, 27, 5, 1, 1, '#38bdf8');
+        m.box(15, 12, 29, 4, 1, 1, '#4ade80');
+        m.box(20, 12, 27, 2, 1, 3, '#4ade80');
+        // Red emergency stop clip
+        m.box(12, 12, 26, 4, 2, 1, '#ef4444');
+        return m;
+      });
+    case 'bench_press':
+      return getOrBake('furn:bench_press', () => {
+        const m = new VoxelModel(60, 28, 34);
+        // Heavy floor base frame + rear stabilizer
+        m.box(12, 2, 0, 36, 4, 2, '#0f172a');
+        m.box(14, 2, 0, 4, 14, 2, '#1e293b');
+        m.box(42, 2, 0, 4, 14, 2, '#1e293b');
+        m.box(22, 23, 0, 16, 3, 2, '#1e293b');
+        // Bench pedestal legs
+        m.box(27, 10, 2, 6, 4, 10, '#334155');
+        m.box(27, 22, 2, 6, 3, 10, '#334155');
+        // Tall steel barbell uprights
+        m.box(14, 3, 2, 4, 4, 26, '#1e293b');
+        m.box(42, 3, 2, 4, 4, 26, '#1e293b');
+        m.box(15, 4, 2, 1, 2, 25, '#475569');
+        m.box(43, 4, 2, 1, 2, 25, '#475569');
+        // J-hook cradles extending forward (+y)
+        m.box(14, 4, 20, 4, 6, 2, '#64748b');
+        m.box(42, 4, 20, 4, 6, 2, '#64748b');
+        m.box(14, 9, 20, 4, 1, 4, '#94a3b8');
+        m.box(42, 9, 20, 4, 1, 4, '#94a3b8');
+        // Padded dark leather bench running front-to-back (+y)
+        m.box(21, 5, 11, 18, 21, 3, '#0f172a');
+        m.box(22, 6, 14, 16, 19, 2, '#1e293b');
+        // Crisp red racing stripe down center
+        m.box(29, 6, 15, 2, 19, 2, '#dc2626');
+        // Metallic barbell resting in J-hooks
+        m.box(2, 6, 22, 56, 2, 2, '#cbd5e1');
+        m.box(20, 6, 23, 20, 2, 1, '#94a3b8');
+        // Safety collars
+        m.box(10, 5, 21, 2, 4, 4, '#334155');
+        m.box(48, 5, 21, 2, 4, 4, '#334155');
+        // Symmetrical Olympic weight plates (red inner, blue outer)
+        const drawPlate = (x0: number, thick: number, r: number, color: string) => {
+          const cy = 7;
+          const cz = 23;
+          const r2 = r * r;
+          for (let iz = Math.floor(cz - r); iz <= Math.ceil(cz + r); iz++) {
+            for (let iy = Math.floor(cy - r); iy <= Math.ceil(cy + r); iy++) {
+              const d2 = (iy + 0.5 - cy) ** 2 + (iz + 0.5 - cz) ** 2;
+              if (d2 <= r2) {
+                for (let ix = x0; ix < x0 + thick; ix++) {
+                  m.set(ix, iy, iz, d2 < 2.2 ? '#475569' : color);
+                }
+              }
+            }
+          }
+        };
+        drawPlate(6, 4, 7.2, '#dc2626');
+        drawPlate(3, 3, 5.8, '#2563eb');
+        drawPlate(50, 4, 7.2, '#dc2626');
+        drawPlate(54, 3, 5.8, '#2563eb');
+        return m;
+      });
+    case 'dumbbell_rack':
+      return getOrBake('furn:dumbbell_rack', () => {
+        const m = new VoxelModel(60, 26, 26);
+        // Wide bolted foot rails
+        m.box(2, 2, 0, 6, 22, 2, '#0f172a');
+        m.box(52, 2, 0, 6, 22, 2, '#0f172a');
+        // A-frame matte steel uprights
+        m.box(3, 4, 2, 4, 16, 10, '#1e293b');
+        m.box(53, 4, 2, 4, 16, 10, '#1e293b');
+        m.box(3, 4, 12, 4, 11, 10, '#1e293b');
+        m.box(53, 4, 12, 4, 11, 10, '#1e293b');
+        // Two shelf tray beams
+        m.box(6, 12, 7, 48, 8, 2, '#334155');
+        m.box(6, 19, 7, 48, 1, 3, '#475569');
+        m.box(6, 6, 17, 48, 8, 2, '#334155');
+        m.box(6, 13, 17, 48, 1, 3, '#475569');
+        // Graduated dumbbells on lower and upper tiers
+        const drawVoxelDumbbell = (
+          cx: number,
+          cy: number,
+          z: number,
+          headW: number,
+          headD: number,
+          headH: number,
+          accent: string
+        ) => {
+          m.box(cx - Math.floor(headW / 2), cy - 4, z, headW, headD, headH, '#0f172a');
+          m.box(cx - Math.floor(headW / 2), cy + 1, z, headW, headD, headH, '#0f172a');
+          m.box(cx - Math.floor(headW / 2), cy - 1, z + 1, headW, 1, Math.max(1, headH - 2), accent);
+          m.box(cx - Math.floor(headW / 2), cy + 1, z + 1, headW, 1, Math.max(1, headH - 2), accent);
+          m.box(cx - 1, cy - 2, z + Math.floor(headH / 2), 2, 4, 2, '#cbd5e1');
+        };
+        const xs = [12, 21, 30, 39, 48];
+        xs.forEach((x, idx) => {
+          // Lower tier (heavier)
+          drawVoxelDumbbell(x, 16, 9, 5 + (idx >= 2 ? 1 : 0), 3, 4 + (idx >= 3 ? 1 : 0), idx >= 3 ? '#ef4444' : '#f59e0b');
+          // Upper tier (lighter chrome/cyan)
+          drawVoxelDumbbell(x, 10, 19, 4 + (idx >= 3 ? 1 : 0), 3, 3 + (idx >= 2 ? 1 : 0), '#38bdf8');
+        });
+        return m;
+      });
+    case 'yoga_mat': {
+      const isLav = item.meta?.variant === 'lavender';
+      return getOrBake(`furn:yoga_mat:${isLav ? 'lav' : 'teal'}`, () => {
+        const base = isLav ? '#8b5cf6' : '#14b8a6';
+        const dark = isLav ? '#5b21b6' : '#0f766e';
+        const rollHi = isLav ? '#c4b5fd' : '#5eead4';
+        const m = new VoxelModel(28, 58, 8);
+        // Flat woven mat body
+        m.box(2, 6, 0, 24, 50, 1, dark);
+        m.box(3, 7, 1, 22, 48, 1, base);
+        // Alignment center stripe & lotus diamond
+        m.box(13, 14, 1, 2, 34, 1, '#e2e8f0');
+        m.box(11, 30, 1, 6, 2, 1, '#e2e8f0');
+        // Rolled top edge cylinder along x axis
+        for (let iz = 0; iz < 7; iz++) {
+          for (let iy = 1; iy < 9; iy++) {
+            const dy = iy + 0.5 - 5;
+            const dz = iz + 0.5 - 3.5;
+            const d2 = dy * dy + dz * dz;
+            if (d2 <= 12.5) {
+              const col = d2 < 2.2 ? '#0f172a' : iz >= 5 ? rollHi : dz < 0 ? dark : base;
+              m.box(2, iy, iz, 24, 1, 1, col);
+            }
+          }
+        }
+        return m;
+      });
+    }
+    case 'punching_bag':
+      return getOrBake('furn:punching_bag', () => {
+        const m = new VoxelModel(26, 26, 44);
+        // Heavy dark steel cross base stand
+        m.cyl(13, 13, 0, 9, 2, '#0f172a');
+        m.cyl(13, 13, 2, 6, 2, '#334155');
+        // Rear curved steel support mast & overhead hanger arm
+        m.box(19, 11, 2, 4, 4, 38, '#1e293b');
+        m.box(20, 12, 2, 1, 2, 37, '#475569');
+        m.box(10, 11, 38, 13, 4, 3, '#1e293b');
+        m.box(11, 12, 41, 10, 2, 1, '#475569');
+        // Hanging metallic link chain
+        m.box(11, 12, 33, 2, 2, 5, '#cbd5e1');
+        // Thick crimson leather heavy bag cylinder
+        m.cyl(12, 13, 10, 5.2, 23, '#b91c1c');
+        // Subtle leather highlight band & black stitched collars
+        m.box(7, 13, 12, 2, 3, 18, '#ef4444');
+        m.cyl(12, 13, 30, 5.4, 2, '#0f172a');
+        m.cyl(12, 13, 11, 5.4, 2, '#0f172a');
+        m.box(9, 17, 20, 6, 2, 2, '#f8fafc');
+        return m;
+      });
+    case 'pullup_rig':
+      return getOrBake('furn:pullup_rig', () => {
+        const m = new VoxelModel(60, 26, 46);
+        // Bolted matte-black floor plates
+        m.box(3, 6, 0, 12, 14, 2, '#0f172a');
+        m.box(45, 6, 0, 12, 14, 2, '#0f172a');
+        m.box(4, 7, 2, 10, 12, 1, '#334155');
+        m.box(46, 7, 2, 10, 12, 1, '#334155');
+        // Anchor bolt dots
+        m.set(5, 8, 3, '#94a3b8');
+        m.set(12, 8, 3, '#94a3b8');
+        m.set(5, 17, 3, '#94a3b8');
+        m.set(12, 17, 3, '#94a3b8');
+        m.set(47, 8, 3, '#94a3b8');
+        m.set(54, 8, 3, '#94a3b8');
+        m.set(47, 17, 3, '#94a3b8');
+        m.set(54, 17, 3, '#94a3b8');
+        // Twin heavy matte-black steel upright columns
+        m.box(7, 11, 2, 4, 4, 42, '#0f172a');
+        m.box(49, 11, 2, 4, 4, 42, '#0f172a');
+        m.box(8, 12, 3, 2, 2, 40, '#1e293b');
+        m.box(50, 12, 3, 2, 2, 40, '#1e293b');
+        // Upper structural beam & corner gussets
+        m.box(6, 10, 42, 48, 6, 3, '#1e293b');
+        m.box(7, 11, 45, 46, 4, 1, '#334155');
+        m.box(11, 11, 36, 4, 4, 6, '#334155');
+        m.box(45, 11, 36, 4, 4, 6, '#334155');
+        // Main knurled steel pull-up crossbar
+        m.box(11, 12, 38, 38, 2, 2, '#94a3b8');
+        m.box(11, 12, 40, 38, 2, 1, '#cbd5e1');
+        // Bright yellow outer grip sleeves
+        m.box(15, 11, 37, 8, 4, 4, '#eab308');
+        m.box(37, 11, 37, 8, 4, 4, '#eab308');
+        m.box(16, 11, 41, 6, 4, 1, '#fef08a');
+        m.box(38, 11, 41, 6, 4, 1, '#fef08a');
+        // Bright cyan inner neutral grip handles & sleeves
+        m.box(26, 11, 37, 3, 4, 4, '#0891b2');
+        m.box(31, 11, 37, 3, 4, 4, '#0891b2');
+        m.box(26, 8, 38, 3, 9, 2, '#22d3ee');
+        m.box(31, 8, 38, 3, 9, 2, '#22d3ee');
+        return m;
+      });
     default:
       return null;
   }

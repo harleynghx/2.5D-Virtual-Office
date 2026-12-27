@@ -69,7 +69,7 @@ export interface OfficeCanvasHandle {
   fitOffice: () => void;
   rotateView: (steps: number) => void;
   toggleView: () => void;
-  triggerLocalEmote: (emote: EmoteId) => void;
+  triggerLocalEmote: (emote: EmoteId, opts?: { silent?: boolean }) => void;
   showLocalSpeech: (text: string) => void;
   showRemoteSpeech: (userId: string, text: string) => void;
   applyRemoteWalk: (payload: WalkTargetPayload) => void;
@@ -83,6 +83,8 @@ export interface OfficeCanvasHandle {
 export interface OfficeCanvasProps {
   layout: OfficeLayout;
   activeFloorId?: string;
+  stairsUpLabel?: string;
+  stairsDownLabel?: string;
   localUserId: string;
   localPresence: PresenceState;
   peers: Record<string, PresenceState>;
@@ -132,6 +134,8 @@ const PROXIMITY_HALO_PX = 4.5 * TILE_SIZE; // 144px
 export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   layout,
   activeFloorId = 'floor-1',
+  stairsUpLabel,
+  stairsDownLabel,
   localUserId,
   localPresence,
   peers,
@@ -178,6 +182,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const propsRef = useRef({
     layout: effectiveLayout,
     activeFloorId,
+    stairsUpLabel,
+    stairsDownLabel,
     localUserId,
     localPresence,
     peers,
@@ -198,6 +204,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   propsRef.current = {
     layout: effectiveLayout,
     activeFloorId,
+    stairsUpLabel,
+    stairsDownLabel,
     localUserId,
     localPresence,
     peers,
@@ -635,7 +643,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       fitOffice: runFitOffice,
       rotateView: runRotate,
       toggleView: runToggleView,
-      triggerLocalEmote: (emote: EmoteId) => {
+      triggerLocalEmote: (emote: EmoteId, opts?: { silent?: boolean }) => {
         const me = localSimRef.current;
         const now = performance.now();
         me.activeEmote = emote;
@@ -652,7 +660,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           now,
           emote === 'dance' ? 1200 : 650
         );
-        soundEngine.playSfx('emoteChime');
+        if (!opts?.silent) {
+          soundEngine.playSfx('emoteChime');
+        }
       },
       showLocalSpeech: (text: string) => {
         localSimRef.current.speechText = text;
@@ -1943,11 +1953,23 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
                 : nearest.type === 'elevator'
                 ? 'Elevator'
                 : nearest.type === 'stairs_up'
-                ? 'Go Upstairs'
+                ? propsRef.current.stairsUpLabel ?? 'Go Upstairs'
                 : nearest.type === 'stairs_down'
-                ? 'Go Downstairs'
+                ? propsRef.current.stairsDownLabel ?? 'Go Downstairs'
                 : nearest.type === 'arcade_cabinet'
                 ? 'Arcade'
+                : nearest.type === 'treadmill'
+                ? 'Treadmill'
+                : nearest.type === 'bench_press'
+                ? 'Bench Press'
+                : nearest.type === 'dumbbell_rack'
+                ? 'Dumbbell Rack'
+                : nearest.type === 'yoga_mat'
+                ? 'Yoga Mat'
+                : nearest.type === 'punching_bag'
+                ? 'Punching Bag'
+                : nearest.type === 'pullup_rig'
+                ? 'Pull-up Rig'
                 : FURNITURE_SPECS[nearest.type]?.label ?? 'Interact',
           }
         : null;

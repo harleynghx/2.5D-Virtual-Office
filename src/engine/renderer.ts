@@ -684,16 +684,22 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
     case 'reception_desk':
     case 'coffee_machine':
     case 'cabinet':
+    case 'treadmill':
       return -4;
+    case 'dumbbell_rack':
+      return -6;
     case 'bookshelf':
+    case 'pullup_rig':
       return -16;
     case 'whiteboard':
     case 'planter_box':
       return -10;
     case 'filing_cabinet':
+    case 'bench_press':
       return -8;
     case 'floor_lamp':
     case 'shelf':
+    case 'punching_bag':
       return -12;
     case 'patio_umbrella':
       return -14;
@@ -706,10 +712,25 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
     case 'ping_pong':
     case 'stairs_up':
     case 'stairs_down':
+    case 'yoga_mat':
       return 0;
     default:
       return -2;
   }
+}
+
+function isFloorMatItem(type: FurnitureItem['type']): boolean {
+  return type === 'rug_lounge' || type === 'rug_entry' || type === 'yoga_mat';
+}
+
+function getFloorMatSprite(
+  atlas: ReturnType<typeof getOfficeSpriteAtlas>,
+  item: FurnitureItem
+): SpriteSurface | undefined {
+  if (item.type === 'yoga_mat' && item.meta?.variant === 'lavender') {
+    return atlas.furniture.yoga_mat_lavender ?? atlas.furniture.yoga_mat;
+  }
+  return atlas.furniture[item.type];
 }
 
 function getFurnitureDrawAnchor(item: FurnitureItem): {
@@ -872,8 +893,8 @@ function drawSkyBackdrop(
       { bx: 0.08, by: 0.14, w: 112, h: 24 },
       { bx: 0.44, by: 0.22, w: 140, h: 28 },
       { bx: 0.78, by: 0.12, w: 96, h: 20 },
-      { bx: 0.24, by: 0.76, w: 124, h: 22 },
-      { bx: 0.68, by: 0.82, w: 132, h: 24 },
+      { bx: 0.24, by: 0.62, w: 124, h: 22 },
+      { bx: 0.68, by: 0.66, w: 132, h: 24 },
     ];
     ctx.fillStyle = cloudColor;
     for (const cl of clouds) {
@@ -884,6 +905,82 @@ function drawSkyBackdrop(
       ctx.fillRect(Math.round(cx + cl.w * 0.5), cy - Math.round(cl.h * 0.3), Math.round(cl.w * 0.32), Math.round(cl.h * 0.36));
     }
   }
+
+  // Gentle distant city-skyline silhouette for rooftop depth
+  const drawSkylineLayer = (
+    fill: string,
+    seed: number,
+    minW: number,
+    maxW: number,
+    minH: number,
+    maxH: number,
+    drawWindows: boolean,
+    isNight: boolean
+  ) => {
+    ctx.fillStyle = fill;
+    let x = -8;
+    let idx = 0;
+    while (x < width + 16) {
+      const h1 = ((idx * 73 + seed * 19 + 17) % 97) / 97;
+      const h2 = ((idx * 41 + seed * 31 + 7) % 89) / 89;
+      const bw = Math.round(minW + h1 * (maxW - minW));
+      const bh = Math.round(minH + h2 * (maxH - minH));
+      const by = height - bh;
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, by, bw, bh);
+
+      // Occasional stepped crown or spire antenna
+      if (idx % 3 === 0 && bw >= 36) {
+        const cw = Math.round(bw * 0.54);
+        const ch = Math.round(6 + (idx % 4) * 4);
+        ctx.fillRect(x + Math.round((bw - cw) / 2), by - ch, cw, ch);
+      } else if (idx % 5 === 2) {
+        const ax = x + Math.round(bw * 0.5);
+        ctx.fillRect(ax, by - 14, 2, 14);
+        if (drawWindows) {
+          const blink = Math.sin(now * 0.003 + idx * 1.9) > 0.15;
+          if (blink) {
+            ctx.fillStyle = isNight ? 'rgba(248, 113, 113, 0.85)' : 'rgba(251, 146, 60, 0.7)';
+            ctx.fillRect(ax, by - 16, 2, 2);
+          }
+        }
+      }
+
+      if (drawWindows) {
+        for (let wy = by + 8; wy < height - 10; wy += 9) {
+          for (let wx = x + 6; wx < x + bw - 8; wx += 8) {
+            const hash = (wx * 13 + wy * 29 + idx * 7 + seed * 11) % 19;
+            if (hash < (isNight ? 5 : 4)) {
+              const alpha = isNight
+                ? 0.45 + 0.35 * ((hash % 3) / 2)
+                : 0.35 + 0.3 * ((hash % 3) / 2);
+              ctx.fillStyle =
+                hash === 0
+                  ? `rgba(125, 211, 252, ${alpha * 0.85})`
+                  : isNight
+                  ? `rgba(254, 240, 138, ${alpha})`
+                  : `rgba(253, 186, 116, ${alpha})`;
+              ctx.fillRect(wx, wy, 3, 4);
+            }
+          }
+        }
+      }
+
+      x += bw - (idx % 2 === 0 ? 2 : 0);
+      idx += 1;
+    }
+  };
+
+  if (lighting === 'day') {
+    drawSkylineLayer('rgba(51, 88, 130, 0.26)', 1, 34, 70, 56, 132, false, false);
+    drawSkylineLayer('rgba(30, 58, 95, 0.38)', 2, 28, 62, 34, 88, false, false);
+  } else if (lighting === 'evening') {
+    drawSkylineLayer('rgba(46, 22, 68, 0.56)', 1, 34, 70, 58, 136, false, false);
+    drawSkylineLayer('rgba(19, 14, 38, 0.82)', 2, 28, 62, 36, 94, true, false);
+  } else {
+    drawSkylineLayer('rgba(10, 18, 38, 0.72)', 1, 34, 70, 58, 136, false, true);
+    drawSkylineLayer('rgba(4, 8, 20, 0.92)', 2, 28, 62, 36, 94, true, true);
+  }
 }
 
 function computeDeskRugSig(
@@ -892,6 +989,10 @@ function computeDeskRugSig(
 ): string {
   let sig = '';
   for (const f of layout.furniture) {
+    if (f.type === 'yoga_mat') {
+      sig += `ym:${f.id}:${f.x}:${f.y}:${f.w}:${f.h}:${f.dir ?? 'down'}:${f.meta?.variant ?? 'teal'}|`;
+      continue;
+    }
     if (f.type !== 'desk_slot') continue;
     const rugColor = deskCustomizations[f.id]?.rugColor;
     if (rugColor && rugColor !== 'none') {
@@ -906,10 +1007,6 @@ function getCachedFloorEntry(
   deskCustomizations: Record<string, DeskCustomization>
 ): FloorSurfaceCacheEntry {
   const cached = floorSurfaceCache.get(layout);
-  if (cached && cached.lastCustomsRef === deskCustomizations) {
-    return cached;
-  }
-
   const rugSig = computeDeskRugSig(layout, deskCustomizations);
   if (cached && cached.rugSig === rugSig) {
     cached.lastCustomsRef = deskCustomizations;
@@ -966,8 +1063,8 @@ function getCachedFloorEntry(
   }
 
   for (const item of layout.furniture) {
-    if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
-      const spr = atlas.furniture[item.type];
+    if (isFloorMatItem(item.type)) {
+      const spr = getFloorMatSprite(atlas, item);
       if (spr) {
         const dir = item.dir ?? 'down';
         if (dir === 'down') {
@@ -1629,6 +1726,124 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   ctx.restore();
 }
 
+function drawPullupRigSide2D(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  dir: Direction
+): void {
+  const mirror = dir === 'right';
+  const bx = Math.round(px);
+  const by = Math.round(py);
+  ctx.save();
+  if (mirror) {
+    ctx.translate(bx + 16, by);
+    ctx.scale(-1, 1);
+    ctx.translate(-(bx + 16), -by);
+  }
+  // Ground shadows under north/south bolted steel plates (1×2 = 32×64 footprint)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+  ctx.fillRect(bx + 9, by + 11, 14, 6);
+  ctx.fillRect(bx + 9, by + 56, 14, 6);
+
+  // North & south bolted steel floor plates
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(bx + 10, by + 8, 12, 7);
+  ctx.fillRect(bx + 10, by + 52, 12, 8);
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(bx + 11, by + 9, 10, 4);
+  ctx.fillRect(bx + 11, by + 53, 10, 4);
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(bx + 12, by + 10, 1, 1);
+  ctx.fillRect(bx + 19, by + 10, 1, 1);
+  ctx.fillRect(bx + 12, by + 54, 1, 1);
+  ctx.fillRect(bx + 19, by + 54, 1, 1);
+
+  // Rear upright column
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(bx + 13, by - 14, 6, 26);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(bx + 14, by - 13, 4, 24);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(bx + 14, by - 13, 1, 24);
+
+  // Upper side structural beam spanning north-south 2-tile footprint
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(bx + 12, by - 15, 8, 36);
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(bx + 13, by - 14, 6, 34);
+
+  // Main knurled steel crossbar along the 1×2 depth + bright yellow outer grip sleeves
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(bx + 15, by - 8, 3, 28);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(bx + 15, by - 8, 1, 28);
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(bx + 14, by - 4, 5, 7);
+  ctx.fillRect(bx + 14, by + 10, 5, 7);
+
+  // Front upright column (in front of rear beam for upright depth read)
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(bx + 13, by + 17, 6, 40);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(bx + 14, by + 18, 4, 38);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(bx + 14, by + 18, 1, 38);
+  for (let hy = by + 24; hy <= by + 48; hy += 4) {
+    ctx.fillStyle = '#0b0f18';
+    ctx.fillRect(bx + 16, hy, 1, 1);
+  }
+  ctx.restore();
+}
+
+function drawStairsChevronPulse(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  isUp: boolean,
+  scale: number,
+  now: number
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(now * 0.0055 + (isUp ? 0 : Math.PI));
+  const bob = Math.sin(now * 0.0055 + (isUp ? 0 : Math.PI)) * 2.5 * scale * (isUp ? -1 : 1);
+  const w = 9 * scale;
+  const h = 6 * scale;
+  const y = cy + bob;
+  ctx.save();
+  ctx.globalAlpha = 0.34 + 0.32 * pulse;
+  ctx.strokeStyle = isUp ? '#facc15' : '#38bdf8';
+  ctx.lineWidth = Math.max(1.8, 2.6 * scale);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (isUp) {
+    ctx.moveTo(cx - w, y + h * 0.5);
+    ctx.lineTo(cx, y - h * 0.5);
+    ctx.lineTo(cx + w, y + h * 0.5);
+  } else {
+    ctx.moveTo(cx - w, y - h * 0.5);
+    ctx.lineTo(cx, y + h * 0.5);
+    ctx.lineTo(cx + w, y - h * 0.5);
+  }
+  ctx.stroke();
+
+  ctx.globalAlpha = 0.16 + 0.18 * pulse;
+  ctx.fillStyle = isUp ? '#fde047' : '#7dd3fc';
+  ctx.beginPath();
+  if (isUp) {
+    ctx.moveTo(cx - w * 0.72, y + h * 0.5);
+    ctx.lineTo(cx, y - h * 0.28);
+    ctx.lineTo(cx + w * 0.72, y + h * 0.5);
+  } else {
+    ctx.moveTo(cx - w * 0.72, y - h * 0.5);
+    ctx.lineTo(cx, y + h * 0.28);
+    ctx.lineTo(cx + w * 0.72, y - h * 0.5);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 function renderClassic2D(
   input: RenderSceneInput & {
     zoom: number;
@@ -1780,8 +1995,8 @@ function renderClassic2D(
 
   if (layers.rugs) {
     for (const item of layout.furniture) {
-      if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
-        const spr = atlas.furniture[item.type];
+      if (isFloorMatItem(item.type)) {
+        const spr = getFloorMatSprite(atlas, item);
         if (spr) {
           const dir = item.dir ?? 'down';
           if (dir === 'down') {
@@ -1952,6 +2167,8 @@ function renderClassic2D(
         ctx.drawImage(back as CanvasImageSource, px, py);
       } else if (pType === 'spark_pet') {
         drawPetBillboard(ctx, getOfficePetSpriteSet().frames[`${pDir}_idle`], px + pw / 2, py + ph / 2, 1, 0);
+      } else if (pType === 'pullup_rig' && (pDir === 'left' || pDir === 'right')) {
+        drawPullupRigSide2D(ctx, px, py, pDir);
       } else {
         const spr = atlas.furniture[pType];
         if (spr) {
@@ -1960,12 +2177,16 @@ function renderClassic2D(
           const ch = spec.h * TILE_SIZE;
           const topOff = getCanonicalTopOffset(pType);
           ctx.translate(Math.round(px + pw / 2), Math.round(py + ph / 2));
-          if (
+          if (pType === 'punching_bag' && pDir === 'right') {
+            ctx.scale(-1, 1);
+          } else if (
             pType !== 'atrium_tree' &&
             pType !== 'stairs_up' &&
             pType !== 'stairs_down' &&
             pType !== 'elevator' &&
-            pType !== 'patio_umbrella'
+            pType !== 'patio_umbrella' &&
+            pType !== 'punching_bag' &&
+            pType !== 'pullup_rig'
           ) {
             ctx.rotate(dirToTurnRad(pDir));
           }
@@ -2021,7 +2242,7 @@ function renderClassic2D(
   const entities: RenderableEntity[] = [];
 
   for (const item of layers.furniture ? layout.furniture : []) {
-    if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
+    if (isFloorMatItem(item.type)) continue;
 
     if (item.type === 'spark_pet') {
       const pose = editorPreview?.active ? { item, bob: 0, pose: 'idle' as const } : getRoamingPetPose(layout, item, Date.now());
@@ -2069,16 +2290,35 @@ function renderClassic2D(
       sortY,
       subLayer: 2,
       draw: (c) => {
+        if (item.type === 'pullup_rig' && (itemDir === 'left' || itemDir === 'right')) {
+          drawPullupRigSide2D(c, item.x * TILE_SIZE, item.y * TILE_SIZE, itemDir);
+          return;
+        }
+        const mirrorBag = item.type === 'punching_bag' && itemDir === 'right';
         const rotated =
           itemDir !== 'down' &&
           item.type !== 'atrium_tree' &&
           item.type !== 'stairs_up' &&
           item.type !== 'stairs_down' &&
           item.type !== 'elevator' &&
-          item.type !== 'patio_umbrella';
+          item.type !== 'patio_umbrella' &&
+          item.type !== 'punching_bag' &&
+          item.type !== 'pullup_rig';
         let drawOriginX = dx;
         let drawOriginY = dy;
-        if (rotated) {
+        if (mirrorBag) {
+          const spec = FURNITURE_SPECS[item.type];
+          const canonW = spec.w * TILE_SIZE;
+          const canonH = spec.h * TILE_SIZE;
+          c.save();
+          c.translate(
+            Math.round((item.x + item.w / 2) * TILE_SIZE),
+            Math.round((item.y + item.h / 2) * TILE_SIZE)
+          );
+          c.scale(-1, 1);
+          drawOriginX = Math.round(-canonW / 2);
+          drawOriginY = Math.round(-canonH / 2 + getCanonicalTopOffset(item.type));
+        } else if (rotated) {
           const spec = FURNITURE_SPECS[item.type];
           const canonW = spec.w * TILE_SIZE;
           const canonH = spec.h * TILE_SIZE;
@@ -2093,6 +2333,17 @@ function renderClassic2D(
         }
 
         c.drawImage(sprite as CanvasImageSource, drawOriginX, drawOriginY);
+
+        if (item.type === 'stairs_up' || item.type === 'stairs_down') {
+          drawStairsChevronPulse(
+            c,
+            (item.x + item.w / 2) * TILE_SIZE,
+            (item.y + item.h / 2) * TILE_SIZE,
+            item.type === 'stairs_up',
+            1,
+            now
+          );
+        }
 
         if (item.type === 'floor_lamp' && floorLampStates[item.id] === false) {
           c.fillStyle = 'rgba(15, 23, 42, 0.45)';
@@ -2146,7 +2397,7 @@ function renderClassic2D(
           c.fillRect(drawOriginX + 10, drawOriginY + 12, 12, 4);
         }
 
-        if (rotated) {
+        if (rotated || mirrorBag) {
           c.restore();
         }
       },
@@ -2550,6 +2801,21 @@ function renderClassic2D(
           76,
           `rgba(235, 245, 255, ${intensity * 0.95})`
         );
+      } else if (item.type === 'treadmill') {
+        const d = item.dir ?? 'down';
+        const gx =
+          d === 'left'
+            ? (item.x + item.w - 0.22) * TILE_SIZE
+            : d === 'right'
+            ? (item.x + 0.22) * TILE_SIZE
+            : (item.x + item.w / 2) * TILE_SIZE;
+        const gy =
+          d === 'up'
+            ? (item.y + item.h - 0.22) * TILE_SIZE
+            : d === 'down'
+            ? (item.y + 0.22) * TILE_SIZE
+            : (item.y + item.h / 2) * TILE_SIZE;
+        drawGlow(gx, gy, 32, `rgba(56, 189, 248, ${intensity * 0.72})`);
       }
     }
 
@@ -2675,8 +2941,8 @@ function renderDiorama25D(
       }
       if (layers.rugs) {
         for (const item of layout.furniture) {
-          if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
-            const spr = atlas.furniture[item.type];
+          if (isFloorMatItem(item.type)) {
+            const spr = getFloorMatSprite(atlas, item);
             if (!spr) continue;
             const dir = item.dir ?? 'down';
             if (dir === 'down') {
@@ -2861,7 +3127,7 @@ function renderDiorama25D(
   }
 
   for (const item of layers.furniture ? layout.furniture : []) {
-    if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
+    if (isFloorMatItem(item.type)) continue;
 
     if (item.type === 'spark_pet') {
       const pose = input.editorPreview?.active ? { item, bob: 0, pose: 'idle' as const } : getRoamingPetPose(layout, item, Date.now());
@@ -2941,6 +3207,15 @@ function renderDiorama25D(
       subLayer: 2,
       draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, furnTurn, camera, width, height),
     });
+    if (item.type === 'stairs_up' || item.type === 'stairs_down') {
+      const isUp = item.type === 'stairs_up';
+      const arrowPos = projectWorld(wx, wy, isUp ? 22 : 12, camera, width, height);
+      stackItems.push({
+        depth: floorDepth(wx, wy),
+        subLayer: 3,
+        draw: () => drawStairsChevronPulse(ctx, arrowPos.sx, arrowPos.sy, isUp, zoom, now),
+      });
+    }
   }
 
   for (const p of players) {
@@ -3315,6 +3590,21 @@ function renderDiorama25D(
           76,
           `rgba(235, 245, 255, ${intensity * 0.95})`
         );
+      } else if (item.type === 'treadmill') {
+        const d = item.dir ?? 'down';
+        const gx =
+          d === 'left'
+            ? (item.x + item.w - 0.25) * TILE_SIZE
+            : d === 'right'
+            ? (item.x + 0.25) * TILE_SIZE
+            : (item.x + item.w / 2) * TILE_SIZE;
+        const gy =
+          d === 'up'
+            ? (item.y + item.h - 0.25) * TILE_SIZE
+            : d === 'down'
+            ? (item.y + 0.25) * TILE_SIZE
+            : (item.y + item.h / 2) * TILE_SIZE;
+        drawGlow3D(gx, gy, 28, 34, `rgba(56, 189, 248, ${intensity * 0.72})`);
       }
     }
 

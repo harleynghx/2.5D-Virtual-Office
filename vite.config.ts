@@ -242,6 +242,12 @@ export default defineConfig({
           if (normalized.includes('/node_modules/@supabase/')) {
             return 'vendor-supabase';
           }
+          if (normalized.endsWith('/src/engine/voxelStacks.ts')) {
+            return 'engine-voxels';
+          }
+          if (normalized.endsWith('/src/engine/avatarSprites.ts')) {
+            return 'engine-avatars';
+          }
         },
       },
     },

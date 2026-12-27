@@ -544,6 +544,12 @@ const INTERACTIVE_FURNITURE_TYPES: ReadonlySet<FurnitureItem['type']> = new Set(
   'stairs_up',
   'stairs_down',
   'arcade_cabinet',
+  'treadmill',
+  'bench_press',
+  'dumbbell_rack',
+  'yoga_mat',
+  'punching_bag',
+  'pullup_rig',
 ]);
 
 export function findNearestInteractiveFurniture(

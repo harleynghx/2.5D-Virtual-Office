@@ -1,7 +1,8 @@
 import {
   cloneLayout,
-  createDefaultFloor2SkyTerrace,
-  createDefaultFloor3ArcadeDojo,
+  createDefaultFloor2WorkFloor,
+  createDefaultFloor3StudioMeetings,
+  createDefaultFloor4RooftopGym,
 } from '../data/defaultOffice';
 import {
   TILE_SIZE,
@@ -34,7 +35,7 @@ function floorToLayoutView(floor: OfficeFloor): OfficeLayout {
 /**
  * Returns all floors for a layout sorted by ascending level.
  * Legacy v1 layouts without `floors` keep their top-level map verbatim as 1F
- * and append default 2F Sky Terrace + 3F Arcade & Dojo (WeakMap-memoized).
+ * and append default 2F Open Work Floor, 3F Studio & Meetings, + 4F Rooftop Gym & Chill (WeakMap-memoized).
  */
 export function getLayoutFloors(layout: OfficeLayout): OfficeFloor[] {
   if (layout.floors && layout.floors.length > 0) {
@@ -154,8 +155,9 @@ export function getLayoutFloors(layout: OfficeLayout): OfficeFloor[] {
 
   const floors = [
     floor1,
-    createDefaultFloor2SkyTerrace(),
-    createDefaultFloor3ArcadeDojo(),
+    createDefaultFloor2WorkFloor(),
+    createDefaultFloor3StudioMeetings(),
+    createDefaultFloor4RooftopGym(),
   ];
   legacyFloorsCache.set(layout, floors);
   return floors;
@@ -475,7 +477,7 @@ function clampFloorDim(raw: number | undefined, fallback: number, min: number, m
 
 export function addFloorToLayout(
   layout: OfficeLayout,
-  opts: { name: string; theme: FloorTheme; width?: number; height?: number }
+  opts: { name: string; theme: FloorTheme; width?: number; height?: number; flair?: 'gym' }
 ): OfficeLayout {
   const floors = getLayoutFloors(layout).map(cloneFloorDeep);
   if (floors.length >= MAX_FLOORS) {
@@ -498,6 +500,7 @@ export function addFloorToLayout(
   const elevX = Math.max(2, Math.min(width - 4, Math.floor(width / 2) - 1));
   const w1 = Math.max(2, Math.floor(width * 0.25));
   const w2 = Math.min(width - 4, Math.floor(width * 0.72));
+  const wantsGym = opts.flair === 'gym' || /\b(gym|fitness|workout)\b/i.test(opts.name);
 
   const tiles: TileType[][] = Array.from({ length: height }, (_, y) =>
     Array.from({ length: width }, (_, x): TileType => {
@@ -510,6 +513,9 @@ export function addFloorToLayout(
         if (y === height - 2) return 'railing';
         if (x === 1 || x === width - 2) return 'railing_v';
         if (y >= 2 && y <= 5 && x >= elevX - 1 && x <= elevX + 2) return 'floor_rooftop_concrete';
+        if (wantsGym && x >= 2 && x <= Math.max(2, elevX - 2) && y >= 2 && y <= height - 3) {
+          return 'floor_gym';
+        }
         return 'floor_rooftop_deck';
       }
       if (opts.theme === 'arcade') {
@@ -531,7 +537,7 @@ export function addFloorToLayout(
       // custom theme
       if (y === 0 || y === height - 1 || x === 0 || x === width - 1) return 'wall_top';
       if (y === 1) return 'wall_front';
-      return 'floor_wood';
+      return wantsGym ? 'floor_gym' : 'floor_wood';
     })
   );
 

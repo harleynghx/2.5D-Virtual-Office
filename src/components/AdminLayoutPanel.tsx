@@ -50,6 +50,7 @@ export const TILE_CHOICES: { id: TileType; label: string }[] = [
   { id: 'floor_rooftop_turf', label: 'Rooftop Turf' },
   { id: 'floor_rooftop_concrete', label: 'Concrete Paver' },
   { id: 'floor_arcade', label: 'Arcade Carpet' },
+  { id: 'floor_gym', label: 'Gym Rubber Mat' },
   { id: 'floor_void', label: 'Sky / Void' },
   { id: 'railing', label: 'Glass Railing' },
   { id: 'railing_v', label: 'Glass Rail (V)' },
@@ -98,6 +99,12 @@ export const FURNITURE_CHOICES: FurnitureType[] = [
   'arcade_cabinet',
   'patio_umbrella',
   'planter_box',
+  'treadmill',
+  'bench_press',
+  'dumbbell_rack',
+  'yoga_mat',
+  'punching_bag',
+  'pullup_rig',
 ];
 
 const thumbCache = new Map<string, string>();
@@ -196,7 +203,9 @@ export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string
         ft === 'stairs_up' ||
         ft === 'stairs_down' ||
         ft === 'arcade_cabinet' ||
-        ft === 'patio_umbrella';
+        ft === 'patio_umbrella' ||
+        ft === 'punching_bag' ||
+        ft === 'pullup_rig';
       const rot = !keepUpright && dir ? dirToTurnRad(dir) : 0;
       const rotatedSide = !keepUpright && (dir === 'left' || dir === 'right');
       const bw = rotatedSide ? spr.height : spr.width;

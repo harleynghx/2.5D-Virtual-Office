@@ -228,6 +228,55 @@ function buildTiles(): Record<TileType, SpriteSurface> {
       ctx.fillRect(27, 15, 1, 1);
     }),
 
+    floor_gym: makeTile((ctx) => {
+      // Dark slate-charcoal interlocking rubber gym mat
+      ctx.fillStyle = '#1f2633';
+      ctx.fillRect(0, 0, 32, 32);
+      // Alternating subtle vulcanized tile panels
+      ctx.fillStyle = '#252e3d';
+      ctx.fillRect(1, 1, 14, 14);
+      ctx.fillRect(17, 17, 14, 14);
+      ctx.fillStyle = '#212a38';
+      ctx.fillRect(17, 1, 14, 14);
+      ctx.fillRect(1, 17, 14, 14);
+      // Recessed matte tile seams + crisp muted cyan-slate bevel
+      ctx.fillStyle = '#151b24';
+      ctx.fillRect(0, 15, 32, 2);
+      ctx.fillRect(15, 0, 2, 32);
+      ctx.fillRect(0, 31, 32, 1);
+      ctx.fillRect(31, 0, 1, 32);
+      ctx.fillStyle = '#2f3d52';
+      ctx.fillRect(1, 1, 14, 1);
+      ctx.fillRect(17, 1, 14, 1);
+      ctx.fillRect(1, 17, 14, 1);
+      ctx.fillRect(17, 17, 14, 1);
+      // Faint muted cyan seam accent & subtle track dashes
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.fillRect(4, 7, 6, 1);
+      ctx.fillRect(21, 7, 6, 1);
+      ctx.fillRect(4, 23, 6, 1);
+      ctx.fillRect(21, 23, 6, 1);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.fillRect(0, 16, 32, 1);
+      // Recycled rubber crumb speckles
+      ctx.fillStyle = '#334155';
+      const lightSpecks: [number, number][] = [
+        [3, 4], [11, 5], [7, 11], [20, 3], [28, 10], [24, 13],
+        [5, 20], [12, 27], [2, 28], [19, 21], [26, 26], [29, 19],
+      ];
+      for (const [sx, sy] of lightSpecks) {
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+      ctx.fillStyle = '#141923';
+      const darkSpecks: [number, number][] = [
+        [8, 3], [4, 12], [13, 9], [22, 6], [27, 4], [18, 12],
+        [9, 19], [3, 25], [13, 22], [23, 20], [28, 28], [20, 29],
+      ];
+      for (const [sx, sy] of darkSpecks) {
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+    }),
+
     floor_void: makeTile(() => {
       // Fully transparent so renderer draws lighting-aware sky/sunset/stars backdrop
     }),
@@ -2075,6 +2124,403 @@ function buildFurniture(): Record<string, SpriteSurface> {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(fx + 1, fy + 1, 1, 1);
     }
+    return s;
+  })();
+
+  // Treadmill (32x68, w=1, h=2, topOffset=-4)
+  map.treadmill = (() => {
+    const s = createSurface(32, 68);
+    const ctx = get2DContext(s);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+    ctx.fillRect(3, 61, 26, 6);
+    // Heavy matte chassis deck
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(3, 18, 26, 46);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(4, 19, 24, 44);
+    // Brushed silver side foot rails
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(4, 21, 4, 41);
+    ctx.fillRect(24, 21, 4, 41);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(5, 22, 2, 39);
+    ctx.fillRect(25, 22, 2, 39);
+    // Grip texture dots on rails
+    ctx.fillStyle = '#475569';
+    for (let gy = 26; gy <= 56; gy += 6) {
+      ctx.fillRect(5, gy, 2, 1);
+      ctx.fillRect(25, gy, 2, 1);
+    }
+    // Dark rubber running belt tread
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(8, 22, 16, 40);
+    ctx.fillStyle = '#1e293b';
+    for (let by = 24; by <= 58; by += 4) {
+      ctx.fillRect(9, by, 14, 1);
+    }
+    // Subtle center speed stripe on belt
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(15, 24, 2, 34);
+    // Rear end-caps & leveling rollers
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(3, 62, 26, 3);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(4, 62, 4, 2);
+    ctx.fillRect(24, 62, 4, 2);
+    // Front motor shroud
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(3, 15, 26, 9);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(5, 16, 22, 6);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(8, 17, 16, 2);
+    // Side handrails reaching back from console
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(2, 14, 3, 22);
+    ctx.fillRect(27, 14, 3, 22);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(3, 15, 1, 18);
+    ctx.fillRect(28, 15, 1, 18);
+    // Angled upper console hood
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(2, 2, 28, 15);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(3, 3, 26, 13);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(4, 3, 24, 2);
+    // Glowing LED display screen (cyan/emerald telemetry)
+    ctx.fillStyle = '#04121f';
+    ctx.fillRect(6, 5, 20, 7);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(7, 6, 8, 2);
+    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(16, 6, 4, 2);
+    ctx.fillRect(21, 7, 3, 4);
+    ctx.fillRect(18, 9, 2, 2);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(7, 9, 5, 2);
+    ctx.fillRect(13, 10, 4, 1);
+    // Console control buttons + red safety clip
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(6, 13, 4, 2);
+    ctx.fillRect(22, 13, 4, 2);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(14, 13, 4, 2);
+    return s;
+  })();
+
+  // Bench Press (64x40, w=2, h=1, topOffset=-8)
+  map.bench_press = (() => {
+    const s = createSurface(64, 40);
+    const ctx = get2DContext(s);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+    ctx.fillRect(8, 33, 48, 5);
+    // Rear steel cross-stabilizer & floor plates
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(14, 26, 36, 4);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(16, 6, 4, 25);
+    ctx.fillRect(44, 6, 4, 25);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(17, 7, 1, 22);
+    ctx.fillRect(45, 7, 1, 22);
+    // Front foot stabilizer for bench
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(24, 31, 16, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(29, 27, 6, 5);
+    // J-hook cradles holding barbell
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(15, 11, 6, 3);
+    ctx.fillRect(43, 11, 6, 3);
+    // Leather padded bench running forward (+y)
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(23, 9, 18, 26);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(24, 10, 16, 24);
+    // Subtle cushioned edge sheen
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(25, 11, 3, 21);
+    ctx.fillRect(36, 11, 3, 21);
+    // Red racing center stripe on pad
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(31, 11, 2, 22);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(31, 12, 1, 20);
+    // Split gap between headrest and seat pad
+    ctx.fillStyle = '#0b0f18';
+    ctx.fillRect(24, 26, 16, 1);
+    // Knurled chrome barbell shaft across uprights
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(3, 12, 58, 3);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(3, 12, 58, 1);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(22, 12, 20, 3);
+    // Collars
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(11, 10, 2, 7);
+    ctx.fillRect(51, 10, 2, 7);
+    // Olympic weight plates (left: blue outer, red inner)
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(4, 6, 3, 15);
+    ctx.fillStyle = '#3b82f6';
+    ctx.fillRect(4, 6, 1, 14);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(7, 4, 4, 19);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(7, 4, 2, 18);
+    // Olympic weight plates (right: red inner, blue outer)
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(53, 4, 4, 19);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(53, 4, 2, 18);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(57, 6, 3, 15);
+    ctx.fillStyle = '#3b82f6';
+    ctx.fillRect(57, 6, 1, 14);
+    return s;
+  })();
+
+  // Dumbbell Rack (64x38, w=2, h=1, topOffset=-6)
+  map.dumbbell_rack = (() => {
+    const s = createSurface(64, 38);
+    const ctx = get2DContext(s);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+    ctx.fillRect(4, 32, 56, 5);
+    // Matte steel A-frame end legs & crossbars
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(4, 29, 7, 5);
+    ctx.fillRect(53, 29, 7, 5);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(5, 8, 5, 25);
+    ctx.fillRect(54, 8, 5, 25);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(6, 9, 2, 22);
+    ctx.fillRect(55, 9, 2, 22);
+    // Steel bolts on frame
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(7, 10, 1, 1);
+    ctx.fillRect(7, 22, 1, 1);
+    ctx.fillRect(56, 10, 1, 1);
+    ctx.fillRect(56, 22, 1, 1);
+    // Two angled steel shelf trays
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(8, 12, 48, 5);
+    ctx.fillRect(8, 23, 48, 6);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(8, 16, 48, 2);
+    ctx.fillRect(8, 27, 48, 2);
+
+    // Helper for crisp graduated hex dumbbell
+    const drawDumbbell = (cx: number, cy: number, headW: number, headH: number, accent: string) => {
+      // Top & bottom hex heads (vertical pair sitting on angled tray)
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(cx - Math.floor(headW / 2), cy - headH - 2, headW, headH);
+      ctx.fillRect(cx - Math.floor(headW / 2), cy + 2, headW, headH);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(cx - Math.floor(headW / 2) + 1, cy - headH - 2, Math.max(1, headW - 2), 1);
+      ctx.fillRect(cx - Math.floor(headW / 2) + 1, cy + 2, Math.max(1, headW - 2), 1);
+      // Weight color ring
+      ctx.fillStyle = accent;
+      ctx.fillRect(cx - Math.floor(headW / 2), cy - 3, headW, 1);
+      ctx.fillRect(cx - Math.floor(headW / 2), cy + 2, headW, 1);
+      // Knurled chrome handle
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(cx - 1, cy - 2, 2, 4);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(cx - 1, cy - 1, 1, 2);
+    };
+
+    // Upper tier: lighter graduated chrome/cyan dumbbells
+    const upperXs = [14, 23, 32, 41, 50];
+    upperXs.forEach((x, idx) => {
+      drawDumbbell(x, 12, 5 + (idx >= 3 ? 1 : 0), 3 + (idx >= 2 ? 1 : 0), '#38bdf8');
+    });
+    // Lower tier: heavier obsidian/crimson dumbbells
+    const lowerXs = [14, 23, 32, 41, 50];
+    lowerXs.forEach((x, idx) => {
+      drawDumbbell(x, 24, 6 + (idx >= 2 ? 1 : 0), 4 + (idx >= 3 ? 1 : 0), idx >= 3 ? '#ef4444' : '#f59e0b');
+    });
+    return s;
+  })();
+
+  // Helper for crisp walkable rolled yoga mat (32x64, w=1, h=2, topOffset=0)
+  const makeYogaMat = (base: string, dark: string, light: string, rollHi: string) => {
+    const s = createSurface(32, 64);
+    const ctx = get2DContext(s);
+    // Soft grounded shadow edge
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.fillRect(6, 5, 22, 56);
+    // Main flat mat body with rounded-edge border
+    ctx.fillStyle = dark;
+    ctx.fillRect(4, 7, 24, 53);
+    ctx.fillStyle = base;
+    ctx.fillRect(5, 8, 22, 51);
+    // Subtle woven horizontal grip texture
+    ctx.fillStyle = light;
+    ctx.globalAlpha = 0.22;
+    for (let my = 14; my <= 56; my += 4) {
+      ctx.fillRect(6, my, 20, 1);
+    }
+    ctx.globalAlpha = 1;
+    // Serene alignment center line & small lotus-diamond guide
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.30)';
+    ctx.fillRect(15, 16, 2, 36);
+    ctx.fillRect(13, 33, 6, 2);
+    ctx.fillRect(14, 32, 4, 4);
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.22)';
+    ctx.fillRect(7, 13, 18, 1);
+    ctx.fillRect(7, 54, 18, 1);
+    // Rolled cylinder top edge
+    ctx.fillStyle = dark;
+    ctx.fillRect(3, 3, 26, 8);
+    ctx.fillStyle = base;
+    ctx.fillRect(4, 4, 24, 6);
+    ctx.fillStyle = rollHi;
+    ctx.fillRect(5, 4, 22, 2);
+    // Spiral end-cap rings on left & right of roll
+    ctx.fillStyle = dark;
+    ctx.fillRect(3, 5, 2, 4);
+    ctx.fillRect(27, 5, 2, 4);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(4, 6, 1, 2);
+    ctx.fillRect(27, 6, 1, 2);
+    return s;
+  };
+
+  map.yoga_mat = makeYogaMat('#14b8a6', '#0f766e', '#5eead4', '#99f6e4');
+  map.yoga_mat_lavender = makeYogaMat('#8b5cf6', '#5b21b6', '#c4b5fd', '#ddd6fe');
+
+  // Punching Bag (32x44, w=1, h=1, topOffset=-12, upright)
+  map.punching_bag = (() => {
+    const s = createSurface(32, 44);
+    const ctx = get2DContext(s);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(16, 39, 12, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Sturdy dark steel cross base stand
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(6, 36, 20, 4);
+    ctx.fillRect(12, 34, 8, 7);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(7, 36, 18, 2);
+    // Curved rear steel gantry pole & overhead arm
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(23, 4, 4, 34);
+    ctx.fillRect(14, 2, 13, 4);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(24, 5, 1, 31);
+    ctx.fillRect(15, 2, 11, 1);
+    // Hanging metal chain & swivel ring
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(14, 6, 2, 6);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(14, 7, 1, 2);
+    ctx.fillRect(15, 10, 1, 2);
+    // Heavy crimson leather cylindrical bag
+    ctx.fillStyle = '#7f1d1d';
+    ctx.fillRect(9, 12, 12, 22);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(10, 12, 10, 21);
+    // Left crimson highlight + specular stripe
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(10, 13, 4, 19);
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillRect(11, 15, 1, 12);
+    // Top & bottom rounded bag caps
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(10, 11, 10, 2);
+    ctx.fillStyle = '#7f1d1d';
+    ctx.fillRect(10, 33, 10, 2);
+    // Black stitched leather collar straps
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(9, 13, 12, 2);
+    ctx.fillRect(9, 30, 12, 2);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(12, 21, 6, 2);
+    return s;
+  })();
+
+  // Pull-Up Rig (64x48, w=2, h=1, topOffset=-16, upright)
+  map.pullup_rig = (() => {
+    const s = createSurface(64, 48);
+    const ctx = get2DContext(s);
+    // Ground shadows under bolted plates
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+    ctx.fillRect(4, 41, 14, 5);
+    ctx.fillRect(46, 41, 14, 5);
+    // Bolted steel floor plates
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(5, 38, 12, 6);
+    ctx.fillRect(47, 38, 12, 6);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(6, 39, 10, 3);
+    ctx.fillRect(48, 39, 10, 3);
+    // Anchor bolts
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(7, 40, 1, 1);
+    ctx.fillRect(14, 40, 1, 1);
+    ctx.fillRect(49, 40, 1, 1);
+    ctx.fillRect(56, 40, 1, 1);
+    // Twin matte-black square upright columns
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(8, 4, 6, 37);
+    ctx.fillRect(50, 4, 6, 37);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(9, 5, 4, 35);
+    ctx.fillRect(51, 5, 4, 35);
+    // Steel edge highlights & J-cup rack pin holes
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(9, 5, 1, 35);
+    ctx.fillRect(51, 5, 1, 35);
+    for (let hy = 12; hy <= 34; hy += 4) {
+      ctx.fillStyle = '#0b0f18';
+      ctx.fillRect(11, hy, 1, 1);
+      ctx.fillRect(53, hy, 1, 1);
+    }
+    // Corner gusset plates
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(14, 10, 5, 5);
+    ctx.fillRect(45, 10, 5, 5);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(14, 10, 3, 7);
+    ctx.fillRect(47, 10, 3, 7);
+    // Upper structural beam
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(7, 3, 50, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(8, 4, 48, 2);
+    // Main knurled steel pull-up crossbar
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(14, 10, 36, 3);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(14, 10, 36, 1);
+    // High-contrast bright yellow outer grip sleeves
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(18, 9, 7, 5);
+    ctx.fillRect(39, 9, 7, 5);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(19, 9, 5, 1);
+    ctx.fillRect(40, 9, 5, 1);
+    // Bright cyan inner neutral grip handles & sleeve accents
+    ctx.fillStyle = '#0891b2';
+    ctx.fillRect(28, 9, 3, 5);
+    ctx.fillRect(33, 9, 3, 5);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(28, 9, 2, 1);
+    ctx.fillRect(33, 9, 2, 1);
+    ctx.fillRect(28, 12, 3, 5);
+    ctx.fillRect(33, 12, 3, 5);
+    // Matte-black top end caps
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(8, 2, 6, 2);
+    ctx.fillRect(50, 2, 6, 2);
     return s;
   })();
 

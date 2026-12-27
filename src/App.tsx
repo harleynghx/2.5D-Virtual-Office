@@ -266,6 +266,21 @@ export const App: React.FC = () => {
     () => getFloorAsLayout(layout, activeFloor.id),
     [layout, activeFloor.id]
   );
+  const { stairsUpLabel, stairsDownLabel } = useMemo(() => {
+    const nextFloor = floors.find((f) => f.level > activeFloor.level);
+    let prevFloor: (typeof floors)[number] | undefined;
+    for (const f of floors) {
+      if (f.level < activeFloor.level) prevFloor = f;
+    }
+    return {
+      stairsUpLabel: nextFloor
+        ? `Go Up → ${nextFloor.shortLabel} ${nextFloor.name}`
+        : 'Top Floor',
+      stairsDownLabel: prevFloor
+        ? `Go Down → ${prevFloor.shortLabel} ${prevFloor.name}`
+        : 'Ground Floor',
+    };
+  }, [floors, activeFloor.level]);
 
   const [peers, setPeers] = useState<Record<string, PresenceState>>({});
   const [deskAssignments, setDeskAssignments] = useState<DeskAssignment[]>([]);
@@ -1032,9 +1047,9 @@ export const App: React.FC = () => {
   );
 
   const handleTriggerEmote = useCallback(
-    (emote: EmoteId) => {
+    (emote: EmoteId, silent = false) => {
       if (!profile) return;
-      canvasHandleRef.current?.triggerLocalEmote(emote);
+      canvasHandleRef.current?.triggerLocalEmote(emote, silent ? { silent: true } : undefined);
       backend.broadcastEmote({
         userId: profile.id,
         emote,
@@ -1261,12 +1276,49 @@ export const App: React.FC = () => {
           });
           break;
         }
+        case 'treadmill': {
+          soundEngine.playSfx('uiClick');
+          handleTriggerEmote('sweat', true);
+          showToast('Cardio time! Hit the treadmill.');
+          break;
+        }
+        case 'bench_press': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('focus', true);
+          showToast('Crushing a bench press set!');
+          break;
+        }
+        case 'dumbbell_rack': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('focus', true);
+          showToast('Grabbed a pair of dumbbells!');
+          break;
+        }
+        case 'yoga_mat': {
+          soundEngine.playSfx('gymBell');
+          handleTriggerEmote('heart', true);
+          showToast('Deep breath & stretch on the rooftop.');
+          break;
+        }
+        case 'punching_bag': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('party', true);
+          showToast('Pow! Nice combo on the heavy bag!');
+          break;
+        }
+        case 'pullup_rig': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('sweat', true);
+          showToast('Clean pull-ups! Feel the burn.');
+          break;
+        }
       }
     },
     [
       activeFloor.level,
       floors,
       giveHeldItem,
+      handleTriggerEmote,
       openPracticeArena,
       profile,
       showToast,
@@ -1752,6 +1804,8 @@ export const App: React.FC = () => {
           <OfficeCanvas
             layout={activeFloorLayout}
             activeFloorId={activeFloor.id}
+            stairsUpLabel={stairsUpLabel}
+            stairsDownLabel={stairsDownLabel}
             localUserId={profile.id}
             localPresence={localPresence}
             peers={peersOnActiveFloor}

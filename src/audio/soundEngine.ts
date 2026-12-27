@@ -27,7 +27,9 @@ export type SfxName =
   | 'plasmaHammer'
   | 'dashWhoosh'
   | 'elevatorDing'
-  | 'petChirp';
+  | 'petChirp'
+  | 'gymThud'
+  | 'gymBell';
 
 export interface JukeboxTrack {
   id: number;
@@ -422,6 +424,23 @@ class SoundEngine {
             break;
           }
         }
+        break;
+      }
+      case 'gymThud': {
+        if (ctx.state !== 'running') break;
+        // Punchy soft low thud (140 -> 48Hz sine drop) + short muted filtered noise slap
+        this.tone(ctx, now, 140, 48, 0.14, 'sine', 0.13);
+        this.tone(ctx, now, 110, 42, 0.1, 'triangle', 0.055);
+        this.playFilteredWhoosh(ctx, ctx.destination, now, 0.065, 0.065, 520, 260);
+        break;
+      }
+      case 'gymBell': {
+        if (ctx.state !== 'running') break;
+        // Serene zen triangle harmonic chime (528Hz + 792Hz) with soft slow fade
+        this.tone(ctx, now, 528, 528, 1.35, 'triangle', 0.07);
+        this.tone(ctx, now, 528, 528, 1.1, 'sine', 0.045);
+        this.tone(ctx, now + 0.015, 792, 792, 1.05, 'triangle', 0.04);
+        this.tone(ctx, now + 0.015, 1056, 1056, 0.7, 'sine', 0.018);
         break;
       }
     }

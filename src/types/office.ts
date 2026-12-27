@@ -13,6 +13,7 @@ export type TileType =
   | 'floor_rooftop_turf'
   | 'floor_rooftop_concrete'
   | 'floor_arcade'
+  | 'floor_gym'
   | 'floor_void'
   | 'wall_top'
   | 'wall_front'
@@ -59,7 +60,13 @@ export type FurnitureType =
   | 'stairs_down'
   | 'arcade_cabinet'
   | 'patio_umbrella'
-  | 'planter_box';
+  | 'planter_box'
+  | 'treadmill'
+  | 'bench_press'
+  | 'dumbbell_rack'
+  | 'yoga_mat'
+  | 'punching_bag'
+  | 'pullup_rig';
 
 export interface FurnitureItem {
   id: string;

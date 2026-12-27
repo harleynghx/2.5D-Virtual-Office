@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Redesign 4-floor HQ with Rooftop Gym, skyline, and chunk splitting
+2026-12-27 14:53 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Redesigned the default HQ into four connected floors (`2,128` total tiles, zero SQL migrations): **1F Pantry & Work Hub** (pantry/cafe, lounge, 2 glass-walled meeting rooms, and **12 working tables on the right side**), **2F Open Work Floor** (**16 working tables** in 4 team pods + hydration corner), **3F Studio & Meetings** (**12 working tables** + 2 glass-walled meeting rooms), and **4F Rooftop Gym & Chill** (rubber gym zone, turf yoga lawn, patio umbrellas, ping-pong, dartboard, and 2 arcade cabinets).
+  - Added the procedural `floor_gym` rubber mat tile and 6 new interactive gym items (`treadmill`, `bench_press`, `dumbbell_rack`, `yoga_mat` in teal & lavender, `punching_bag`, `pullup_rig`) in both 2D and 2.5D voxels with new `gymThud` and `gymBell` Web Audio SFX, workout emotes, toasts, and Map Editor catalog entries.
+  - Added a procedural two-layer city skyline silhouette with lit evening/night windows and tower beacons behind the rooftop, pulsing directional stair chevrons, destination-aware `[E]` stair prompts (`Go Up → 2F Open Work Floor`), and split `▲ UP` / `▼ DN` minimap stair markers.
+  - Fixed post-sprint audit findings: added `floor_gym` & gym props to `OfficeMinimap`, added `yoga_mat` to rug-layer hit-testing and `floorSurfaceCache` signatures, aligned `pullup_rig` 2D/2.5D rotation, and split `engine-voxels` & `engine-avatars` chunks so `index.js` dropped back to `434.18 kB`.
+- **Supabase SQL touched:** None
+
 ### Add Pomodoro timer, ambient soundscapes, minimap, follow mode, and proximity
 2026-12-27 13:38 · `aryan-dev` · **Aryan**
 

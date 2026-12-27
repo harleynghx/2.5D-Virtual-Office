@@ -63,6 +63,8 @@ function getTileColor(tile: TileType): string | null {
       return '#4a8844';
     case 'floor_rooftop_concrete':
       return '#7c8694';
+    case 'floor_gym':
+      return '#1f2937';
     case 'wall_top':
       return '#1e293b';
     case 'wall_front':
@@ -185,6 +187,11 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
             ? 'rgba(56, 189, 248, 0.18)'
             : 'rgba(245, 200, 76, 0.18)';
         ctx.fillRect(fx, fy, fw, fh);
+      } else if (item.type === 'yoga_mat') {
+        ctx.fillStyle = item.meta?.variant === 'lavender' ? '#a78bfa' : '#14b8a6';
+        ctx.globalAlpha = 0.85;
+        ctx.fillRect(fx + 0.4, fy + 0.4, Math.max(1.2, fw - 0.8), Math.max(1.2, fh - 0.8));
+        ctx.globalAlpha = 1;
       } else if (DESK_TYPES.has(item.type)) {
         ctx.fillStyle = item.type === 'conf_table' ? '#cbd5e1' : '#c29b70';
         ctx.fillRect(fx, fy, fw, fh);
@@ -210,6 +217,56 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
       } else if (item.type === 'jukebox') {
         ctx.fillStyle = '#f472b6';
         ctx.fillRect(fx, fy, fw, fh);
+      } else if (item.type === 'treadmill') {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(fx, fy, fw, fh);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 0.5;
+        ctx.strokeRect(fx, fy, fw, fh);
+        const dir = item.dir ?? 'down';
+        ctx.fillStyle = '#22d3ee';
+        if (dir === 'up') {
+          ctx.fillRect(fx + 0.3, fy + Math.max(0, fh - 1.6), Math.max(1.2, fw - 0.6), Math.min(1.6, fh));
+        } else if (dir === 'left') {
+          ctx.fillRect(fx + Math.max(0, fw - 1.6), fy + 0.3, Math.min(1.6, fw), Math.max(1.2, fh - 0.6));
+        } else if (dir === 'right') {
+          ctx.fillRect(fx, fy + 0.3, Math.min(1.6, fw), Math.max(1.2, fh - 0.6));
+        } else {
+          ctx.fillRect(fx + 0.3, fy, Math.max(1.2, fw - 0.6), Math.min(1.6, fh));
+        }
+      } else if (item.type === 'bench_press') {
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(fx, fy, fw, fh);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(fx + fw * 0.18, fy + fh * 0.25, Math.max(1.2, fw * 0.64), Math.max(1.1, fh * 0.5));
+      } else if (item.type === 'dumbbell_rack') {
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(fx, fy, fw, fh);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(fx + fw * 0.12, fy + fh * 0.28, Math.max(1.2, fw * 0.76), Math.max(0.9, fh * 0.44));
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(fx + fw * 0.2, fy + fh * 0.38, Math.max(0.8, fw * 0.18), Math.max(0.7, fh * 0.24));
+        ctx.fillRect(fx + fw * 0.62, fy + fh * 0.38, Math.max(0.8, fw * 0.18), Math.max(0.7, fh * 0.24));
+      } else if (item.type === 'pullup_rig') {
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(fx, fy, fw, fh);
+        ctx.fillStyle = '#dc2626';
+        if (fw >= fh) {
+          ctx.fillRect(fx + 0.5, fy + fh * 0.32, Math.max(1.2, fw - 1), Math.max(1, fh * 0.36));
+        } else {
+          ctx.fillRect(fx + fw * 0.32, fy + 0.5, Math.max(1, fw * 0.36), Math.max(1.2, fh - 1));
+        }
+      } else if (item.type === 'punching_bag') {
+        const bx = (item.x + item.w * 0.5) * tp;
+        const by = (item.y + item.h * 0.5) * tp;
+        const br = Math.max(1.7, Math.min(2.8, Math.min(item.w, item.h) * tp * 0.42));
+        ctx.fillStyle = '#ef4444';
+        ctx.strokeStyle = '#0b1120';
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     }
 
@@ -225,17 +282,26 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
       const cx = (item.x + item.w * 0.5) * tp;
       const cy = (item.y + item.h * 0.5) * tp;
       const r = Math.max(2.6, Math.min(4.6, Math.min(item.w, item.h) * tp * 0.6));
-      ctx.fillStyle = item.type === 'elevator' ? '#38bdf8' : '#f59e0b';
+      ctx.fillStyle =
+        item.type === 'elevator'
+          ? '#38bdf8'
+          : item.type === 'stairs_up'
+          ? '#f59e0b'
+          : '#38bdf8';
       ctx.strokeStyle = '#0b1120';
       ctx.lineWidth = 1;
       ctx.beginPath();
       if (item.type === 'elevator') {
         ctx.rect(cx - r, cy - r, r * 2, r * 2);
+      } else if (item.type === 'stairs_up') {
+        ctx.moveTo(cx, cy - r - 0.8);
+        ctx.lineTo(cx + r + 0.8, cy + r * 0.75);
+        ctx.lineTo(cx - r - 0.8, cy + r * 0.75);
+        ctx.closePath();
       } else {
-        ctx.moveTo(cx, cy - r - 0.6);
-        ctx.lineTo(cx + r + 0.6, cy);
-        ctx.lineTo(cx, cy + r + 0.6);
-        ctx.lineTo(cx - r - 0.6, cy);
+        ctx.moveTo(cx, cy + r + 0.8);
+        ctx.lineTo(cx + r + 0.8, cy - r * 0.75);
+        ctx.lineTo(cx - r - 0.8, cy - r * 0.75);
         ctx.closePath();
       }
       ctx.fill();
@@ -562,9 +628,15 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
           <span className="w-1.5 h-1.5 bg-sky-400 inline-block" />
           LIFT
         </span>
-        <span className="flex items-center gap-1">
-          <span className="w-1.5 h-1.5 rotate-45 bg-amber-500 inline-block" />
-          STAIRS
+        <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-0.5 text-amber-400">
+            <span className="leading-none">▲</span>
+            <span className="text-slate-400">UP</span>
+          </span>
+          <span className="flex items-center gap-0.5 text-sky-400">
+            <span className="leading-none">▼</span>
+            <span className="text-slate-400">DN</span>
+          </span>
         </span>
       </div>
     </div>

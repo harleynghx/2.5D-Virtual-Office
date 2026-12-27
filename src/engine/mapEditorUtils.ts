@@ -305,7 +305,7 @@ export function applyWallBox(
 }
 
 function isRugType(type: FurnitureType): boolean {
-  return type === 'rug_lounge' || type === 'rug_entry';
+  return type === 'rug_lounge' || type === 'rug_entry' || type === 'yoga_mat';
 }
 
 export function getDeskPairedChairPlacement(
@@ -1278,6 +1278,7 @@ const VALID_TILE_TYPES = new Set<TileType>([
   'floor_rooftop_turf',
   'floor_rooftop_concrete',
   'floor_arcade',
+  'floor_gym',
   'floor_void',
   'wall_top',
   'wall_front',
