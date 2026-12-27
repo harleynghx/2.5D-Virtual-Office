@@ -1,9 +1,15 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DEFAULT_AMBIENT_LEVELS,
+  ambientEngine,
+  type AmbientLevels,
+} from './audio/ambientEngine';
 import { soundEngine } from './audio/soundEngine';
 import { createBackend, isSupabaseConfigured } from './backend/createBackend';
 import { BottomToolbar } from './components/BottomToolbar';
 import type { DuelArenaHandle, DuelParticipant } from './components/DuelArena';
 import { ElevatorModal, FloorSwitcher } from './components/FloorSwitcher';
+import type { PomodoroPhase, PomodoroPreset } from './components/FocusPomodoroModal';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { RightSidebar } from './components/RightSidebar';
 import { CURRENT_VERSION } from './data/changelog';
@@ -23,6 +29,7 @@ import {
   getLayoutFloors,
 } from './engine/floorUtils';
 import { ensureDeskChairs } from './engine/mapEditorUtils';
+import { isTileSolid } from './engine/pathfinding';
 import {
   loadSavedLocalSpot,
   saveLocalSpot,
@@ -49,6 +56,7 @@ import type {
   DeskCustomization,
   FurnitureItem,
   LightingMode,
+  OfficeFloor,
   OfficeLayout,
 } from './types/office';
 import type {
@@ -94,6 +102,127 @@ const JukeboxModal = lazy(() =>
 const ChangelogModal = lazy(() =>
   import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }))
 );
+const FocusPomodoroModal = lazy(() =>
+  import('./components/FocusPomodoroModal').then((m) => ({ default: m.FocusPomodoroModal }))
+);
+const AmbientMixerPopover = lazy(() =>
+  import('./components/AmbientMixerPopover').then((m) => ({ default: m.AmbientMixerPopover }))
+);
+const OfficeMinimap = lazy(() =>
+  import('./components/OfficeMinimap').then((m) => ({ default: m.OfficeMinimap }))
+);
+
+const INITIAL_POMODORO_PRESET: PomodoroPreset = {
+  id: 'classic',
+  label: '25/5',
+  focusMin: 25,
+  breakMin: 5,
+};
+
+const DEFAULT_DOCUMENT_TITLE = '2.5D Virtual Office — Cozy Pixel HQ';
+const AMBIENT_LEVELS_KEY = 'vo:ambient_levels:v1';
+const AMBIENT_BG_KEY = 'vo:ambient_bg:v1';
+const POMODORO_STREAK_KEY = 'vo:pomodoro_streak:v1';
+
+function getTodayDateKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function clampAmbientValue(raw: unknown): number {
+  const n = typeof raw === 'number' ? raw : 0;
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function loadSavedAmbientLevels(): AmbientLevels {
+  try {
+    const raw = window.localStorage.getItem(AMBIENT_LEVELS_KEY);
+    if (!raw) return { ...DEFAULT_AMBIENT_LEVELS };
+    const parsed = JSON.parse(raw) as Partial<AmbientLevels>;
+    return {
+      rain: clampAmbientValue(parsed.rain),
+      cafe: clampAmbientValue(parsed.cafe),
+      fireplace: clampAmbientValue(parsed.fireplace),
+      keyboard: clampAmbientValue(parsed.keyboard),
+    };
+  } catch {
+    return { ...DEFAULT_AMBIENT_LEVELS };
+  }
+}
+
+function loadSavedAmbientBg(): boolean {
+  try {
+    return window.localStorage.getItem(AMBIENT_BG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadTodayPomodoroSessions(): number {
+  try {
+    const raw = window.localStorage.getItem(POMODORO_STREAK_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { date?: string; count?: number };
+    if (parsed.date === getTodayDateKey() && typeof parsed.count === 'number' && parsed.count >= 0) {
+      return Math.floor(parsed.count);
+    }
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveTodayPomodoroSessions(count: number): void {
+  try {
+    window.localStorage.setItem(
+      POMODORO_STREAK_KEY,
+      JSON.stringify({ date: getTodayDateKey(), count: Math.max(0, Math.floor(count)) })
+    );
+  } catch {
+    // ignore storage failure
+  }
+}
+
+function findSafePeerArrivalPos(
+  floor: OfficeFloor,
+  peerX: number,
+  peerY: number
+): { x: number; y: number } {
+  const view: OfficeLayout = {
+    width: floor.width,
+    height: floor.height,
+    tiles: floor.tiles,
+    furniture: floor.furniture,
+    zones: floor.zones,
+    spawn: floor.spawn,
+  };
+  const tx0 = Math.max(1, Math.min(floor.width - 2, Math.floor(peerX / 32)));
+  const ty0 = Math.max(1, Math.min(floor.height - 2, Math.floor(peerY / 32)));
+  for (let radius = 0; radius <= 4; radius++) {
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+        const tx = tx0 + dx;
+        const ty = ty0 + dy;
+        if (tx < 1 || ty < 1 || tx >= floor.width - 1 || ty >= floor.height - 1) continue;
+        if (!isTileSolid(view, tx, ty, { allowChairTiles: false })) {
+          return { x: (tx + 0.5) * 32, y: (ty + 0.5) * 32 };
+        }
+      }
+    }
+  }
+  return findFloorArrivalSpot(floor, 'elevator');
+}
+
+function formatPomodoroClock(sec: number): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const mm = Math.floor(clamped / 60);
+  const ss = clamped % 60;
+  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
 
 const noop = () => {};
 
@@ -176,6 +305,42 @@ export const App: React.FC = () => {
   const [showRoleManager, setShowRoleManager] = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [showElevatorModal, setShowElevatorModal] = useState(false);
+  const [showPomodoro, setShowPomodoro] = useState(false);
+  const [showAmbient, setShowAmbient] = useState(false);
+  const [ambientLevels, setAmbientLevels] = useState<AmbientLevels>(() =>
+    loadSavedAmbientLevels()
+  );
+  const [ambientPlayInBg, setAmbientPlayInBg] = useState<boolean>(() => loadSavedAmbientBg());
+  const [minimapOpen, setMinimapOpen] = useState(true);
+  const [followTargetUserId, setFollowTargetUserId] = useState<string | null>(null);
+  const followTargetNameRef = useRef<string | null>(null);
+
+  // Focus Pomodoro timer state (drift-free endsAt deadline while running)
+  const [pomodoroPreset, setPomodoroPreset] = useState<PomodoroPreset>(INITIAL_POMODORO_PRESET);
+  const [pomodoroPhase, setPomodoroPhase] = useState<PomodoroPhase>('focus');
+  const [pomodoroRunning, setPomodoroRunning] = useState(false);
+  const [pomodoroRemainingSec, setPomodoroRemainingSec] = useState(
+    INITIAL_POMODORO_PRESET.focusMin * 60
+  );
+  const [pomodoroTotalSec, setPomodoroTotalSec] = useState(INITIAL_POMODORO_PRESET.focusMin * 60);
+  const [pomodoroCompletedSessions, setPomodoroCompletedSessions] = useState<number>(() =>
+    loadTodayPomodoroSessions()
+  );
+  const [pomodoroAutoStatus, setPomodoroAutoStatus] = useState(true);
+  const [pomodoroFocusStatus, setPomodoroFocusStatus] = useState<'working' | 'dnd'>('dnd');
+
+  const pomodoroPresetRef = useRef<PomodoroPreset>(pomodoroPreset);
+  pomodoroPresetRef.current = pomodoroPreset;
+  const pomodoroPhaseRef = useRef<PomodoroPhase>(pomodoroPhase);
+  pomodoroPhaseRef.current = pomodoroPhase;
+  const pomodoroRemainingRef = useRef<number>(pomodoroRemainingSec);
+  pomodoroRemainingRef.current = pomodoroRemainingSec;
+  const pomodoroEndsAtRef = useRef<number | null>(null);
+  const pomodoroAutoStatusRef = useRef<boolean>(pomodoroAutoStatus);
+  pomodoroAutoStatusRef.current = pomodoroAutoStatus;
+  const pomodoroFocusStatusRef = useRef<'working' | 'dnd'>(pomodoroFocusStatus);
+  pomodoroFocusStatusRef.current = pomodoroFocusStatus;
+
   const [hasUnseenChangelog, setHasUnseenChangelog] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('vo:seen_version') !== CURRENT_VERSION;
@@ -920,11 +1085,16 @@ export const App: React.FC = () => {
         arrivalPrefer?: 'elevator' | 'stairs_down' | 'stairs_up';
         targetPos?: { x: number; y: number };
         sfx?: 'elevatorDing' | 'uiClick';
+        preserveFollow?: boolean;
       }
     ) => {
       const targetFloor = floors.find((f) => f.id === targetFloorId);
       if (!targetFloor) return;
       setShowElevatorModal(false);
+      if (!opts?.preserveFollow) {
+        followTargetNameRef.current = null;
+        setFollowTargetUserId(null);
+      }
       if (targetFloor.id === activeFloorIdRef.current && !opts?.targetPos) return;
 
       const sfx = opts?.sfx ?? 'elevatorDing';
@@ -1209,6 +1379,282 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeFloor.id, floors, shortcutsDisabled, switchFloor]);
 
+  // Sync mute state & background playback flag into ambientEngine on mount and changes
+  useEffect(() => {
+    ambientEngine.setMuted(muted);
+  }, [muted]);
+
+  useEffect(() => {
+    ambientEngine.setPlayInBackground(ambientPlayInBg);
+  }, [ambientPlayInBg]);
+
+  // Close Focus / Ambient popovers on Escape
+  useEffect(() => {
+    if (!showPomodoro && !showAmbient) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowPomodoro(false);
+        setShowAmbient(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPomodoro, showAmbient]);
+
+  // Stop ambient synthesis cleanly on unmount
+  useEffect(() => {
+    return () => {
+      ambientEngine.stopAll();
+    };
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    const next = !muted;
+    soundEngine.setMuted(next);
+    ambientEngine.setMuted(next);
+    setMuted(next);
+  }, [muted]);
+
+  const handleChangeAmbientLevels = useCallback((next: AmbientLevels) => {
+    setAmbientLevels(next);
+    try {
+      window.localStorage.setItem(AMBIENT_LEVELS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage failure
+    }
+    ambientEngine.setLevels(next);
+  }, []);
+
+  const handleToggleAmbientPlayInBg = useCallback((next: boolean) => {
+    setAmbientPlayInBg(next);
+    try {
+      window.localStorage.setItem(AMBIENT_BG_KEY, next ? '1' : '0');
+    } catch {
+      // ignore storage failure
+    }
+    ambientEngine.setPlayInBackground(next);
+  }, []);
+
+  const advancePomodoroPhase = useCallback(
+    (completed: boolean) => {
+      const curPhase = pomodoroPhaseRef.current;
+      const preset = pomodoroPresetRef.current;
+      const nextPhase: PomodoroPhase = curPhase === 'focus' ? 'break' : 'focus';
+      const nextTotal = (nextPhase === 'focus' ? preset.focusMin : preset.breakMin) * 60;
+
+      pomodoroEndsAtRef.current = null;
+      pomodoroPhaseRef.current = nextPhase;
+      pomodoroRemainingRef.current = nextTotal;
+      setPomodoroPhase(nextPhase);
+      setPomodoroTotalSec(nextTotal);
+      setPomodoroRemainingSec(nextTotal);
+      setPomodoroRunning(false);
+
+      if (completed) {
+        ambientEngine.playFocusBell(nextPhase);
+        if (curPhase === 'focus') {
+          setPomodoroCompletedSessions((c) => {
+            const nextCount = c + 1;
+            saveTodayPomodoroSessions(nextCount);
+            return nextCount;
+          });
+          showToast(`Focus complete! Time for a ${preset.breakMin}m break.`);
+        } else {
+          showToast('Break complete! Ready for the next focus sprint.');
+        }
+        if (pomodoroAutoStatusRef.current) {
+          updateLocalPresence({
+            status: nextPhase === 'break' ? 'break' : pomodoroFocusStatusRef.current,
+          });
+        }
+      }
+    },
+    [showToast, updateLocalPresence]
+  );
+
+  // Drift-free Pomodoro tick anchored to an endsAt deadline (survives background throttling)
+  useEffect(() => {
+    if (!pomodoroRunning) {
+      pomodoroEndsAtRef.current = null;
+      return;
+    }
+    if (pomodoroEndsAtRef.current === null) {
+      pomodoroEndsAtRef.current = Date.now() + pomodoroRemainingRef.current * 1000;
+    }
+    const syncClock = () => {
+      const endsAt = pomodoroEndsAtRef.current;
+      if (endsAt === null) return;
+      const secsLeft = Math.ceil((endsAt - Date.now()) / 1000);
+      if (secsLeft <= 0) {
+        advancePomodoroPhase(true);
+        return;
+      }
+      if (secsLeft !== pomodoroRemainingRef.current) {
+        pomodoroRemainingRef.current = secsLeft;
+        setPomodoroRemainingSec(secsLeft);
+      }
+    };
+    const interval = window.setInterval(syncClock, 1000);
+    document.addEventListener('visibilitychange', syncClock);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncClock);
+    };
+  }, [advancePomodoroPhase, pomodoroRunning]);
+
+  // Mirror running Pomodoro countdown in document.title
+  useEffect(() => {
+    if (!pomodoroRunning) {
+      document.title = DEFAULT_DOCUMENT_TITLE;
+      return;
+    }
+    const tag = pomodoroPhase === 'focus' ? 'FOCUS' : 'BREAK';
+    document.title = `${formatPomodoroClock(pomodoroRemainingSec)} · ${tag}`;
+    return () => {
+      document.title = DEFAULT_DOCUMENT_TITLE;
+    };
+  }, [pomodoroPhase, pomodoroRemainingSec, pomodoroRunning]);
+
+  const handleTogglePomodoroRun = useCallback(() => {
+    const nextRunning = !pomodoroRunning;
+    if (nextRunning) {
+      pomodoroEndsAtRef.current = Date.now() + pomodoroRemainingRef.current * 1000;
+    } else if (pomodoroEndsAtRef.current !== null) {
+      const secsLeft = Math.max(0, Math.ceil((pomodoroEndsAtRef.current - Date.now()) / 1000));
+      pomodoroEndsAtRef.current = null;
+      pomodoroRemainingRef.current = secsLeft;
+      setPomodoroRemainingSec(secsLeft);
+    }
+    setPomodoroRunning(nextRunning);
+    if (nextRunning && pomodoroAutoStatusRef.current) {
+      const targetStatus =
+        pomodoroPhaseRef.current === 'break' ? 'break' : pomodoroFocusStatusRef.current;
+      updateLocalPresence({ status: targetStatus });
+    }
+  }, [pomodoroRunning, updateLocalPresence]);
+
+  const handleResetPomodoro = useCallback(() => {
+    const preset = pomodoroPresetRef.current;
+    const total = (pomodoroPhaseRef.current === 'focus' ? preset.focusMin : preset.breakMin) * 60;
+    pomodoroEndsAtRef.current = null;
+    setPomodoroRunning(false);
+    pomodoroRemainingRef.current = total;
+    setPomodoroTotalSec(total);
+    setPomodoroRemainingSec(total);
+  }, []);
+
+  const handleSelectPomodoroPreset = useCallback((preset: PomodoroPreset) => {
+    pomodoroEndsAtRef.current = null;
+    pomodoroPresetRef.current = preset;
+    setPomodoroPreset(preset);
+    setPomodoroRunning(false);
+    pomodoroPhaseRef.current = 'focus';
+    setPomodoroPhase('focus');
+    const total = preset.focusMin * 60;
+    pomodoroRemainingRef.current = total;
+    setPomodoroTotalSec(total);
+    setPomodoroRemainingSec(total);
+  }, []);
+
+  const handleCancelFollow = useCallback(() => {
+    followTargetNameRef.current = null;
+    setFollowTargetUserId(null);
+  }, []);
+
+  const handleToggleFollow = useCallback(
+    (peer: PresenceState) => {
+      if (!profile || peer.userId === profile.id) return;
+      if (followTargetUserId === peer.userId) {
+        followTargetNameRef.current = null;
+        setFollowTargetUserId(null);
+        showToast(`Stopped following ${peer.displayName}`);
+        return;
+      }
+      const peerFloorId = peer.floorId ?? DEFAULT_FLOOR_ID;
+      const targetFloor = floors.find((f) => f.id === peerFloorId);
+      if (peerFloorId !== activeFloorIdRef.current && !targetFloor) {
+        showToast(`${peer.displayName}'s floor is no longer available`);
+        return;
+      }
+      followTargetNameRef.current = peer.displayName;
+      setFollowTargetUserId(peer.userId);
+      if (peerFloorId !== activeFloorIdRef.current && targetFloor) {
+        const shortLabel = getFloorShortLabel(layout, peerFloorId);
+        const safePos = findSafePeerArrivalPos(targetFloor, peer.x, peer.y);
+        switchFloor(peerFloorId, { targetPos: safePos, preserveFollow: true });
+        showToast(`Following ${peer.displayName} to ${shortLabel}`);
+      } else {
+        showToast(`Following ${peer.displayName}`);
+      }
+    },
+    [floors, followTargetUserId, layout, profile, showToast, switchFloor]
+  );
+
+  // Auto-follow across floors & clean up if the followed peer leaves or their floor is deleted
+  useEffect(() => {
+    if (!followTargetUserId || !snapshotLoaded || activeDuel || practiceDuel || adminEditMode) {
+      return;
+    }
+    const peer = peers[followTargetUserId];
+    if (!peer) {
+      const leftName = followTargetNameRef.current ?? 'Teammate';
+      followTargetNameRef.current = null;
+      setFollowTargetUserId(null);
+      showToast(`${leftName} left the office`);
+      return;
+    }
+    followTargetNameRef.current = peer.displayName;
+    const peerFloorId = peer.floorId ?? DEFAULT_FLOOR_ID;
+    if (peerFloorId !== activeFloor.id) {
+      const targetFloor = floors.find((f) => f.id === peerFloorId);
+      if (!targetFloor) {
+        followTargetNameRef.current = null;
+        setFollowTargetUserId(null);
+        showToast(`${peer.displayName}'s floor is no longer available`);
+        return;
+      }
+      const shortLabel = getFloorShortLabel(layout, peerFloorId);
+      const safePos = findSafePeerArrivalPos(targetFloor, peer.x, peer.y);
+      switchFloor(peerFloorId, { targetPos: safePos, preserveFollow: true });
+      showToast(`Following ${peer.displayName} to ${shortLabel}`);
+    }
+  }, [
+    activeDuel,
+    activeFloor.id,
+    adminEditMode,
+    floors,
+    followTargetUserId,
+    layout,
+    peers,
+    practiceDuel,
+    showToast,
+    snapshotLoaded,
+    switchFloor,
+  ]);
+
+  // `M` shortcut to toggle Minimap (ignored in inputs/modals/editor/duel)
+  useEffect(() => {
+    if (shortcutsDisabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key !== 'm' && e.key !== 'M') return;
+      e.preventDefault();
+      setMinimapOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [shortcutsDisabled]);
+
   if (booting) {
     return (
       <div className="h-screen w-screen bg-[#0d1017] flex items-center justify-center font-pixel text-sm text-amber-300">
@@ -1285,6 +1731,20 @@ export const App: React.FC = () => {
       incomingDuel
   );
 
+  const pomodoroLabel =
+    pomodoroRunning || pomodoroRemainingSec < pomodoroTotalSec
+      ? formatPomodoroClock(pomodoroRemainingSec)
+      : undefined;
+  const ambientActive =
+    !muted &&
+    (ambientLevels.rain > 0 ||
+      ambientLevels.cafe > 0 ||
+      ambientLevels.fireplace > 0 ||
+      ambientLevels.keyboard > 0);
+  const followTargetName = followTargetUserId
+    ? peers[followTargetUserId]?.displayName ?? followTargetNameRef.current ?? 'Teammate'
+    : null;
+
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0f121a] overflow-hidden">
       <div className="flex-1 flex min-h-0 relative">
@@ -1334,10 +1794,33 @@ export const App: React.FC = () => {
             snapPx={1}
             catalogDragItem={null}
             onAdminCanvasClick={() => {}}
+            followTargetUserId={followTargetUserId}
+            onCancelFollow={handleCancelFollow}
             handleRef={canvasHandleRef}
             paused={canvasPaused}
             inputDisabled={canvasInputDisabled}
           />
+
+          {followTargetName && !canvasPaused && (
+            <div
+              className="absolute top-14 left-3 z-20 flex items-center gap-2 rounded-full bg-[#0d1422]/92 border border-[#f5c84c]/60 px-3 py-1 shadow-xl backdrop-blur-sm"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="w-2 h-2 rounded-full bg-[#f5c84c] animate-pulse shrink-0" />
+              <span className="font-pixel text-[10px] text-slate-100 max-w-[160px] truncate">
+                Following {followTargetName}
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelFollow}
+                className="px-1.5 py-0.5 rounded bg-[#1b2638] hover:bg-rose-950/70 border border-[#5b6f8c] hover:border-rose-400/70 font-pixel text-[9px] text-amber-200 hover:text-rose-200 cursor-pointer"
+                title="Stop following"
+              >
+                STOP
+              </button>
+            </div>
+          )}
 
           <FloorSwitcher
             floors={floors}
@@ -1346,6 +1829,24 @@ export const App: React.FC = () => {
             myDeskFloorId={myDeskFloorId}
             onSelectFloor={(floorId) => switchFloor(floorId, { arrivalPrefer: 'elevator' })}
           />
+
+          {minimapOpen && !canvasPaused && (
+            <Suspense fallback={null}>
+              <OfficeMinimap
+                layout={activeFloorLayout}
+                localPresence={localPresence}
+                peers={Object.values(peersOnActiveFloor)}
+                activeFloorId={activeFloor.id}
+                floorLabel={activeFloor.shortLabel}
+                followTargetUserId={followTargetUserId}
+                onWalkToWorld={(wx, wy) => {
+                  handleCancelFollow();
+                  canvasHandleRef.current?.walkToWorld?.(wx, wy);
+                }}
+                onClose={() => setMinimapOpen(false)}
+              />
+            </Suspense>
+          )}
 
           {floorTransitionBanner && (
             <div
@@ -1382,6 +1883,9 @@ export const App: React.FC = () => {
           peers={peerList}
           localUserId={profile.id}
           localUserRole={profile.role}
+          localPosition={{ x: localPresence.x, y: localPresence.y }}
+          followTargetUserId={followTargetUserId}
+          onToggleFollow={handleToggleFollow}
           floors={floors}
           activeFloorId={activeFloor.id}
           chatMessages={chatMessages}
@@ -1394,10 +1898,17 @@ export const App: React.FC = () => {
             }
           }}
           onFocusPlayer={(p) => {
+            handleCancelFollow();
             const peerFloorId = p.floorId ?? DEFAULT_FLOOR_ID;
             if (peerFloorId !== activeFloor.id) {
+              const targetFloor = floors.find((f) => f.id === peerFloorId);
+              if (!targetFloor) {
+                showToast(`${p.displayName}'s floor is no longer available`);
+                return;
+              }
               const shortLabel = getFloorShortLabel(layout, peerFloorId);
-              switchFloor(peerFloorId, { targetPos: { x: p.x, y: p.y } });
+              const safePos = findSafePeerArrivalPos(targetFloor, p.x, p.y);
+              switchFloor(peerFloorId, { targetPos: safePos });
               showToast(`Visited ${p.displayName} on ${shortLabel}`);
               return;
             }
@@ -1430,10 +1941,25 @@ export const App: React.FC = () => {
               });
             }
             soundEngine.stopJukebox();
+            ambientEngine.stopAll();
             await backend.signOut();
             localPresenceRef.current = null;
             liveStrokeTimestampsRef.current = {};
             activeFloorIdRef.current = DEFAULT_FLOOR_ID;
+            followTargetNameRef.current = null;
+            setFollowTargetUserId(null);
+            setShowPomodoro(false);
+            setShowAmbient(false);
+            pomodoroEndsAtRef.current = null;
+            setPomodoroRunning(false);
+            document.title = DEFAULT_DOCUMENT_TITLE;
+            setPomodoroPhase('focus');
+            pomodoroPhaseRef.current = 'focus';
+            const resetTotal = pomodoroPresetRef.current.focusMin * 60;
+            pomodoroRemainingRef.current = resetTotal;
+            setPomodoroTotalSec(resetTotal);
+            setPomodoroRemainingSec(resetTotal);
+            setAmbientLevels({ ...DEFAULT_AMBIENT_LEVELS });
             setProfile(null);
             setLocalPresence(null);
             setPeers({});
@@ -1577,13 +2103,30 @@ export const App: React.FC = () => {
           soundEngine.playSfx('uiClick');
         }}
         muted={muted}
-        onToggleMute={() => {
-          const next = !muted;
-          soundEngine.setMuted(next);
-          setMuted(next);
-        }}
+        onToggleMute={handleToggleMute}
         jukeboxPlaying={jukeboxState.playing}
         onOpenJukebox={() => setShowJukebox(true)}
+        pomodoroRunning={pomodoroRunning}
+        pomodoroLabel={pomodoroLabel}
+        pomodoroPhase={pomodoroPhase}
+        onTogglePomodoro={() => {
+          const next = !showPomodoro;
+          setShowPomodoro(next);
+          if (next) setShowAmbient(false);
+          soundEngine.playSfx('uiClick');
+        }}
+        ambientActive={ambientActive}
+        onToggleAmbient={() => {
+          const next = !showAmbient;
+          setShowAmbient(next);
+          if (next) setShowPomodoro(false);
+          soundEngine.playSfx('uiClick');
+        }}
+        minimapOpen={minimapOpen}
+        onToggleMinimap={() => {
+          setMinimapOpen((open) => !open);
+          soundEngine.playSfx('uiClick');
+        }}
         onOpenAvatarEditor={() => setShowAvatarModal(true)}
         onOpenPracticeArena={activeDuel ? undefined : openPracticeArena}
         hasClaimedDesk={Boolean(myClaimedDesk)}
@@ -1634,9 +2177,49 @@ export const App: React.FC = () => {
           setSidebarTab('chat');
           setUnreadChat(0);
         }}
+        onClosePopovers={() => {
+          setShowPomodoro(false);
+          setShowAmbient(false);
+        }}
       />
 
       {/* Modals (each wrapped in its own Suspense so OfficeCanvas never suspends) */}
+      {showPomodoro && !canvasPaused && (
+        <Suspense fallback={null}>
+          <FocusPomodoroModal
+            phase={pomodoroPhase}
+            running={pomodoroRunning}
+            remainingSec={pomodoroRemainingSec}
+            totalSec={pomodoroTotalSec}
+            presetId={pomodoroPreset.id}
+            completedSessions={pomodoroCompletedSessions}
+            autoStatus={pomodoroAutoStatus}
+            focusStatus={pomodoroFocusStatus}
+            onToggleRun={handleTogglePomodoroRun}
+            onReset={handleResetPomodoro}
+            onSkipPhase={() => advancePomodoroPhase(false)}
+            onSelectPreset={handleSelectPomodoroPreset}
+            onToggleAutoStatus={setPomodoroAutoStatus}
+            onChangeFocusStatus={setPomodoroFocusStatus}
+            onClose={() => setShowPomodoro(false)}
+          />
+        </Suspense>
+      )}
+
+      {showAmbient && !canvasPaused && (
+        <Suspense fallback={null}>
+          <AmbientMixerPopover
+            levels={ambientLevels}
+            muted={muted}
+            playInBackground={ambientPlayInBg}
+            onTogglePlayInBackground={handleToggleAmbientPlayInBg}
+            onChangeLevels={handleChangeAmbientLevels}
+            onToggleMute={handleToggleMute}
+            onClose={() => setShowAmbient(false)}
+          />
+        </Suspense>
+      )}
+
       {showAvatarModal && (
         <Suspense fallback={null}>
           <AvatarEditorModal

@@ -77,6 +77,7 @@ export interface OfficeCanvasHandle {
   applyRemoteEmote: (payload: EmotePayload) => void;
   standUpLocal: () => void;
   respawnLocal: () => void;
+  walkToWorld: (wx: number, wy: number) => void;
 }
 
 export interface OfficeCanvasProps {
@@ -102,6 +103,8 @@ export interface OfficeCanvasProps {
   onChallengePlayer?: (player: PresenceState) => void;
   onStandFromChair: () => void;
   onLocalEmoteTriggered: (emote: EmoteId) => void;
+  followTargetUserId?: string | null;
+  onCancelFollow?: () => void;
   adminEditMode: boolean;
   adminTool: AdminToolMode;
   selectedFurnitureId: string | null;
@@ -120,6 +123,11 @@ export interface OfficeCanvasProps {
 }
 
 const INACTIVITY_MS = 7 * 60 * 1000;
+const FOLLOW_START_DIST_PX = 2.5 * TILE_SIZE; // 80px
+const FOLLOW_STOP_DIST_PX = 2.0 * TILE_SIZE; // 64px
+const FOLLOW_REPATH_MS = 500;
+const FOLLOW_UNREACHABLE_BACKOFF_MS = 1500;
+const PROXIMITY_HALO_PX = 4.5 * TILE_SIZE; // 144px
 
 export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   layout,
@@ -144,6 +152,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   onChallengePlayer,
   onStandFromChair,
   onLocalEmoteTriggered,
+  followTargetUserId = null,
+  onCancelFollow,
   adminEditMode,
   adminTool,
   selectedFurnitureId,
@@ -176,6 +186,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     floorLampStates,
     lighting,
     jukeboxPlaying,
+    followTargetUserId,
     adminEditMode,
     adminTool,
     selectedFurnitureId,
@@ -195,6 +206,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     floorLampStates,
     lighting,
     jukeboxPlaying,
+    followTargetUserId,
     adminEditMode,
     adminTool,
     selectedFurnitureId,
@@ -214,6 +226,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onChallengePlayer,
     onStandFromChair,
     onLocalEmoteTriggered,
+    onCancelFollow,
     onAdminCanvasClick,
     onRotateAdminTool,
     onSelectFurniture,
@@ -232,6 +245,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onChallengePlayer,
     onStandFromChair,
     onLocalEmoteTriggered,
+    onCancelFollow,
     onAdminCanvasClick,
     onRotateAdminTool,
     onSelectFurniture,
@@ -280,6 +294,15 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const autoIdleSentRef = useRef(false);
   const cameraFollowRef = useRef(false);
   const prevFloorIdRef = useRef<string>(activeFloorId);
+  const lastFollowPathAtRef = useRef(0);
+  const lastFollowGoalRef = useRef<{ tx: number; ty: number } | null>(null);
+  const followBackoffUntilRef = useRef(0);
+
+  useEffect(() => {
+    lastFollowPathAtRef.current = 0;
+    lastFollowGoalRef.current = null;
+    followBackoffUntilRef.current = 0;
+  }, [followTargetUserId]);
 
   const spawnConfetti = (wx: number, wy: number) => {
     const colors = ['#facc15', '#f472b6', '#38bdf8', '#4ade80', '#fb923c'];
@@ -341,6 +364,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     particlesRef.current = [];
     keysDownRef.current.clear();
     lastVelVectorRef.current = { vx: 0, vy: 0 };
+    lastFollowPathAtRef.current = 0;
+    lastFollowGoalRef.current = null;
 
     const me = localSimRef.current;
     const maxX = Math.max(48, (effectiveLayout.width - 1.5) * TILE_SIZE);
@@ -527,6 +552,46 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     }
   }, [effectiveLayout.width, effectiveLayout.height, cameraRef]);
 
+  const findNearestWalkableTile = (
+    curLayout: OfficeLayout,
+    startTx: number,
+    startTy: number,
+    maxRadius = 6
+  ): { tx: number; ty: number } | null => {
+    const cx = Math.max(0, Math.min(curLayout.width - 1, startTx));
+    const cy = Math.max(0, Math.min(curLayout.height - 1, startTy));
+    if (
+      !isTileSolid(curLayout, cx, cy, {
+        allowChairTiles: Boolean(getChairAtTile(curLayout, cx, cy)),
+      })
+    ) {
+      return { tx: cx, ty: cy };
+    }
+    for (let radius = 1; radius <= maxRadius; radius++) {
+      let best: { tx: number; ty: number; d: number } | null = null;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+          const tx = cx + dx;
+          const ty = cy + dy;
+          if (tx < 0 || ty < 0 || tx >= curLayout.width || ty >= curLayout.height) continue;
+          if (
+            !isTileSolid(curLayout, tx, ty, {
+              allowChairTiles: Boolean(getChairAtTile(curLayout, tx, ty)),
+            })
+          ) {
+            const d = dx * dx + dy * dy;
+            if (!best || d < best.d) {
+              best = { tx, ty, d };
+            }
+          }
+        }
+      }
+      if (best) return { tx: best.tx, ty: best.ty };
+    }
+    return null;
+  };
+
   const runFitOffice = () => {
     const container = containerRef.current;
     if (!container) return;
@@ -683,6 +748,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         localSimRef.current.sittingChairId = null;
       },
       respawnLocal: () => {
+        if (propsRef.current.followTargetUserId) {
+          callbacksRef.current.onCancelFollow?.();
+        }
+        lastFollowGoalRef.current = null;
+        lastFollowPathAtRef.current = 0;
+        followBackoffUntilRef.current = 0;
         const curLayout = propsRef.current.layout;
         const sx = Math.max(1, Math.min(curLayout.width - 2, Math.round(curLayout.spawn.x)));
         const sy = Math.max(1, Math.min(curLayout.height - 2, Math.round(curLayout.spawn.y)));
@@ -755,6 +826,60 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           sittingChairId: null,
         });
         soundEngine.playSfx('respawn');
+      },
+      walkToWorld: (wx: number, wy: number) => {
+        if (propsRef.current.paused || propsRef.current.inputDisabled || propsRef.current.adminEditMode) {
+          return;
+        }
+        const curLayout = propsRef.current.layout;
+        if (propsRef.current.followTargetUserId) {
+          callbacksRef.current.onCancelFollow?.();
+        }
+        lastFollowGoalRef.current = null;
+        lastFollowPathAtRef.current = 0;
+
+        const maxW = Math.max(0, curLayout.width * TILE_SIZE - 1);
+        const maxH = Math.max(0, curLayout.height * TILE_SIZE - 1);
+        const clampedX = Math.max(0, Math.min(maxW, wx));
+        const clampedY = Math.max(0, Math.min(maxH, wy));
+        const clickedTile = pxToTile(clampedX, clampedY);
+        const goal = findNearestWalkableTile(curLayout, clickedTile.tx, clickedTile.ty, 6);
+        if (!goal) return;
+
+        const me = localSimRef.current;
+        const myTile = pxToTile(me.x, me.y);
+        if (myTile.tx === goal.tx && myTile.ty === goal.ty) return;
+
+        const path = findPath(curLayout, myTile.tx, myTile.ty, goal.tx, goal.ty);
+        if (path.length === 0) return;
+
+        const stoodUp = Boolean(me.sittingChairId);
+        if (stoodUp) {
+          me.sittingChairId = null;
+          soundEngine.playSfx('stand');
+          callbacksRef.current.onStandFromChair();
+        }
+        pendingInteractRef.current = null;
+        me.path = path;
+        walkMarkerRef.current = { x: goal.tx, y: goal.ty, until: performance.now() + 1200 };
+        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+        callbacksRef.current.onBroadcastWalk({
+          userId: propsRef.current.localUserId,
+          fromX: me.x,
+          fromY: me.y,
+          toTileX: goal.tx,
+          toTileY: goal.ty,
+          floorId: propsRef.current.activeFloorId,
+          sentAt: Date.now(),
+        });
+        if (stoodUp) {
+          callbacksRef.current.onSyncLocalState({
+            x: me.x,
+            y: me.y,
+            dir: me.dir,
+            sittingChairId: null,
+          });
+        }
       },
     };
   });
@@ -966,6 +1091,11 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         e.code === 'ArrowLeft' ||
         e.code === 'ArrowRight'
       ) {
+        if (propsRef.current.followTargetUserId) {
+          lastFollowGoalRef.current = null;
+          lastFollowPathAtRef.current = 0;
+          callbacksRef.current.onCancelFollow?.();
+        }
         if (!keysDownRef.current.has(e.code)) {
           keysDownRef.current.add(e.code);
           emitVelocityIfChanged();
@@ -1358,9 +1488,18 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       }
 
+      const cancelFollowIfActive = () => {
+        if (propsRef.current.followTargetUserId) {
+          lastFollowGoalRef.current = null;
+          lastFollowPathAtRef.current = 0;
+          callbacksRef.current.onCancelFollow?.();
+        }
+      };
+
       const clickedItem = findTopFurnitureAt(layoutNow, fx, fy);
 
       if (clickedItem && clickedItem.type === 'chair') {
+        cancelFollowIfActive();
         const myTile = pxToTile(me.x, me.y);
         let goalTx = Math.max(0, Math.min(layoutNow.width - 1, Math.round(clickedItem.x)));
         let goalTy = Math.max(0, Math.min(layoutNow.height - 1, Math.round(clickedItem.y)));
@@ -1418,6 +1557,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
 
       if (clickedItem && FURNITURE_SPECS[clickedItem.type]?.interactive) {
+        cancelFollowIfActive();
         const myTile = pxToTile(me.x, me.y);
         const cx = Math.max(clickedItem.x, Math.min(myTile.tx, clickedItem.x + clickedItem.w - 1));
         const cy = Math.max(clickedItem.y, Math.min(myTile.ty, clickedItem.y + clickedItem.h - 1));
@@ -1447,6 +1587,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
+      cancelFollowIfActive();
       const myTile = pxToTile(me.x, me.y);
       const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty);
       if (path.length > 0) {
@@ -1619,8 +1760,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           stepRes.arrivedTile.x,
           stepRes.arrivedTile.y
         );
+        const isFollowing = Boolean(propsRef.current.followTargetUserId);
         if (pending && pending.type !== 'chair') {
           if (
+            !isFollowing &&
             arrivedChair &&
             pending.type === 'desk_slot' &&
             arrivedChair.meta?.pairedDeskId === pending.id
@@ -1637,7 +1780,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           interactWithFurniture(pending);
         } else if (pending && pending.type === 'chair') {
           interactWithFurniture(pending);
-        } else if (arrivedChair) {
+        } else if (arrivedChair && !isFollowing) {
           interactWithFurniture(arrivedChair);
         } else {
           callbacksRef.current.onSyncLocalState({
@@ -1651,6 +1794,78 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
       for (const r of remoteSimsRef.current.values()) {
         stepRemotePlayer(r, curLayout, dt, now);
+      }
+
+      // Gently auto-follow selected teammate (at most every 500ms, 1500ms backoff if unreachable)
+      const curFollowId = propsRef.current.followTargetUserId;
+      if (
+        curFollowId &&
+        !editMode &&
+        !curInputDisabled &&
+        keysDownRef.current.size === 0
+      ) {
+        const target = remoteSimsRef.current.get(curFollowId);
+        if (target && !target.isDead) {
+          const dist = Math.hypot(target.x - me.x, target.y - me.y);
+          if (dist > FOLLOW_START_DIST_PX) {
+            if (
+              now >= followBackoffUntilRef.current &&
+              now - lastFollowPathAtRef.current >= FOLLOW_REPATH_MS
+            ) {
+              lastFollowPathAtRef.current = now;
+              const targetTile = pxToTile(target.x, target.y);
+              const goal = findNearestWalkableTile(curLayout, targetTile.tx, targetTile.ty, 4);
+              const prevGoal = lastFollowGoalRef.current;
+              const sameGoal =
+                Boolean(goal && prevGoal && prevGoal.tx === goal.tx && prevGoal.ty === goal.ty);
+              if (!goal) {
+                followBackoffUntilRef.current = now + FOLLOW_UNREACHABLE_BACKOFF_MS;
+              } else if (!sameGoal || me.path.length === 0) {
+                const myTile = pxToTile(me.x, me.y);
+                const path = findPath(curLayout, myTile.tx, myTile.ty, goal.tx, goal.ty);
+                if (path.length > 0) {
+                  followBackoffUntilRef.current = 0;
+                  if (me.sittingChairId) {
+                    me.sittingChairId = null;
+                    soundEngine.playSfx('stand');
+                    callbacksRef.current.onStandFromChair();
+                  }
+                  pendingInteractRef.current = null;
+                  me.path = path;
+                  lastFollowGoalRef.current = goal;
+                  if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+                  callbacksRef.current.onBroadcastWalk({
+                    userId: uid,
+                    fromX: me.x,
+                    fromY: me.y,
+                    toTileX: goal.tx,
+                    toTileY: goal.ty,
+                    floorId: propsRef.current.activeFloorId,
+                    sentAt: Date.now(),
+                  });
+                } else {
+                  followBackoffUntilRef.current = now + FOLLOW_UNREACHABLE_BACKOFF_MS;
+                }
+              }
+            }
+          } else if (
+            lastFollowGoalRef.current &&
+            me.path.length > 0 &&
+            dist <= FOLLOW_STOP_DIST_PX
+          ) {
+            me.path = [];
+            me.vx = 0;
+            me.vy = 0;
+            lastFollowGoalRef.current = null;
+            followBackoffUntilRef.current = 0;
+            callbacksRef.current.onSyncLocalState({
+              x: me.x,
+              y: me.y,
+              dir: me.dir,
+              sittingChairId: me.sittingChairId,
+            });
+          }
+        }
       }
 
       ambientTimer += dt;
@@ -1853,6 +2068,76 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         companionPets,
         hoveredPetUserId: hoveredPetUserIdRef.current,
       });
+
+      // Proximity halo (4.5 tiles) & active follow indicator rendered cleanly at teammate feet
+      if (!editMode && remoteSimsRef.current.size > 0) {
+        const cam = cameraRef.current;
+        const scale = getZoomScale(cam);
+        const flat = isCameraFlat(cam);
+        const pulse = 0.5 + 0.5 * Math.sin(now * 0.0045);
+        const furnById = getFurnitureByIdMap(curLayout);
+
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        for (const r of remoteSimsRef.current.values()) {
+          if (r.isDead) continue;
+          const dist = Math.hypot(r.x - me.x, r.y - me.y);
+          const isNear = dist <= PROXIMITY_HALO_PX;
+          const isFollow = Boolean(curFollowId && r.userId === curFollowId);
+          if (!isNear && !isFollow) continue;
+
+          let anchorX = r.x;
+          let anchorY = r.y;
+          if (r.sittingChairId) {
+            const chair = furnById.get(r.sittingChairId);
+            if (chair) {
+              const anchor = getChairSeatAnchor(chair, curLayout);
+              anchorX = anchor.x;
+              anchorY = anchor.y;
+            }
+          }
+          const pos = projectWorld(anchorX, anchorY, 0, cam, viewW, viewH);
+          const rx = (isFollow ? 21 : 19 + pulse * 2.2) * scale;
+          const ry = rx * (flat ? 0.58 : cam.squash * 0.85);
+          const cy = pos.sy + (flat ? 2 : 0) * scale;
+
+          // Soft ground aura gradient
+          ctx.save();
+          ctx.translate(pos.sx, cy);
+          ctx.scale(1, ry / Math.max(0.01, rx));
+          const grad = ctx.createRadialGradient(0, 0, rx * 0.25, 0, 0, rx * 1.15);
+          if (isFollow) {
+            grad.addColorStop(0, 'rgba(245, 200, 76, 0.0)');
+            grad.addColorStop(0.68, `rgba(245, 200, 76, ${0.14 + pulse * 0.1})`);
+            grad.addColorStop(1, 'rgba(245, 200, 76, 0.0)');
+          } else {
+            grad.addColorStop(0, 'rgba(56, 189, 248, 0.0)');
+            grad.addColorStop(0.7, `rgba(45, 212, 191, ${0.12 + pulse * 0.08})`);
+            grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+          }
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, 0, rx * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Crisp thin translucent ring outline
+          ctx.beginPath();
+          ctx.ellipse(pos.sx, cy, rx, ry, 0, 0, Math.PI * 2);
+          if (isFollow) {
+            ctx.strokeStyle = `rgba(245, 200, 76, ${0.5 + pulse * 0.3})`;
+            ctx.lineWidth = Math.max(1.25, 1.5 * scale);
+            ctx.setLineDash([4 * scale, 3 * scale]);
+          } else {
+            ctx.strokeStyle = `rgba(56, 189, 248, ${0.28 + pulse * 0.18})`;
+            ctx.lineWidth = Math.max(1, 1.2 * scale);
+            ctx.setLineDash([]);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+      }
 
       if (!propsRef.current.paused && !document.hidden) {
         rafId = requestAnimationFrame(frame);

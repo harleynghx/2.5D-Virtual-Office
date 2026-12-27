@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { STATUS_META, type UserStatus } from '../types/avatar';
 import { isAdminRole, type ConnectionStatus, type UserRole } from '../types/backend';
-import type { OfficeFloor } from '../types/office';
+import { TILE_SIZE, type OfficeFloor } from '../types/office';
 import type { ChatMessage, PresenceState } from '../types/realtime';
 import { IconChat, IconHistory, IconSearch, IconUsers } from './PixelIcons';
+
+const PROXIMITY_NEAR_PX = 4.5 * TILE_SIZE; // 144px
 
 interface RightSidebarProps {
   open: boolean;
@@ -16,6 +18,9 @@ interface RightSidebarProps {
   localUserRole: UserRole;
   floors?: OfficeFloor[];
   activeFloorId?: string;
+  followTargetUserId?: string | null;
+  onToggleFollow?: (player: PresenceState) => void;
+  localPosition?: { x: number; y: number };
   chatMessages: ChatMessage[];
   onSendChat: (text: string) => void;
   onDeleteChat: (messageId: string) => void;
@@ -40,6 +45,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   localUserRole,
   floors,
   activeFloorId,
+  followTargetUserId = null,
+  onToggleFollow,
+  localPosition,
   chatMessages,
   onSendChat,
   onDeleteChat,
@@ -300,6 +308,54 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       {/* Tab Body */}
       {activeTab === 'team' ? (
         <div className="flex-1 flex flex-col min-h-0">
+          {followTargetUserId && (() => {
+            const followedPeer = peers.find((p) => p.userId === followTargetUserId) ?? null;
+            const label = followedPeer ? followedPeer.displayName : 'Teammate';
+            const stopFollow = () => {
+              if (!onToggleFollow) return;
+              if (followedPeer) {
+                onToggleFollow(followedPeer);
+              } else {
+                const fallbackPeer = peers.find((p) => p.userId === localUserId);
+                onToggleFollow({
+                  userId: followTargetUserId,
+                  displayName: label,
+                  roleTitle: '',
+                  role: 'member',
+                  avatar: fallbackPeer?.avatar ?? ({} as PresenceState['avatar']),
+                  status: 'idle',
+                  customStatus: '',
+                  heldItem: 'none',
+                  x: 0,
+                  y: 0,
+                  dir: 'down',
+                  sittingChairId: null,
+                  activeEmote: null,
+                  lastSeen: Date.now(),
+                });
+              }
+            };
+            return (
+              <div className="mx-2.5 mt-2.5 px-2.5 py-1.5 rounded border border-amber-400/50 bg-amber-500/15 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-[#f5c84c] animate-pulse shrink-0" />
+                  <span className="font-pixel text-[10px] text-amber-200 truncate">
+                    FOLLOWING: {label}
+                  </span>
+                </div>
+                {onToggleFollow && (
+                  <button
+                    type="button"
+                    onClick={stopFollow}
+                    className="font-pixel text-[9px] px-1.5 py-0.5 rounded bg-amber-400/25 hover:bg-amber-400/40 text-amber-100 border border-amber-400/55 shrink-0 cursor-pointer"
+                  >
+                    STOP
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="p-2.5 pb-1.5">
             <div className="relative flex items-center bg-[#131c2c] border border-[#243247] rounded px-2.5 py-1.5 focus-within:border-sky-400">
               <IconSearch className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
@@ -341,6 +397,14 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 const onOtherFloor = Boolean(
                   showFloorBadge && activeFloorId && peerFloorId !== activeFloorId
                 );
+                const sameFloor = !activeFloorId || peerFloorId === activeFloorId;
+                const isNear = Boolean(
+                  !isMe &&
+                    localPosition &&
+                    sameFloor &&
+                    Math.hypot(p.x - localPosition.x, p.y - localPosition.y) <= PROXIMITY_NEAR_PX
+                );
+                const isFollowing = Boolean(!isMe && followTargetUserId === p.userId);
                 return (
                   <button
                     key={p.userId}
@@ -351,14 +415,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         ? `Click to visit ${p.displayName} on ${peerFloor.shortLabel} · ${peerFloor.name}`
                         : `Focus camera on ${p.displayName}`
                     }
-                    className={`w-full text-left border rounded-md p-2.5 transition flex items-center justify-between gap-2 cursor-pointer ${
-                      onOtherFloor
+                    className={`w-full text-left border rounded-md p-2.5 transition flex flex-col gap-1.5 cursor-pointer ${
+                      isFollowing
+                        ? 'bg-amber-500/10 hover:bg-amber-500/15 border-amber-400/55'
+                        : onOtherFloor
                         ? 'bg-[#111929] hover:bg-[#19263c] border-[#293d5a]'
                         : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247]'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: meta.dotColor }}
@@ -368,67 +434,111 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                           {isMe ? ' (You)' : ''}
                         </span>
                         {p.role === 'owner' && (
-                          <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-[#f5c84c]/15 text-[#f5c84c] border border-[#f5c84c]/40">
+                          <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-[#f5c84c]/15 text-[#f5c84c] border border-[#f5c84c]/40 shrink-0">
                             OWNER
                           </span>
                         )}
                         {p.role === 'admin' && (
-                          <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35">
+                          <span className="text-[9px] font-pixel px-1 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35 shrink-0">
                             ADMIN
                           </span>
                         )}
+                        {isNear && (
+                          <span
+                            className="text-[9px] font-pixel px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 shrink-0"
+                            title="Nearby (within 4.5 tiles)"
+                          >
+                            NEAR
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {p.customStatus || p.roleTitle}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {showFloorBadge && peerFloor && (
+                          <span
+                            className={`text-[9px] font-pixel px-1 py-0.5 rounded border shrink-0 ${
+                              onOtherFloor
+                                ? 'bg-amber-500/20 text-amber-200 border-amber-400/55'
+                                : 'bg-[#0d1422] text-slate-400 border-[#243247]'
+                            }`}
+                            title={
+                              onOtherFloor
+                                ? `${peerFloor.shortLabel} · ${peerFloor.name} (click to visit)`
+                                : `${peerFloor.shortLabel} · ${peerFloor.name}`
+                            }
+                          >
+                            {peerFloor.shortLabel}
+                          </span>
+                        )}
+                        <span
+                          className="text-[10px] font-pixel px-1.5 py-0.5 rounded shrink-0"
+                          style={{
+                            backgroundColor: meta.badgeBg,
+                            color: meta.textColor,
+                          }}
+                        >
+                          {meta.label}
+                        </span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {showFloorBadge && peerFloor && (
-                        <span
-                          className={`text-[9px] font-pixel px-1 py-0.5 rounded border shrink-0 ${
-                            onOtherFloor
-                              ? 'bg-amber-500/20 text-amber-200 border-amber-400/55'
-                              : 'bg-[#0d1422] text-slate-400 border-[#243247]'
-                          }`}
-                          title={
-                            onOtherFloor
-                              ? `${peerFloor.shortLabel} · ${peerFloor.name} (click to visit)`
-                              : `${peerFloor.shortLabel} · ${peerFloor.name}`
-                          }
-                        >
-                          {peerFloor.shortLabel}
-                        </span>
+
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <div className="text-[11px] text-slate-400 truncate min-w-0">
+                        {p.customStatus || p.roleTitle}
+                      </div>
+                      {!isMe && (onToggleFollow || onChallengePlayer) && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onToggleFollow && (
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleFollow(p);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  onToggleFollow(p);
+                                }
+                              }}
+                              title={
+                                isFollowing
+                                  ? `Stop following ${p.displayName}`
+                                  : `Follow ${p.displayName}`
+                              }
+                              className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel cursor-pointer transition ${
+                                isFollowing
+                                  ? 'bg-[#f5c84c]/25 hover:bg-[#f5c84c]/40 border-[#f5c84c]/60 text-[#f5c84c]'
+                                  : 'bg-sky-500/15 hover:bg-sky-500/30 border-sky-400/40 text-sky-300'
+                              }`}
+                            >
+                              {isFollowing ? 'FOLLOWING' : 'FOLLOW'}
+                            </span>
+                          )}
+                          {onChallengePlayer && (
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onChallengePlayer(p);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  onChallengePlayer(p);
+                                }
+                              }}
+                              title={`Challenge ${p.displayName} to a duel`}
+                              className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[10px] font-pixel cursor-pointer"
+                            >
+                              ⚔
+                            </span>
+                          )}
+                        </div>
                       )}
-                      {!isMe && onChallengePlayer && (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onChallengePlayer(p);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              onChallengePlayer(p);
-                            }
-                          }}
-                          title={`Challenge ${p.displayName} to a duel`}
-                          className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[10px] font-pixel cursor-pointer"
-                        >
-                          ⚔
-                        </span>
-                      )}
-                      <span
-                        className="text-[10px] font-pixel px-1.5 py-0.5 rounded shrink-0"
-                        style={{
-                          backgroundColor: meta.badgeBg,
-                          color: meta.textColor,
-                        }}
-                      >
-                        {meta.label}
-                      </span>
                     </div>
                   </button>
                 );

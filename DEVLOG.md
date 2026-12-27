@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Add Pomodoro timer, ambient soundscapes, minimap, follow mode, and proximity
+2026-12-27 13:38 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added a drift-free **Focus Pomodoro Timer** (`FOCUS` button) with `25/5`, `50/10`, and `15/3` presets, live countdown in the toolbar pill and browser tab title, optional auto-status (`Working`/`DND` ↔ `Break`), a daily completed-session streak saved locally, and gentle Web Audio chime bells with zero backend writes.
+  - Added an opt-in procedural **Ambient Soundscape Mixer** (`AMBIENT` button) with independent sliders for Rain on Window, Cozy Café Hum, Fireplace Crackle, and Soft Keyboard, 4 presets (`Rainy Focus`, `Cozy Lounge`, `Deep Sprint`, `Off`), saved levels, and a Play in Background toggle.
+  - Added a collapsible **Interactive Minimap** (`MAP` / `M` key) scaled to any custom floor size with zone/peer hover tooltips, portal markers, and click-to-walk, plus **Follow Teammate** (including automatic cross-floor following and a floating stop pill) and subtle **Proximity Halos** / `NEAR` badges within 4.5 tiles.
+  - Fixed issues from the post-sprint audit and QA: synced mute state to ambient audio on page reload, canceled Follow on manual floor switch/respawn/walk, prevented Follow from auto-sitting on chairs, positioned popovers cleanly above `FloorSwitcher` inside `1280×712`, eliminated the 2px minimap clip, and kept `index.js` under 500 kB (`483.58 kB`).
+- **Supabase SQL touched:** None
+
 ### Add companion pet system with 6 pixel species, following, and arena cheer
 2026-12-27 13:13 · `aryan-dev` · **Aryan**
 
