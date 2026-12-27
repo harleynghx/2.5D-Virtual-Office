@@ -14,6 +14,14 @@ import type { PomodoroPhase, PomodoroPreset } from './components/FocusPomodoroMo
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { RightSidebar } from './components/RightSidebar';
 import { CURRENT_VERSION } from './data/changelog';
+import {
+  loadDailyRituals,
+  recordFocusSession,
+  recordGymActivity,
+  recordHydration,
+  recordSocialPing,
+  type GymActivityKey,
+} from './data/dailyRituals';
 import { createDefaultOfficeLayout } from './data/defaultOffice';
 import {
   loadInitialCameraState,
@@ -25,6 +33,7 @@ import {
   DEFAULT_FLOOR_ID,
   findDeskFloorId,
   findFloorArrivalSpot,
+  findNearestWalkableWorldSpot,
   getFloorAsLayout,
   getFloorShortLabel,
   getLayoutFloors,
@@ -347,6 +356,7 @@ export const App: React.FC = () => {
   const [pomodoroCompletedSessions, setPomodoroCompletedSessions] = useState<number>(() =>
     loadTodayPomodoroSessions()
   );
+  const [dailyRituals, setDailyRituals] = useState(() => loadDailyRituals());
   const [pomodoroAutoStatus, setPomodoroAutoStatus] = useState(true);
   const [pomodoroFocusStatus, setPomodoroFocusStatus] = useState<'working' | 'dnd'>('dnd');
 
@@ -1167,6 +1177,9 @@ export const App: React.FC = () => {
     (item: HeldItem, toastMsg: string) => {
       if (heldTimerRef.current !== null) window.clearTimeout(heldTimerRef.current);
       updateLocalPresence({ heldItem: item, status: 'break' });
+      if (item === 'water' || item === 'coffee' || item === 'soda') {
+        setDailyRituals(recordHydration());
+      }
       showToast(toastMsg);
       heldTimerRef.current = window.setTimeout(() => {
         heldTimerRef.current = null;
@@ -1185,6 +1198,9 @@ export const App: React.FC = () => {
         emote,
         sentAt: Date.now(),
       });
+      if (!silent) {
+        setDailyRituals(recordSocialPing());
+      }
     },
     [backend, profile]
   );
@@ -1216,6 +1232,7 @@ export const App: React.FC = () => {
           authorColor: profile.avatar.nameplateColor,
           text: rawText,
         });
+        setDailyRituals(recordSocialPing());
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Chat failed');
       }
@@ -1410,38 +1427,50 @@ export const App: React.FC = () => {
         case 'treadmill': {
           soundEngine.playSfx('uiClick');
           handleTriggerEmote('sweat', true);
-          showToast('Cardio time! Hit the treadmill.');
+          const next = recordGymActivity(item.type as GymActivityKey);
+          setDailyRituals(next);
+          showToast(`Cardio time! Hit the treadmill. (#${next.gym.totalReps} workout today)`);
           break;
         }
         case 'bench_press': {
           soundEngine.playSfx('gymThud');
           handleTriggerEmote('focus', true);
-          showToast('Crushing a bench press set!');
+          const next = recordGymActivity(item.type as GymActivityKey);
+          setDailyRituals(next);
+          showToast(`Crushing a bench press set! (#${next.gym.totalReps} workout today)`);
           break;
         }
         case 'dumbbell_rack': {
           soundEngine.playSfx('gymThud');
           handleTriggerEmote('focus', true);
-          showToast('Grabbed a pair of dumbbells!');
+          const next = recordGymActivity(item.type as GymActivityKey);
+          setDailyRituals(next);
+          showToast(`Grabbed a pair of dumbbells! (#${next.gym.totalReps} workout today)`);
           break;
         }
         case 'yoga_mat': {
           soundEngine.playSfx('gymBell');
           handleTriggerEmote('heart', true);
-          showToast('Deep breath & stretch on the rooftop.');
+          const next = recordGymActivity(item.type as GymActivityKey);
+          setDailyRituals(next);
+          showToast(`Deep breath & stretch on the rooftop. (#${next.gym.totalReps} workout today)`);
           setArcadeModalMode('breath');
           break;
         }
         case 'punching_bag': {
           soundEngine.playSfx('gymThud');
           handleTriggerEmote('party', true);
-          showToast('Pow! Nice combo on the heavy bag!');
+          const next = recordGymActivity(item.type as GymActivityKey);
+          setDailyRituals(next);
+          showToast(`Pow! Nice combo on the heavy bag! (#${next.gym.totalReps} workout today)`);
           break;
         }
         case 'pullup_rig': {
           soundEngine.playSfx('gymThud');
           handleTriggerEmote('sweat', true);
-          showToast('Clean pull-ups! Feel the burn.');
+          const next = recordGymActivity(item.type as GymActivityKey);
+          setDailyRituals(next);
+          showToast(`Clean pull-ups! Feel the burn. (#${next.gym.totalReps} workout today)`);
           break;
         }
       }
@@ -1591,6 +1620,8 @@ export const App: React.FC = () => {
     if (!showPomodoro && !showAmbient) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
         e.stopPropagation();
         setShowPomodoro(false);
         setShowAmbient(false);
@@ -1658,6 +1689,7 @@ export const App: React.FC = () => {
             saveTodayPomodoroSessions(nextCount);
             return nextCount;
           });
+          setDailyRituals(recordFocusSession());
           showToast(`Focus complete! Time for a ${preset.breakMin}m break.`);
         } else {
           showToast('Break complete! Ready for the next focus sprint.');
@@ -2561,6 +2593,7 @@ export const App: React.FC = () => {
             completedSessions={pomodoroCompletedSessions}
             autoStatus={pomodoroAutoStatus}
             focusStatus={pomodoroFocusStatus}
+            rituals={dailyRituals}
             onToggleRun={handleTogglePomodoroRun}
             onReset={handleResetPomodoro}
             onSkipPhase={() => advancePomodoroPhase(false)}
@@ -2780,6 +2813,31 @@ export const App: React.FC = () => {
           floorCounts={floorCounts}
           myDeskFloorId={myDeskFloorId}
           onSelectFloor={(floorId) => switchFloor(floorId, { arrivalPrefer: 'elevator' })}
+          onSelectZone={(floorId, zone) => {
+            const target = floors.find((f) => f.id === floorId);
+            if (!target) return;
+            const spot = findNearestWalkableWorldSpot(
+              getFloorAsLayout(layout, floorId),
+              zone.x,
+              zone.y
+            );
+            if (floorId === activeFloor.id) {
+              setShowElevatorModal(false);
+              handleCancelFollow();
+              if (spot) {
+                window.requestAnimationFrame(() => {
+                  window.requestAnimationFrame(() => {
+                    canvasHandleRef.current?.walkToWorld?.(spot.x, spot.y);
+                  });
+                });
+              }
+            } else {
+              switchFloor(floorId, {
+                targetPos: spot ?? undefined,
+                sfx: 'elevatorDing',
+              });
+            }
+          }}
           onClose={() => setShowElevatorModal(false)}
         />
       )}

@@ -10,6 +10,7 @@ import {
   type MugStyle,
   type PlushieStyle,
 } from '../types/office';
+import { getChairSpritePair, getOfficeSpriteAtlas } from '../engine/officeSprites';
 import { RgbColorWheel } from './RgbColorWheel';
 
 interface DeskEditorModalProps {
@@ -34,6 +35,176 @@ const RUG_COLORS = [
   { id: '#7e22ce', label: 'Plum' },
 ];
 
+const PREVIEW_W = 112;
+const PREVIEW_H = 76;
+const PREVIEW_DESK_BASE_X = 24;
+const PREVIEW_DESK_BASE_Y = 18;
+const PREVIEW_DESK_ORIGIN_X = PREVIEW_DESK_BASE_X;
+const PREVIEW_DESK_ORIGIN_Y = PREVIEW_DESK_BASE_Y - 4;
+const PREVIEW_CHAIR_X = PREVIEW_DESK_BASE_X + 32 - 16;
+const PREVIEW_CHAIR_Y = 40;
+
+function drawPreviewGlow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  color: string
+) {
+  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+  grad.addColorStop(0, color);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+}
+
+function renderDeskPreview(canvas: HTMLCanvasElement, cfg: DeskCustomization) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const atlas = getOfficeSpriteAtlas();
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
+
+  // Tiled office floor using the real atlas carpet tile
+  const floorTile = atlas.tiles.floor_carpet_blue;
+  if (floorTile) {
+    for (let y = 0; y < PREVIEW_H; y += 32) {
+      for (let x = 0; x < PREVIEW_W; x += 32) {
+        ctx.drawImage(floorTile as CanvasImageSource, x, y);
+      }
+    }
+  } else {
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+  }
+  // Subtle dark tint so the preview integrates with the dark-glass modal tray
+  ctx.fillStyle = 'rgba(7, 11, 19, 0.22)';
+  ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+
+  // Desk rug (matches renderer.ts getDeskRugRect for a down-facing 2x1 desk)
+  if (cfg.rugColor && cfg.rugColor !== 'none') {
+    ctx.save();
+    ctx.fillStyle = cfg.rugColor;
+    ctx.globalAlpha = 0.48;
+    ctx.fillRect(PREVIEW_DESK_BASE_X - 4, PREVIEW_DESK_BASE_Y - 4, 72, 58);
+    ctx.restore();
+  }
+
+  // Base desk furniture sprite
+  const deskSprite = atlas.furniture.desk_slot;
+  if (deskSprite) {
+    ctx.drawImage(
+      deskSprite as CanvasImageSource,
+      PREVIEW_DESK_ORIGIN_X,
+      PREVIEW_DESK_ORIGIN_Y
+    );
+  }
+
+  // Desk props (exact sprite keys & offsets from renderer.ts)
+  if (cfg.monitorStyle && cfg.monitorStyle !== 'none') {
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 18, PREVIEW_DESK_ORIGIN_Y + 13, 24, 6);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 21, PREVIEW_DESK_ORIGIN_Y + 14, 14, 3);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 37, PREVIEW_DESK_ORIGIN_Y + 14, 3, 3);
+
+    const monSpr = atlas.monitors[`${cfg.monitorStyle}_on`];
+    if (monSpr) {
+      ctx.drawImage(
+        monSpr as CanvasImageSource,
+        PREVIEW_DESK_ORIGIN_X + 8,
+        PREVIEW_DESK_ORIGIN_Y - 12
+      );
+    }
+  }
+
+  if (cfg.lampStyle !== 'none') {
+    const lampSpr = atlas.lamps[cfg.lampStyle];
+    if (lampSpr) {
+      ctx.drawImage(
+        lampSpr as CanvasImageSource,
+        PREVIEW_DESK_ORIGIN_X + 4,
+        PREVIEW_DESK_ORIGIN_Y + 2
+      );
+    }
+  }
+
+  if (cfg.plantStyle !== 'none') {
+    const plantSpr = atlas.deskPlants[cfg.plantStyle];
+    if (plantSpr) {
+      ctx.drawImage(
+        plantSpr as CanvasImageSource,
+        PREVIEW_DESK_ORIGIN_X + 51,
+        PREVIEW_DESK_ORIGIN_Y + 3
+      );
+    }
+  }
+
+  if (cfg.mugStyle !== 'none') {
+    const mugSpr = atlas.mugs[cfg.mugStyle];
+    if (mugSpr) {
+      ctx.drawImage(
+        mugSpr as CanvasImageSource,
+        PREVIEW_DESK_ORIGIN_X + 44,
+        PREVIEW_DESK_ORIGIN_Y + 11
+      );
+    }
+  }
+
+  if (cfg.plushieStyle !== 'none') {
+    const plushSpr = atlas.plushies[cfg.plushieStyle];
+    if (plushSpr) {
+      ctx.drawImage(
+        plushSpr as CanvasImageSource,
+        PREVIEW_DESK_ORIGIN_X + 5,
+        PREVIEW_DESK_ORIGIN_Y + 12
+      );
+    }
+  }
+
+  if (cfg.stickyText) {
+    ctx.fillStyle = cfg.stickyColor || '#fef08a';
+    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 50, PREVIEW_DESK_ORIGIN_Y + 14, 7, 6);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 51, PREVIEW_DESK_ORIGIN_Y + 16, 4, 1);
+    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 51, PREVIEW_DESK_ORIGIN_Y + 18, 3, 1);
+  }
+
+  // Paired chair facing up into the desk
+  const chairColor = cfg.chairColor || DEFAULT_CHAIR_COLOR;
+  const { seat, back } = getChairSpritePair(atlas, chairColor, 'up');
+  ctx.drawImage(seat as CanvasImageSource, PREVIEW_CHAIR_X, PREVIEW_CHAIR_Y);
+  ctx.drawImage(back as CanvasImageSource, PREVIEW_CHAIR_X, PREVIEW_CHAIR_Y);
+
+  // Subtle ambient glow from lit monitor & desk lamp
+  if (cfg.monitorStyle && cfg.monitorStyle !== 'none') {
+    const isBattlestation =
+      cfg.monitorStyle === 'triple' ||
+      cfg.monitorStyle === 'quad' ||
+      cfg.monitorStyle === 'quad_wing' ||
+      cfg.monitorStyle === 'hexa';
+    drawPreviewGlow(
+      ctx,
+      PREVIEW_DESK_BASE_X + 32,
+      PREVIEW_DESK_BASE_Y + 12,
+      isBattlestation ? 42 : 30,
+      isBattlestation ? 'rgba(56, 189, 248, 0.22)' : 'rgba(56, 189, 248, 0.14)'
+    );
+  }
+
+  if (cfg.lampStyle && cfg.lampStyle !== 'none') {
+    const lampGlow =
+      cfg.lampStyle === 'green'
+        ? 'rgba(74, 222, 128, 0.22)'
+        : cfg.lampStyle === 'neon'
+        ? 'rgba(244, 114, 182, 0.22)'
+        : 'rgba(251, 191, 36, 0.24)';
+    drawPreviewGlow(ctx, PREVIEW_DESK_BASE_X + 8, PREVIEW_DESK_BASE_Y + 4, 28, lampGlow);
+  }
+}
+
 export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   deskId,
   deskLabel,
@@ -54,11 +225,19 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const backdropPointerDownRef = useRef(false);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     setCfg(initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId));
     setErr(null);
   }, [deskId, userId, initialCustomization]);
+
+  useEffect(() => {
+    if (!isOwner) return;
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    renderDeskPreview(canvas, cfg);
+  }, [isOwner, cfg]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -185,7 +364,23 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
               )}
             </div>
           ) : (
-            <form onSubmit={handleSave} className="space-y-3.5">
+            <>
+              <div className="bg-[#070b13]/80 border border-white/10 rounded-lg p-2 flex flex-col items-center gap-1">
+                <canvas
+                  ref={previewCanvasRef}
+                  width={PREVIEW_W}
+                  height={PREVIEW_H}
+                  role="img"
+                  aria-label={`Live preview of ${deskLabel} setup`}
+                  className="w-[224px] h-[152px] rounded border border-white/10"
+                  style={{ imageRendering: 'pixelated' }}
+                />
+                <span className="text-[10px] font-pixel text-slate-400">
+                  LIVE DESK PREVIEW
+                </span>
+              </div>
+
+              <form onSubmit={handleSave} className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label
@@ -423,6 +618,7 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                 </div>
               </div>
             </form>
+            </>
           )}
         </div>
       </div>

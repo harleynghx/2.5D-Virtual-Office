@@ -276,7 +276,7 @@ export function findDeskFloorId(
   return null;
 }
 
-function findNearestWalkableWorldSpot(
+export function findNearestWalkableWorldSpot(
   view: OfficeLayout,
   startTx: number,
   startTy: number

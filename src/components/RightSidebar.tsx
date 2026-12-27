@@ -82,15 +82,21 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     }
   }, [chatMessages.length, activeTab, open]);
 
-  // `/` keyboard shortcut focuses team search when no input is focused
+  // `/` keyboard shortcut focuses team search when no input or dialog is focused
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== '/') return;
       const t = e.target;
       if (
         t instanceof HTMLElement &&
-        (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')
+        (t.tagName === 'INPUT' ||
+          t.tagName === 'TEXTAREA' ||
+          t.tagName === 'SELECT' ||
+          t.isContentEditable)
       ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) {
         return;
       }
       e.preventDefault();

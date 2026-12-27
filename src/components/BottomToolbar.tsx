@@ -133,6 +133,9 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
     if (!showStatusMenu && !showEmotes && !showMoreMenu) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
         closeAllMenus();
       }
     };

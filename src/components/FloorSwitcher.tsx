@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import type { FloorTheme, OfficeFloor } from '../types/office';
+import React, { useEffect, useRef } from 'react';
+import type { FloorTheme, OfficeFloor, ZoneLabel } from '../types/office';
 
 export interface FloorSwitcherProps {
   floors: OfficeFloor[];
@@ -16,6 +16,7 @@ export interface ElevatorModalProps {
   floorCounts: Record<string, number>;
   myDeskFloorId: string | null;
   onSelectFloor: (floorId: string) => void;
+  onSelectZone?: (floorId: string, zone: ZoneLabel) => void;
   onClose: () => void;
 }
 
@@ -78,7 +79,7 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
       role="navigation"
       aria-label="Floor switcher"
     >
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
         {floors.map((floor) => {
           const active = floor.id === activeFloorId;
           const count = floorCounts[floor.id] ?? 0;
@@ -94,7 +95,7 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
               title={`${floor.shortLabel} · ${floor.name} (${count} online)${
                 hasMyDesk ? ' • Your desk' : ''
               }`}
-              className={`relative px-2 py-1 rounded-md border font-pixel text-[11px] flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+              className={`relative px-2 py-1 rounded-md border font-pixel text-[11px] flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                 active
                   ? 'bg-[#f5c84c] border-amber-200 text-[#1a1405] font-bold shadow-[0_0_12px_rgba(245,200,76,0.28)]'
                   : 'bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.08] hover:border-white/20'
@@ -127,7 +128,7 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
         })}
       </div>
 
-      <div className="hidden xl:flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-white/10 min-w-0">
+      <div className="hidden xl:flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-white/10 shrink-0">
         <span className="font-pixel text-[10px] text-amber-200 whitespace-nowrap truncate max-w-[168px]">
           {activeFloor.name}
         </span>
@@ -148,17 +149,21 @@ export const ElevatorModal: React.FC<ElevatorModalProps> = ({
   floorCounts,
   myDeskFloorId,
   onSelectFloor,
+  onSelectZone,
   onClose,
 }) => {
+  const backdropPointerDownRef = useRef(false);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
   const activeFloor = floors.find((f) => f.id === activeFloorId) ?? floors[0];
@@ -166,40 +171,49 @@ export const ElevatorModal: React.FC<ElevatorModalProps> = ({
 
   return (
     <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
       }}
-      className="fixed inset-0 z-50 bg-black/72 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Elevator floor selector"
+      onClick={(e) => {
+        if (backdropPointerDownRef.current && e.target === e.currentTarget) onClose();
+        backdropPointerDownRef.current = false;
+      }}
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-md bg-[#0d1422] border-2 border-[#475569] rounded-xl shadow-[0_24px_64px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col">
-        {/* Metallic Header */}
-        <div className="px-4 py-3 bg-[#1a2234] border-b-2 border-[#334155] flex items-center justify-between gap-3">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="elevator-modal-title"
+        className="w-full max-w-md max-h-[calc(100vh-2rem)] flex flex-col bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden"
+      >
+        {/* Header */}
+        <div className="px-5 py-3.5 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
             <PixelElevatorIcon className="w-6 h-6 shrink-0" />
             <div>
-              <h2 className="font-pixel text-sm font-bold text-[#f5c84c] tracking-wider">
+              <h2
+                id="elevator-modal-title"
+                className="font-pixel text-sm font-bold text-[#f5c84c] tracking-wider"
+              >
                 ELEVATOR
               </h2>
               <p className="text-[10px] font-mono text-slate-400">
-                Select destination floor
+                Select destination floor or jump to a zone
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-[10px] font-pixel px-2 py-1 rounded bg-[#0d1422] hover:bg-[#243247] text-slate-300 border border-[#334155] cursor-pointer"
+            className="text-[10px] font-pixel px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] text-slate-300 hover:text-white border border-white/10 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
           >
             ESC
           </button>
         </div>
 
         {/* Dot-matrix LED Floor Indicator */}
-        <div className="mx-4 mt-4 px-3.5 py-2.5 rounded-lg bg-[#05080f] border-2 border-[#263245] flex items-center justify-between shadow-inner">
-          <div className="flex items-center gap-2">
+        <div className="mx-4 mt-4 px-3.5 py-2.5 rounded-lg bg-[#05080f]/90 border border-white/10 flex items-center justify-between gap-2 shadow-inner shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
             <span className="font-pixel text-[11px] text-amber-300 tracking-widest">
               {activeFloor.shortLabel}
@@ -208,11 +222,13 @@ export const ElevatorModal: React.FC<ElevatorModalProps> = ({
           <span className="font-pixel text-[11px] text-emerald-300 uppercase truncate max-w-[200px]">
             {activeFloor.name}
           </span>
-          <span className="font-mono text-[10px] text-slate-500">LVL {activeFloor.level}</span>
+          <span className="font-mono text-[10px] text-slate-500 shrink-0">
+            LVL {activeFloor.level}
+          </span>
         </div>
 
-        {/* Call Buttons Panel */}
-        <div className="p-4 space-y-2.5">
+        {/* Scrollable Floors + Zone Directory */}
+        <div className="p-4 space-y-2.5 flex-1 min-h-0 overflow-y-auto">
           {orderedFloors.map((floor) => {
             const isHere = floor.id === activeFloorId;
             const hasMyDesk = floor.id === myDeskFloorId;
@@ -220,82 +236,121 @@ export const ElevatorModal: React.FC<ElevatorModalProps> = ({
             const theme = THEME_META[floor.theme ?? 'custom'];
 
             return (
-              <button
+              <div
                 key={floor.id}
-                type="button"
-                disabled={isHere}
-                onClick={() => {
-                  if (!isHere) onSelectFloor(floor.id);
-                }}
-                className={`w-full text-left rounded-lg border-2 p-3 flex items-center justify-between gap-3 transition ${
+                className={`rounded-lg border overflow-hidden transition ${
                   isHere
-                    ? 'bg-[#162033] border-[#f5c84c]/75 shadow-[0_0_16px_rgba(245,200,76,0.12)] cursor-default'
-                    : 'bg-[#111927] border-[#243247] hover:bg-[#1a263b] hover:border-amber-300/70 cursor-pointer group'
+                    ? 'bg-amber-500/[0.07] border-amber-300/45 shadow-[0_0_16px_rgba(245,200,76,0.08)]'
+                    : 'bg-white/[0.03] border-white/10'
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  {/* Illuminated Floor Call Button */}
-                  <div
-                    className={`w-11 h-11 rounded-md border-2 flex items-center justify-center font-pixel text-sm font-bold shrink-0 transition ${
-                      isHere
-                        ? 'bg-[#f5c84c] border-amber-200 text-[#1a1405] shadow-[0_0_14px_rgba(245,200,76,0.45)]'
-                        : 'bg-[#0b101b] border-[#3b4d68] text-slate-200 group-hover:border-amber-300 group-hover:text-amber-200'
-                    }`}
-                  >
-                    {floor.shortLabel}
-                  </div>
-
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-sm font-semibold text-white truncate">
-                        {floor.name}
-                      </span>
-                      <span
-                        className={`text-[9px] font-pixel px-1.5 py-0.5 rounded border ${theme.className}`}
-                      >
-                        {theme.label}
-                      </span>
-                    </div>
-
-                    <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {count} {count === 1 ? 'person' : 'people'} here
-                      </span>
-                      {isHere && (
-                        <span className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
-                          YOU ARE HERE
-                        </span>
-                      )}
-                      {hasMyDesk && (
-                        <span className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/45">
-                          YOUR DESK
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <span
-                  className={`shrink-0 font-pixel text-[10px] px-2.5 py-1.5 rounded border transition ${
+                <button
+                  type="button"
+                  disabled={isHere}
+                  onClick={() => {
+                    if (!isHere) onSelectFloor(floor.id);
+                  }}
+                  className={`w-full text-left p-3 flex items-center justify-between gap-3 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-300/60 ${
                     isHere
-                      ? 'bg-[#0b101b] border-[#243247] text-slate-400'
-                      : 'bg-amber-400/15 border-amber-400/50 text-amber-200 group-hover:bg-[#f5c84c] group-hover:text-[#1a1405] group-hover:border-amber-200 font-bold'
+                      ? 'cursor-default'
+                      : 'hover:bg-white/[0.06] cursor-pointer group'
                   }`}
                 >
-                  {isHere ? 'OPEN' : 'GO →'}
-                </span>
-              </button>
+                  <div className="flex items-center gap-3 min-w-0">
+                    {/* Illuminated Floor Call Button */}
+                    <div
+                      className={`w-11 h-11 rounded-md border flex items-center justify-center font-pixel text-sm font-bold shrink-0 transition ${
+                        isHere
+                          ? 'bg-[#f5c84c] border-amber-200 text-[#1a1405] shadow-[0_0_14px_rgba(245,200,76,0.45)]'
+                          : 'bg-[#070b13]/90 border-white/15 text-slate-200 group-hover:border-amber-300/70 group-hover:text-amber-200'
+                      }`}
+                    >
+                      {floor.shortLabel}
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-semibold text-white truncate">
+                          {floor.name}
+                        </span>
+                        <span
+                          className={`text-[9px] font-pixel px-1.5 py-0.5 rounded border ${theme.className}`}
+                        >
+                          {theme.label}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {count} {count === 1 ? 'person' : 'people'} here
+                        </span>
+                        {isHere && (
+                          <span className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                            YOU ARE HERE
+                          </span>
+                        )}
+                        {hasMyDesk && (
+                          <span className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/45">
+                            YOUR DESK
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <span
+                    className={`shrink-0 font-pixel text-[10px] px-2.5 py-1.5 rounded border transition ${
+                      isHere
+                        ? 'bg-white/[0.04] border-white/10 text-slate-400'
+                        : 'bg-amber-400/15 border-amber-400/50 text-amber-200 group-hover:bg-[#f5c84c] group-hover:text-[#1a1405] group-hover:border-amber-200 font-bold'
+                    }`}
+                  >
+                    {isHere ? 'OPEN' : 'GO →'}
+                  </span>
+                </button>
+
+                {floor.zones.length > 0 && (
+                  <div className="px-3 pb-2.5 pt-2 border-t border-white/[0.07] flex flex-wrap gap-1.5">
+                    {floor.zones.map((zone) => (
+                      <button
+                        key={zone.id}
+                        type="button"
+                        onClick={() => {
+                          if (onSelectZone) {
+                            onSelectZone(floor.id, zone);
+                          } else {
+                            onSelectFloor(floor.id);
+                          }
+                        }}
+                        title={
+                          isHere
+                            ? `Walk to ${zone.label}`
+                            : `Go to ${floor.shortLabel} · ${zone.label}`
+                        }
+                        className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 hover:border-amber-300/45 text-slate-200 hover:text-white flex items-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: zone.color }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate max-w-[160px]">{zone.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-2.5 bg-[#090e18] border-t border-[#243247] flex items-center justify-between text-[10px] font-mono text-slate-400">
+        <div className="px-4 py-2.5 bg-white/[0.03] border-t border-white/10 flex items-center justify-between text-[10px] font-mono text-slate-400 shrink-0">
           <span>Tip: Press [ or ] anytime to change floors</span>
           <button
             type="button"
             onClick={onClose}
-            className="font-pixel text-slate-300 hover:text-white cursor-pointer"
+            className="font-pixel text-slate-300 hover:text-white cursor-pointer rounded px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
           >
             CLOSE
           </button>

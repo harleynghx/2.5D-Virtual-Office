@@ -1,4 +1,10 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import {
+  computeRitualChecklist,
+  loadDailyRituals,
+  type DailyRitualSnapshot,
+  type GymActivityKey,
+} from '../data/dailyRituals';
 
 export type PomodoroPhase = 'focus' | 'break';
 
@@ -15,6 +21,15 @@ export const POMODORO_PRESETS: readonly PomodoroPreset[] = [
   { id: 'sprint', label: '15/3', focusMin: 15, breakMin: 3 },
 ];
 
+const GYM_STAT_ITEMS: readonly { key: GymActivityKey; label: string }[] = [
+  { key: 'treadmill', label: 'Treadmill' },
+  { key: 'bench_press', label: 'Bench' },
+  { key: 'dumbbell_rack', label: 'Dumbbells' },
+  { key: 'punching_bag', label: 'Bag' },
+  { key: 'pullup_rig', label: 'Pull-ups' },
+  { key: 'yoga_mat', label: 'Yoga' },
+];
+
 export interface FocusPomodoroModalProps {
   phase: PomodoroPhase;
   running: boolean;
@@ -24,6 +39,7 @@ export interface FocusPomodoroModalProps {
   completedSessions: number;
   autoStatus: boolean;
   focusStatus: 'working' | 'dnd';
+  rituals?: DailyRitualSnapshot;
   onToggleRun: () => void;
   onReset: () => void;
   onSkipPhase: () => void;
@@ -49,6 +65,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
   completedSessions,
   autoStatus,
   focusStatus,
+  rituals,
   onToggleRun,
   onReset,
   onSkipPhase,
@@ -57,6 +74,8 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
   onChangeFocusStatus,
   onClose,
 }) => {
+  const [activeTab, setActiveTab] = useState<'timer' | 'rituals'>('timer');
+
   const safeTotal = Math.max(1, totalSec);
   const clampedRemaining = Math.max(0, Math.min(safeTotal, remainingSec));
   const progress = Math.max(0, Math.min(1, (safeTotal - clampedRemaining) / safeTotal));
@@ -66,11 +85,25 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - progress);
 
+  const effectiveRituals = useMemo(
+    () => rituals ?? loadDailyRituals(),
+    [rituals, activeTab]
+  );
+  const checklist = useMemo(
+    () => computeRitualChecklist(effectiveRituals),
+    [effectiveRituals]
+  );
+  const doneCount = checklist.reduce((acc, item) => acc + (item.done ? 1 : 0), 0);
+  const totalRituals = checklist.length;
+  const ritualPct = totalRituals > 0 ? Math.round((doneCount / totalRituals) * 100) : 0;
+  const allRitualsDone = doneCount === totalRituals && totalRituals > 0;
+  const totalGymSessions = effectiveRituals.gym.totalReps;
+
   return (
     <div
       className="fixed bottom-[118px] left-3 z-40 w-72 bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden"
       role="dialog"
-      aria-label="Focus Pomodoro Timer"
+      aria-label={activeTab === 'timer' ? 'Focus Pomodoro Timer' : 'Daily Cozy Rituals'}
     >
       {/* Header */}
       <div className="px-3 py-2 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-2">
@@ -101,6 +134,159 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
         </button>
       </div>
 
+      {/* Compact 2-tab pill switcher */}
+      <div className="px-3 pt-2.5">
+        <div className="grid grid-cols-2 gap-1 p-0.5 bg-white/[0.04] border border-white/10 rounded-lg">
+          <button
+            type="button"
+            aria-pressed={activeTab === 'timer'}
+            onClick={() => setActiveTab('timer')}
+            className={`py-1 rounded-md text-[10px] font-pixel font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
+              activeTab === 'timer'
+                ? isFocus
+                  ? 'bg-amber-500/20 text-[#f5c84c] border border-amber-400/50'
+                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            TIMER
+          </button>
+          <button
+            type="button"
+            aria-pressed={activeTab === 'rituals'}
+            onClick={() => setActiveTab('rituals')}
+            className={`py-1 rounded-md text-[10px] font-pixel font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
+              activeTab === 'rituals'
+                ? allRitualsDone
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50'
+                  : 'bg-amber-500/20 text-[#f5c84c] border border-amber-400/50'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            <span>RITUALS</span>
+            <span className="tabular-nums opacity-85">{doneCount}/{totalRituals}</span>
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'rituals' ? (
+        <div className="p-3 space-y-2.5">
+          {/* Summary header + streak badge */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-pixel text-slate-300">DAILY CHECKLIST</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel font-bold tabular-nums ${
+                    allRitualsDone
+                      ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                      : 'bg-amber-500/15 border-amber-400/50 text-[#f5c84c]'
+                  }`}
+                >
+                  {doneCount}/{totalRituals}
+                </span>
+              </div>
+              {effectiveRituals.streakDays > 0 && (
+                <span
+                  className="px-1.5 py-0.5 rounded border bg-amber-500/15 border-amber-400/50 text-[#f5c84c] text-[9px] font-pixel font-bold tabular-nums"
+                  title={`${effectiveRituals.streakDays}-day consecutive ritual streak`}
+                >
+                  🔥 {effectiveRituals.streakDays}d
+                </span>
+              )}
+            </div>
+
+            {/* Slim overall progress bar */}
+            <div
+              className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden"
+              aria-hidden="true"
+            >
+              <div
+                className={`h-full transition-[width] duration-300 ease-out ${
+                  allRitualsDone ? 'bg-emerald-400' : 'bg-[#f5c84c]'
+                }`}
+                style={{ width: `${ritualPct}%` }}
+              />
+            </div>
+          </div>
+
+          {/* 4 concise checklist rows */}
+          <ul className="space-y-1" aria-label="Daily cozy ritual goals">
+            {checklist.map((item) => (
+              <li
+                key={item.id}
+                className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border text-[10px] transition-colors ${
+                  item.done
+                    ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-100'
+                    : 'bg-white/[0.03] border-white/10 text-slate-300'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-3.5 h-3.5 shrink-0 rounded-[3px] border flex items-center justify-center text-[9px] leading-none font-bold ${
+                      item.done
+                        ? 'bg-emerald-400/20 border-emerald-400/70 text-emerald-300'
+                        : 'border-white/20 bg-white/[0.02] text-transparent'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    ✓
+                  </span>
+                  <span className="truncate font-pixel">{item.label}</span>
+                </div>
+                <span
+                  className={`font-pixel font-bold tabular-nums shrink-0 ${
+                    item.done ? 'text-emerald-300' : 'text-slate-400'
+                  }`}
+                >
+                  {item.current}/{item.target}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          {/* 4F Gym Stats 2×3 grid */}
+          <div className="pt-2 border-t border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-pixel text-slate-300">4F GYM STATS</span>
+              <span
+                className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel font-bold tabular-nums ${
+                  totalGymSessions > 0
+                    ? 'bg-sky-500/15 border-sky-400/50 text-sky-200'
+                    : 'bg-white/[0.04] border-white/10 text-slate-400'
+                }`}
+              >
+                {totalGymSessions} {totalGymSessions === 1 ? 'session' : 'sessions'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {GYM_STAT_ITEMS.map(({ key, label }) => {
+                const count = effectiveRituals.gym[key];
+                const active = count > 0;
+                return (
+                  <div
+                    key={key}
+                    className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md border text-[10px] ${
+                      active
+                        ? 'bg-sky-500/10 border-sky-400/35 text-slate-100'
+                        : 'bg-white/[0.03] border-white/10 text-slate-400'
+                    }`}
+                  >
+                    <span className="truncate">{label}</span>
+                    <span
+                      className={`font-pixel font-bold tabular-nums ${
+                        active ? 'text-sky-200' : 'text-slate-500'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="p-3 space-y-3">
         {/* Circular progress + crisp MM:SS readout */}
         <div className="flex flex-col items-center">
@@ -267,6 +453,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

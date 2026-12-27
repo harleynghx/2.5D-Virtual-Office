@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Add elevator room directory, daily rituals & gym stats, and live desk preview
+2026-12-27 19:13 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Upgraded **ElevatorModal** with dark-glass styling, a scrollable floor list, capture-safe `Escape`/backdrop closing, and clickable color-coded room/zone chips under every floor so teammates can walk to same-floor rooms (deferred past modal close so movement always fires) or jump straight to another floor's zone (`ROOFTOP GYM`, `PANTRY & CAFE`, etc.).
+  - Added **Daily Cozy Rituals & 4F Gym Stats** (`vo:daily_rituals:v1`, local-only, auto-resets daily with consecutive-day streak) inside a compact `TIMER | RITUALS` tab switch on the Focus Pomodoro popover, tracking Focus Sprints, Gym/Yoga workouts (`#N workout today` toasts), Hydration (`coffee`/`water`/`soda`), and Emote/Chat pings alongside a 2×3 4F gym equipment counter.
+  - Added a live pixelated **Mini-Desk Preview** (`224×152`) inside `DeskEditorModal` reusing existing procedural desk sprites, chair tinting, rug colors, and monitor/lamp glows with safety guards for legacy partial configs.
+  - Polished keyboard & layout edges: added single-layer `Escape` handling across `BottomToolbar` and Pomodoro/Ambient popovers, skipped the `/` teammate-search shortcut inside editable fields and open modals, and added `overflow-x-auto` + `shrink-0` guards on `FloorSwitcher` for 5+ custom floors.
+- **Supabase SQL touched:** None
+
 ### Dark-glass modal parity, rain/fireflies, interactive props, and engine fixes
 2026-12-27 19:02 · `aryan-dev` · **Aryan**
 
