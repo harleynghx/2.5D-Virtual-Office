@@ -305,9 +305,9 @@ export function createDefaultFloor3ArcadeDojo(): OfficeFloor {
   ];
 
   const zones: ZoneLabel[] = [
-    { id: 'f3-zone-arcade', label: 'ARCADE ALLEY', x: 4, y: 3, color: '#f472b6' },
+    { id: 'f3-zone-arcade', label: 'ARCADE ALLEY', x: 4, y: 5, color: '#f472b6' },
     { id: 'f3-zone-dojo', label: 'DOJO LOUNGE', x: 21, y: 3, color: '#a78bfa' },
-    { id: 'f3-zone-rnd', label: 'R&D STUDIO', x: 21, y: 9, color: '#38bdf8' },
+    { id: 'f3-zone-rnd', label: 'R&D STUDIO', x: 20, y: 13, color: '#38bdf8' },
     { id: 'f3-zone-stairs', label: 'STAIRWELL', x: 11, y: 14, color: '#22d3ee' },
   ];
 

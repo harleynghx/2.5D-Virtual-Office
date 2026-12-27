@@ -5,12 +5,17 @@ import {
 } from '../data/defaultOffice';
 import {
   TILE_SIZE,
+  type FloorTheme,
+  type FurnitureItem,
   type OfficeFloor,
   type OfficeLayout,
+  type TileType,
 } from '../types/office';
 import { isTileSolid } from './pathfinding';
 
 export const DEFAULT_FLOOR_ID = 'floor-1';
+export const MAX_FLOORS = 5;
+export const MAX_TOTAL_TILES = 12000;
 
 const legacyFloorsCache = new WeakMap<OfficeLayout, OfficeFloor[]>();
 const floorViewCache = new WeakMap<OfficeLayout, Map<string, OfficeLayout>>();
@@ -384,4 +389,390 @@ export function getFloorShortLabel(
   const desiredId = floorId ?? layout.defaultFloorId ?? DEFAULT_FLOOR_ID;
   const floor = floors.find((f) => f.id === desiredId) ?? floors[0];
   return floor?.shortLabel ?? '1F';
+}
+
+function cloneFloorDeep(floor: OfficeFloor): OfficeFloor {
+  return {
+    ...floor,
+    tiles: floor.tiles.map((row) => [...row]),
+    furniture: floor.furniture.map((item) => ({
+      ...item,
+      ...(item.meta ? { meta: { ...item.meta } } : {}),
+    })),
+    zones: floor.zones.map((z) => ({ ...z })),
+    spawn: { ...floor.spawn },
+  };
+}
+
+function collectAllFurnitureIds(floors: OfficeFloor[]): Set<string> {
+  const ids = new Set<string>();
+  for (const floor of floors) {
+    for (const item of floor.furniture) {
+      ids.add(item.id);
+    }
+  }
+  return ids;
+}
+
+function allocUniqueId(base: string, usedIds: Set<string>): string {
+  let candidate = base;
+  let counter = 2;
+  while (usedIds.has(candidate)) {
+    candidate = `${base}-${counter}`;
+    counter += 1;
+  }
+  usedIds.add(candidate);
+  return candidate;
+}
+
+function totalTileCount(floors: OfficeFloor[]): number {
+  let sum = 0;
+  for (const floor of floors) {
+    sum += floor.width * floor.height;
+  }
+  return sum;
+}
+
+function finalizeFloors(
+  floors: OfficeFloor[],
+  preferredDefaultId?: string,
+  syncStandardShortLabels = false
+): OfficeLayout {
+  const sorted = [...floors].sort((a, b) => a.level - b.level);
+  for (let i = 0; i < sorted.length; i++) {
+    const nextLevel = i + 1;
+    sorted[i] = {
+      ...sorted[i],
+      level: nextLevel,
+      ...(syncStandardShortLabels && /^\d+F$/i.test(sorted[i].shortLabel)
+        ? { shortLabel: `${nextLevel}F` }
+        : {}),
+    };
+  }
+  const primary = sorted[0];
+  const defaultFloorId =
+    preferredDefaultId && sorted.some((f) => f.id === preferredDefaultId)
+      ? preferredDefaultId
+      : primary.id;
+
+  return {
+    schemaVersion: 2,
+    defaultFloorId,
+    floors: sorted,
+    width: primary.width,
+    height: primary.height,
+    tiles: primary.tiles,
+    furniture: primary.furniture,
+    zones: primary.zones,
+    spawn: primary.spawn,
+  };
+}
+
+function clampFloorDim(raw: number | undefined, fallback: number, min: number, max: number): number {
+  const v = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : fallback;
+  return Math.max(min, Math.min(max, v));
+}
+
+export function addFloorToLayout(
+  layout: OfficeLayout,
+  opts: { name: string; theme: FloorTheme; width?: number; height?: number }
+): OfficeLayout {
+  const floors = getLayoutFloors(layout).map(cloneFloorDeep);
+  if (floors.length >= MAX_FLOORS) {
+    throw new Error(`Maximum floor limit reached (${MAX_FLOORS} floors).`);
+  }
+
+  const width = clampFloorDim(opts.width, 28, 14, 96);
+  const height = clampFloorDim(opts.height, 19, 10, 64);
+  const nextTotal = totalTileCount(floors) + width * height;
+  if (nextTotal > MAX_TOTAL_TILES) {
+    throw new Error(
+      `Adding a ${width}×${height} floor would exceed the ${MAX_TOTAL_TILES.toLocaleString()} total tile limit.`
+    );
+  }
+
+  const usedFloorIds = new Set(floors.map((f) => f.id));
+  const usedFurnIds = collectAllFurnitureIds(floors);
+  const nextLevel = floors.length + 1;
+  const floorId = allocUniqueId(`floor-${nextLevel}`, usedFloorIds);
+  const elevX = Math.max(2, Math.min(width - 4, Math.floor(width / 2) - 1));
+  const w1 = Math.max(2, Math.floor(width * 0.25));
+  const w2 = Math.min(width - 4, Math.floor(width * 0.72));
+
+  const tiles: TileType[][] = Array.from({ length: height }, (_, y) =>
+    Array.from({ length: width }, (_, x): TileType => {
+      if (opts.theme === 'rooftop') {
+        if (y === 0 || y === height - 1 || x === 0 || x === width - 1) return 'floor_void';
+        if (y === 1) {
+          if (x >= elevX - 1 && x <= elevX + 2) return 'wall_front';
+          return 'railing';
+        }
+        if (y === height - 2) return 'railing';
+        if (x === 1 || x === width - 2) return 'railing_v';
+        if (y >= 2 && y <= 5 && x >= elevX - 1 && x <= elevX + 2) return 'floor_rooftop_concrete';
+        return 'floor_rooftop_deck';
+      }
+      if (opts.theme === 'arcade') {
+        if (y === 0 || y === height - 1 || x === 0 || x === width - 1) return 'wall_arcade';
+        if (y === 1) {
+          if (x === w1 || x === w1 + 1 || x === w2 || x === w2 + 1) return 'window';
+          return 'wall_arcade';
+        }
+        return 'floor_arcade';
+      }
+      if (opts.theme === 'office') {
+        if (y === 0 || y === height - 1 || x === 0 || x === width - 1) return 'wall_top';
+        if (y === 1) {
+          if (x === w1 || x === w1 + 1 || x === w2 || x === w2 + 1) return 'window';
+          return 'wall_front';
+        }
+        return 'floor_check';
+      }
+      // custom theme
+      if (y === 0 || y === height - 1 || x === 0 || x === width - 1) return 'wall_top';
+      if (y === 1) return 'wall_front';
+      return 'floor_wood';
+    })
+  );
+
+  const stairsY = Math.max(4, height - 4);
+  const furniture: FurnitureItem[] = [
+    {
+      id: allocUniqueId(`elevator-f${nextLevel}`, usedFurnIds),
+      type: 'elevator',
+      x: elevX,
+      y: 2,
+      w: 2,
+      h: 1,
+      dir: 'down',
+      meta: { portalGroupId: 'main-elevator' },
+    },
+    {
+      id: allocUniqueId(`stairs-down-f${nextLevel}`, usedFurnIds),
+      type: 'stairs_down',
+      x: elevX,
+      y: stairsY,
+      w: 2,
+      h: 2,
+      dir: 'down',
+    },
+  ];
+
+  const zoneColor =
+    opts.theme === 'rooftop'
+      ? '#4ade80'
+      : opts.theme === 'arcade'
+      ? '#f472b6'
+      : opts.theme === 'office'
+      ? '#38bdf8'
+      : '#fbbf24';
+  const cleanName = opts.name.trim() || `Floor ${nextLevel}`;
+  const newFloor: OfficeFloor = {
+    id: floorId,
+    name: cleanName,
+    shortLabel: `${nextLevel}F`,
+    level: nextLevel,
+    theme: opts.theme,
+    width,
+    height,
+    tiles,
+    furniture,
+    zones: [
+      {
+        id: `${floorId}-zone-main`,
+        label: cleanName.toUpperCase().slice(0, 18),
+        x: Math.max(2, Math.min(width - 3, elevX + 1)),
+        y: Math.min(height - 3, 4),
+        color: zoneColor,
+      },
+    ],
+    spawn: {
+      x: Math.max(1, Math.min(width - 2, elevX)),
+      y: Math.max(2, Math.min(height - 2, 3)),
+    },
+  };
+
+  return finalizeFloors([...floors, newFloor], layout.defaultFloorId);
+}
+
+export function duplicateFloorInLayout(
+  layout: OfficeLayout,
+  sourceFloorId: string
+): OfficeLayout {
+  const floors = getLayoutFloors(layout).map(cloneFloorDeep);
+  if (floors.length >= MAX_FLOORS) {
+    throw new Error(`Maximum floor limit reached (${MAX_FLOORS} floors).`);
+  }
+  const source = floors.find((f) => f.id === sourceFloorId);
+  if (!source) {
+    throw new Error(`Source floor "${sourceFloorId}" not found.`);
+  }
+  const nextTotal = totalTileCount(floors) + source.width * source.height;
+  if (nextTotal > MAX_TOTAL_TILES) {
+    throw new Error(
+      `Duplicating "${source.name}" would exceed the ${MAX_TOTAL_TILES.toLocaleString()} total tile limit.`
+    );
+  }
+
+  const usedFloorIds = new Set(floors.map((f) => f.id));
+  const usedFurnIds = collectAllFurnitureIds(floors);
+  const usedZoneIds = new Set<string>();
+  for (const fl of floors) {
+    for (const z of fl.zones) usedZoneIds.add(z.id);
+  }
+
+  const nextLevel = floors.length + 1;
+  const newFloorId = allocUniqueId(`${source.id}-copy`, usedFloorIds);
+  const idMap = new Map<string, string>();
+  for (const item of source.furniture) {
+    const newId = allocUniqueId(`${newFloorId}-${item.type}`, usedFurnIds);
+    idMap.set(item.id, newId);
+  }
+
+  const clonedFurniture: FurnitureItem[] = source.furniture.map((item) => {
+    const nextMeta = item.meta ? { ...item.meta } : undefined;
+    if (nextMeta?.pairedDeskId) {
+      nextMeta.pairedDeskId = idMap.get(nextMeta.pairedDeskId) ?? undefined;
+      if (!nextMeta.pairedDeskId) delete nextMeta.pairedDeskId;
+    }
+    return {
+      ...item,
+      id: idMap.get(item.id) ?? item.id,
+      ...(nextMeta ? { meta: nextMeta } : {}),
+    };
+  });
+
+  const clonedZones = source.zones.map((z) => ({
+    ...z,
+    id: allocUniqueId(`${newFloorId}-${z.id}`, usedZoneIds),
+  }));
+
+  const dupFloor: OfficeFloor = {
+    id: newFloorId,
+    name: `${source.name} Copy`,
+    shortLabel: `${nextLevel}F`,
+    level: nextLevel,
+    theme: source.theme ?? 'custom',
+    width: source.width,
+    height: source.height,
+    tiles: source.tiles.map((row) => [...row]),
+    furniture: clonedFurniture,
+    zones: clonedZones,
+    spawn: { ...source.spawn },
+  };
+
+  return finalizeFloors([...floors, dupFloor], layout.defaultFloorId);
+}
+
+export function renameFloorInLayout(
+  layout: OfficeLayout,
+  floorId: string,
+  name: string,
+  shortLabel?: string
+): OfficeLayout {
+  const floors = getLayoutFloors(layout).map(cloneFloorDeep);
+  const target = floors.find((f) => f.id === floorId);
+  if (!target) return layout;
+
+  const trimmedName = name.trim();
+  if (trimmedName) {
+    target.name = trimmedName;
+  }
+  if (shortLabel !== undefined) {
+    const trimmedLabel = shortLabel.trim();
+    if (trimmedLabel) {
+      target.shortLabel = trimmedLabel.slice(0, 6);
+    }
+  }
+  return finalizeFloors(floors, layout.defaultFloorId);
+}
+
+export function deleteFloorFromLayout(
+  layout: OfficeLayout,
+  floorId: string
+): OfficeLayout {
+  const floors = getLayoutFloors(layout).map(cloneFloorDeep);
+  if (floors.length <= 1) return finalizeFloors(floors, layout.defaultFloorId);
+  const remaining = floors.filter((f) => f.id !== floorId);
+  if (remaining.length === floors.length) return finalizeFloors(floors, layout.defaultFloorId);
+  const nextDefault =
+    layout.defaultFloorId === floorId ? remaining[0].id : layout.defaultFloorId;
+  return finalizeFloors(remaining, nextDefault, true);
+}
+
+export function reorderFloorInLayout(
+  layout: OfficeLayout,
+  floorId: string,
+  delta: -1 | 1
+): OfficeLayout {
+  const floors = getLayoutFloors(layout).map(cloneFloorDeep);
+  const idx = floors.findIndex((f) => f.id === floorId);
+  const targetIdx = idx + delta;
+  if (idx < 0 || targetIdx < 0 || targetIdx >= floors.length) {
+    return finalizeFloors(floors, layout.defaultFloorId);
+  }
+  const tmp = floors[idx];
+  floors[idx] = floors[targetIdx];
+  floors[targetIdx] = tmp;
+  for (let i = 0; i < floors.length; i++) {
+    floors[i].level = i + 1;
+  }
+  return finalizeFloors(floors, layout.defaultFloorId, true);
+}
+
+export function pasteSelectionIntoFloor(
+  layout: OfficeLayout,
+  targetFloorId: string,
+  items: FurnitureItem[],
+  dx = 1,
+  dy = 1
+): { layout: OfficeLayout; pastedIds: string[] } {
+  if (items.length === 0) {
+    return { layout, pastedIds: [] };
+  }
+  const floors = getLayoutFloors(layout).map(cloneFloorDeep);
+  const target = floors.find((f) => f.id === targetFloorId);
+  if (!target) {
+    return { layout, pastedIds: [] };
+  }
+
+  const usedIds = collectAllFurnitureIds(floors);
+  const idMap = new Map<string, string>();
+  for (const item of items) {
+    const newId = allocUniqueId(`${target.id}-${item.type}`, usedIds);
+    idMap.set(item.id, newId);
+  }
+
+  const pastedIds: string[] = [];
+  for (const item of items) {
+    const newId = idMap.get(item.id) ?? item.id;
+    const minX = item.w <= target.width - 2 ? 1 : 0;
+    const maxX = Math.max(minX, item.w <= target.width - 2 ? target.width - 1 - item.w : target.width - item.w);
+    const minY = item.h <= target.height - 3 ? 2 : 0;
+    const maxY = Math.max(minY, item.h <= target.height - 3 ? target.height - 1 - item.h : target.height - item.h);
+    const nextX = Math.max(minX, Math.min(maxX, item.x + dx));
+    const nextY = Math.max(minY, Math.min(maxY, item.y + dy));
+    const nextMeta = item.meta ? { ...item.meta } : undefined;
+    if (nextMeta?.pairedDeskId) {
+      const remapped = idMap.get(nextMeta.pairedDeskId);
+      if (remapped) {
+        nextMeta.pairedDeskId = remapped;
+      } else {
+        delete nextMeta.pairedDeskId;
+      }
+    }
+    target.furniture.push({
+      ...item,
+      id: newId,
+      x: nextX,
+      y: nextY,
+      ...(nextMeta ? { meta: nextMeta } : {}),
+    });
+    pastedIds.push(newId);
+  }
+
+  return {
+    layout: finalizeFloors(floors, layout.defaultFloorId),
+    pastedIds,
+  };
 }

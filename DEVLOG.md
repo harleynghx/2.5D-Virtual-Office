@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Upgrade Map Editor Studio with multi-floor manager, prefabs, and layers
+2026-12-27 12:47 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added a unified multi-floor Manager Bar inside Map Editor Studio (`+ Floor`, `Rename`, `Duplicate`, reorder `◀`/`▶`, `Delete`) with full undo/redo and live Supabase free-tier budget tracking (`5` floors / `12,000` total tiles max).
+  - Added pro authoring tools: **Eyedropper (`I`)**, **Flood Fill (`F`)**, a **Prefabs** tab with 5 multi-tile room stamps (Desk Cluster 4x, Meeting Pod, Kitchenette, Lounge Corner, Arcade Bay) that auto-pair desk chairs, cross-floor **Copy/Paste (`Ctrl+C`/`Ctrl+V`)**, catalog search, and validated JSON Export/Import.
+  - Added **Layer Visibility** toggles (`Floor`, `Walls`, `Rugs`, `Furniture`, `Zones`, `Collision Overlay`, and `Chair Links`) across 2D and 2.5D views, batched the 2D grid lines, lifted `[E]` prompts clear of nametags, and nudged 3F zone labels onto open floor.
+  - Hardened editor safety after audit: enforced the 12k tile limit across `EMPTY`/`OLD+NEW`/Supabase `saveLayout`, preserved rooftop/arcade borders on resize, hardened JSON import ID/dimension validation, kept single-floor v1 imports as 1 floor, synced undo/redo refs synchronously, and guarded hidden layers from accidental clicks.
+- **Supabase SQL touched:** None
+
 ### Add multi-floor office (1F HQ, 2F Sky Terrace, 3F Arcade & Dojo)
 2026-12-27 08:42 · `aryan-dev` · **Aryan**
 

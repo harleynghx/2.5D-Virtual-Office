@@ -21,7 +21,6 @@ import {
   getFloorAsLayout,
   getFloorShortLabel,
   getLayoutFloors,
-  replaceFloorInLayout,
 } from './engine/floorUtils';
 import { ensureDeskChairs } from './engine/mapEditorUtils';
 import {
@@ -1486,21 +1485,31 @@ export const App: React.FC = () => {
             }
           >
             <MapEditorStudio
-              key={activeFloor.id}
-              initialLayout={activeFloorLayout}
+              initialLayout={layout}
+              initialFloorId={activeFloorId}
               floorLabel={`${activeFloor.shortLabel} · ${activeFloor.name}`}
               deskAssignments={deskAssignments}
               deskCustomizations={deskCustomizations}
               floorLampStates={floorLampStates}
               lighting={lighting}
               canResetDefault={isOwnerRole(profile.role)}
-              onSave={async (nextFloor) => {
-                const merged = replaceFloorInLayout(layout, activeFloor.id, nextFloor);
-                await backend.saveLayout(merged);
-                setLayout(merged);
-                clampLocalPlayerToLayout(merged, true);
+              onSave={async (nextFullLayout) => {
+                await backend.saveLayout(nextFullLayout);
+                setLayout(nextFullLayout);
+                const nextFloors = getLayoutFloors(nextFullLayout);
+                const existing = nextFloors.find((f) => f.id === activeFloorIdRef.current);
+                const targetFloor = existing ?? nextFloors[0];
+                if (!existing && targetFloor) {
+                  activeFloorIdRef.current = targetFloor.id;
+                  setActiveFloorId(targetFloor.id);
+                }
+                clampLocalPlayerToLayout(nextFullLayout, true);
                 setAdminEditMode(false);
-                showToast(`Published ${activeFloor.shortLabel} · ${activeFloor.name}!`);
+                showToast(
+                  nextFloors.length > 1
+                    ? `Published ${nextFloors.length} floors (${targetFloor.shortLabel} · ${targetFloor.name})!`
+                    : `Published ${targetFloor.shortLabel} · ${targetFloor.name}!`
+                );
               }}
               onResetDefault={async (def) => {
                 await backend.resetLayout(def);

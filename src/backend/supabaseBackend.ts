@@ -1,5 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
+import { MAX_FLOORS, MAX_TOTAL_TILES } from '../engine/floorUtils';
 import {
   DEFAULT_AVATAR_CONFIG,
   type AvatarConfig,
@@ -1536,6 +1537,18 @@ export class SupabaseBackend implements OfficeBackend {
 
   async saveLayout(layout: OfficeLayout): Promise<void> {
     if (!this.profile) throw new Error('Not signed in');
+    const floorsList = layout.floors && layout.floors.length > 0 ? layout.floors : [layout];
+    if (floorsList.length > MAX_FLOORS) {
+      throw new Error(
+        `Cannot save layout: floor count (${floorsList.length}) exceeds maximum of ${MAX_FLOORS}.`
+      );
+    }
+    const totalTiles = floorsList.reduce((sum, f) => sum + f.width * f.height, 0);
+    if (totalTiles > MAX_TOTAL_TILES) {
+      throw new Error(
+        `Cannot save layout: total tile count (${totalTiles.toLocaleString()}) exceeds maximum of ${MAX_TOTAL_TILES.toLocaleString()}.`
+      );
+    }
     const { error } = await this.client.from('office_layouts').upsert({
       id: 'main',
       layout,
