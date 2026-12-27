@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Dynamic backend split, rooftop wind/crickets, 2P Ping-Pong, and workout rep bars
+2026-12-28 05:02 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Switched `createBackend.ts` to async dynamic `import()` and decoupled shared helpers into `data-office` in `vite.config.ts`, so Local Demo users skip downloading `~272 kB` of Supabase code (`vendor-supabase` + `backend-supabase`) and `backend-supabase` has zero coupling to `backend-demo`.
+  - Removed the unused `AdminLayoutPanel.tsx` JSX component after extracting all live catalog types, lists, and thumbnail helpers into `src/data/editorCatalog.ts`.
+  - Added a 5th procedural ambient channel — **Rooftop Wind & Crickets** — reusing the cached pink noise buffer and transient sine chirps (plus **Rooftop Night** and **Stormy Deck** presets for a balanced `3×2` grid), and added **2P Local Pass-and-Play** (`EASY / NORMAL / PRO / 2P`, `W/S` vs `↑/↓`, split-table touch drag, `LOCAL 2P` badge leaving solo `BEST` intact) to **Ping-Pong**.
+  - Added client-only floating **workout rep progress bars** above avatars on all 6 4F gym props (lifted cleanly above active emote glyphs and speech bubbles), plus polish/bug fixes across `DuelArena` (`aria-pressed` stays active on class when selecting a skin), `AvatarEditorModal` (prevent closing mid-save), `OfficeMinimap` & `RightSidebar` (`defaultFloorId` parity, hover tooltip reset, smart chat auto-scroll guarded against older message deletions, `/` timer cleanup), and `renderer.ts` (`customStatus` included in `placedTags`).
+- **Supabase SQL touched:** None
+
 ### Add personal badges shelf, auto-lighting mode, and Arena/Studio polish
 2026-12-28 00:17 · `aryan-dev` · **Aryan**
 

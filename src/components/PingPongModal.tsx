@@ -68,7 +68,20 @@ const TIERS: Record<Difficulty, TierConfig> = {
   },
 };
 
-const TIER_ORDER: Difficulty[] = ['easy', 'normal', 'pro'];
+type GameMode = Difficulty | '2p';
+
+const TWO_P_CONFIG = {
+  id: '2p' as const,
+  label: '2P',
+  initialBallSpeed: 235,
+  maxBallSpeed: 460,
+  speedRamp: 1.045,
+  paddleH: 56,
+  playerKeySpeed: 360,
+  accent: 'text-amber-300 border-amber-400/60 bg-amber-500/15',
+};
+
+const MODE_ORDER: GameMode[] = ['easy', 'normal', 'pro', '2p'];
 const SERVE_DURATION = 0.6;
 const TRAIL_LENGTH = 6;
 
@@ -166,7 +179,8 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const backdropPointerDownRef = useRef(false);
-  const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [mode, setMode] = useState<GameMode>('normal');
+  const is2P = mode === '2p';
   const [rally, setRally] = useState(0);
   const [bestByTier, setBestByTier] = useState<Record<Difficulty, number>>(() => ({
     easy: readTierBest('easy'),
@@ -174,6 +188,8 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
     pro: readTierBest('pro'),
   }));
   const [playerWins, setPlayerWins] = useState(0);
+  const [p1Score, setP1Score] = useState(0);
+  const [p2Score, setP2Score] = useState(0);
   const [lastFlash, setLastFlash] = useState<'none' | 'point' | 'miss' | 'best'>('none');
   const [paused, setPaused] = useState(false);
   const [restartNonce, setRestartNonce] = useState(0);
@@ -240,7 +256,8 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const cfg = TIERS[difficulty];
+    const isTwoP = mode === '2p';
+    const cfg = isTwoP ? TWO_P_CONFIG : TIERS[mode];
     const W = canvas.width;
     const H = canvas.height;
     const paddleW = 10;
@@ -274,9 +291,11 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
 
     const trail: { x: number; y: number }[] = [];
     const sparks: Spark[] = [];
-    const keys = { up: false, down: false };
-    let pointerActive = false;
-    let targetPointerY = playerY + paddleH / 2;
+    const keys = { p1Up: false, p1Down: false, p2Up: false, p2Down: false };
+    let p1PointerId: number | null = null;
+    let p2PointerId: number | null = null;
+    let targetP1Y = playerY + paddleH / 2;
+    let targetP2Y = aiY + paddleH / 2;
 
     const spawnSparks = (
       x: number,
@@ -324,13 +343,36 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
     };
 
     setRally(0);
+    setP1Score(0);
+    setP2Score(0);
     startServe(Math.random() > 0.5 ? 1 : -1);
 
-    const updatePointer = (e: PointerEvent) => {
+    const assignPointer = (e: PointerEvent, forceAssign: boolean) => {
       const rect = canvas.getBoundingClientRect();
-      if (rect.height <= 0) return;
-      targetPointerY = ((e.clientY - rect.top) / rect.height) * H;
-      pointerActive = true;
+      if (rect.height <= 0 || rect.width <= 0) return;
+      const nextY = ((e.clientY - rect.top) / rect.height) * H;
+      if (isTwoP) {
+        if (e.pointerId === p1PointerId) {
+          targetP1Y = nextY;
+          return;
+        }
+        if (e.pointerId === p2PointerId) {
+          targetP2Y = nextY;
+          return;
+        }
+        if (!forceAssign) return;
+        const isLeftHalf = e.clientX - rect.left < rect.width / 2;
+        if (isLeftHalf) {
+          p1PointerId = e.pointerId;
+          targetP1Y = nextY;
+        } else {
+          p2PointerId = e.pointerId;
+          targetP2Y = nextY;
+        }
+      } else {
+        p1PointerId = e.pointerId;
+        targetP1Y = nextY;
+      }
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -339,12 +381,12 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
       } catch {
         // Ignore if pointer capture unsupported
       }
-      updatePointer(e);
+      assignPointer(e, true);
     };
 
     const onPointerMove = (e: PointerEvent) => {
       if (e.buttons > 0 || e.pointerType === 'touch') {
-        updatePointer(e);
+        assignPointer(e, false);
       }
     };
 
@@ -356,31 +398,74 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
       } catch {
         // Ignore if pointer capture unsupported
       }
-      pointerActive = false;
+      if (e.pointerId === p1PointerId) p1PointerId = null;
+      if (e.pointerId === p2PointerId) p2PointerId = null;
     };
 
-    const onPointerLeave = () => {
-      pointerActive = false;
+    const onPointerLeave = (e: PointerEvent) => {
+      if (e.pointerId === p1PointerId) p1PointerId = null;
+      if (e.pointerId === p2PointerId) p2PointerId = null;
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
-        e.preventDefault();
-        keys.up = true;
-        pointerActive = false;
-      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-        e.preventDefault();
-        keys.down = true;
-        pointerActive = false;
+      if (isTwoP) {
+        if (e.key === 'w' || e.key === 'W') {
+          e.preventDefault();
+          keys.p1Up = true;
+          p1PointerId = null;
+        } else if (e.key === 's' || e.key === 'S') {
+          e.preventDefault();
+          keys.p1Down = true;
+          p1PointerId = null;
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          keys.p2Up = true;
+          p2PointerId = null;
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          keys.p2Down = true;
+          p2PointerId = null;
+        }
+      } else {
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+          e.preventDefault();
+          keys.p1Up = true;
+          p1PointerId = null;
+        } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+          e.preventDefault();
+          keys.p1Down = true;
+          p1PointerId = null;
+        }
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
-        keys.up = false;
-      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-        keys.down = false;
+      if (isTwoP) {
+        if (e.key === 'w' || e.key === 'W') {
+          keys.p1Up = false;
+        } else if (e.key === 's' || e.key === 'S') {
+          keys.p1Down = false;
+        } else if (e.key === 'ArrowUp') {
+          keys.p2Up = false;
+        } else if (e.key === 'ArrowDown') {
+          keys.p2Down = false;
+        }
+      } else {
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+          keys.p1Up = false;
+        } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+          keys.p1Down = false;
+        }
       }
+    };
+
+    const onWindowBlur = () => {
+      keys.p1Up = false;
+      keys.p1Down = false;
+      keys.p2Up = false;
+      keys.p2Down = false;
+      p1PointerId = null;
+      p2PointerId = null;
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
@@ -392,6 +477,7 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
     window.addEventListener('pointercancel', onPointerEnd);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
 
     let last = performance.now();
     let raf = 0;
@@ -401,17 +487,31 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
       last = now;
 
       if (!pausedRef.current) {
-        // Player paddle movement (keyboard or mouse/touch drag)
+        // Left paddle (P1) movement (keyboard or mouse/touch drag)
         prevPlayerY = playerY;
-        if (keys.up && !keys.down) {
+        if (keys.p1Up && !keys.p1Down) {
           playerY -= cfg.playerKeySpeed * dt;
-        } else if (keys.down && !keys.up) {
+        } else if (keys.p1Down && !keys.p1Up) {
           playerY += cfg.playerKeySpeed * dt;
-        } else if (pointerActive) {
-          playerY = targetPointerY - paddleH / 2;
+        } else if (p1PointerId !== null) {
+          playerY = targetP1Y - paddleH / 2;
         }
         playerY = Math.max(8, Math.min(H - paddleH - 8, playerY));
         playerVy = (playerY - prevPlayerY) / dt;
+
+        // Right paddle (P2) manual movement in 2P mode
+        if (isTwoP) {
+          prevAiY = aiY;
+          if (keys.p2Up && !keys.p2Down) {
+            aiY -= cfg.playerKeySpeed * dt;
+          } else if (keys.p2Down && !keys.p2Up) {
+            aiY += cfg.playerKeySpeed * dt;
+          } else if (p2PointerId !== null) {
+            aiY = targetP2Y - paddleH / 2;
+          }
+          aiY = Math.max(8, Math.min(H - paddleH - 8, aiY));
+          aiVy = (aiY - prevAiY) / dt;
+        }
 
       // Update sparks & banner even during serve pause / hitStop
       for (let i = sparks.length - 1; i >= 0; i--) {
@@ -436,9 +536,11 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
         hitStop = Math.max(0, hitStop - dt);
       } else if (serveTimer > 0) {
         serveTimer = Math.max(0, serveTimer - dt);
-        // Gently center AI during serve
-        const centerTarget = H / 2 - paddleH / 2;
-        aiY += (centerTarget - aiY) * Math.min(1, dt * 6);
+        // Gently center AI during serve (skip in 2P so P2 retains control)
+        if (!isTwoP) {
+          const centerTarget = H / 2 - paddleH / 2;
+          aiY += (centerTarget - aiY) * Math.min(1, dt * 6);
+        }
       } else {
         // Apply spin curve & advance ball
         prevBallX = ballX;
@@ -472,14 +574,17 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
         }
 
         // AI paddle tracks ball cleanly with tier-tuned speed & reaction lag
-        prevAiY = aiY;
-        const aiCenter = aiY + paddleH / 2;
-        const trackY = vx > 0 ? ballY : H / 2 + (ballY - H / 2) * 0.45;
-        const aiStep = cfg.aiSpeed * dt;
-        if (aiCenter < trackY - cfg.aiReactionLag) aiY += aiStep;
-        else if (aiCenter > trackY + cfg.aiReactionLag) aiY -= aiStep;
-        aiY = Math.max(8, Math.min(H - paddleH - 8, aiY));
-        aiVy = (aiY - prevAiY) / dt;
+        if (mode !== '2p') {
+          const aiCfg = TIERS[mode];
+          prevAiY = aiY;
+          const aiCenter = aiY + paddleH / 2;
+          const trackY = vx > 0 ? ballY : H / 2 + (ballY - H / 2) * 0.45;
+          const aiStep = aiCfg.aiSpeed * dt;
+          if (aiCenter < trackY - aiCfg.aiReactionLag) aiY += aiStep;
+          else if (aiCenter > trackY + aiCfg.aiReactionLag) aiY -= aiStep;
+          aiY = Math.max(8, Math.min(H - paddleH - 8, aiY));
+          aiVy = (aiY - prevAiY) / dt;
+        }
 
         // Player paddle collision (left) with prevBallX crossing check (prevents tunneling on dt spikes)
         if (
@@ -515,14 +620,17 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
               currentRally >= 10 ? '#fb7185' : currentRally >= 5 ? '#fbbf24' : '#34d399';
             spawnSparks(playerX + paddleW, hitY, 12, 0, 1.5, hitColor, 85, 240);
 
-            const isNewBest = currentRally > bestRef.current[difficulty];
-            if (isNewBest) {
-              const nextBest = { ...bestRef.current, [difficulty]: currentRally };
-              bestRef.current = nextBest;
-              setBestByTier(nextBest);
-              writeTierBest(difficulty, currentRally);
-              if (currentRally >= 3) {
-                triggerFlash('best');
+            let isNewBest = false;
+            if (mode !== '2p') {
+              isNewBest = currentRally > bestRef.current[mode];
+              if (isNewBest) {
+                const nextBest = { ...bestRef.current, [mode]: currentRally };
+                bestRef.current = nextBest;
+                setBestByTier(nextBest);
+                writeTierBest(mode, currentRally);
+                if (currentRally >= 3) {
+                  triggerFlash('best');
+                }
               }
             }
 
@@ -536,7 +644,7 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
           }
         }
 
-        // AI paddle collision (right) with prevBallX crossing check
+        // Right paddle collision (P2 in 2P mode, AI in solo) with prevBallX crossing check
         if (
           vx > 0 &&
           ballX + ballR >= aiX &&
@@ -551,13 +659,29 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
             ballX = aiX - ballR;
             ballY = hitY;
             const offset = Math.max(-1, Math.min(1, (hitY - (aiY + paddleH / 2)) / (paddleH / 2)));
-            vx = -Math.min(cfg.maxBallSpeed, Math.abs(vx) * (1 + (cfg.speedRamp - 1) * 0.7));
-            const aiSpin = Math.max(-140, Math.min(140, aiVy * 0.25));
-            vy = offset * 220 + aiSpin * 0.35;
-            spin = aiSpin * 0.8;
-            hitStop = 0.018;
-            spawnSparks(aiX, hitY, 10, Math.PI, 1.4, '#38bdf8', 75, 210);
-            playSfxSafe('pingPongHit');
+            if (isTwoP) {
+              vx = -Math.min(cfg.maxBallSpeed, Math.abs(vx) * cfg.speedRamp);
+              const rightSpin = Math.max(-220, Math.min(220, aiVy * 0.42));
+              vy = offset * 245 + rightSpin * 0.45;
+              spin = rightSpin * 1.15;
+              currentRally += 1;
+              setRally(currentRally);
+              hitStop = 0.022;
+              spawnSparks(aiX, hitY, 12, Math.PI, 1.5, '#38bdf8', 85, 240);
+              if (currentRally > 0 && currentRally % 5 === 0) {
+                playSfxSafe('emoteChime');
+              } else {
+                playSfxSafe('pingPongHit');
+              }
+            } else {
+              vx = -Math.min(cfg.maxBallSpeed, Math.abs(vx) * (1 + (cfg.speedRamp - 1) * 0.7));
+              const aiSpin = Math.max(-140, Math.min(140, aiVy * 0.25));
+              vy = offset * 220 + aiSpin * 0.35;
+              spin = aiSpin * 0.8;
+              hitStop = 0.018;
+              spawnSparks(aiX, hitY, 10, Math.PI, 1.4, '#38bdf8', 75, 210);
+              playSfxSafe('pingPongHit');
+            }
           }
         }
 
@@ -565,17 +689,31 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
         if (ballX < -10) {
           currentRally = 0;
           setRally(0);
-          triggerFlash('miss');
-          spawnSparks(12, ballY, 14, 0, 2.0, '#f87171', 60, 180);
-          startServe(1, 'MISS!', '#fca5a5');
+          if (isTwoP) {
+            setP2Score((s) => s + 1);
+            playSfxSafe('emoteChime');
+            spawnSparks(12, ballY, 16, 0, 2.0, '#38bdf8', 70, 220);
+            startServe(1, 'P2 SCORES!', '#7dd3fc');
+          } else {
+            triggerFlash('miss');
+            spawnSparks(12, ballY, 14, 0, 2.0, '#f87171', 60, 180);
+            startServe(1, 'MISS!', '#fca5a5');
+          }
         } else if (ballX > W + 10) {
-          setPlayerWins((w) => w + 1);
-          triggerFlash('point');
-          playSfxSafe('emoteChime');
-          spawnSparks(W - 12, ballY, 16, Math.PI, 2.0, '#facc15', 70, 220);
           currentRally = 0;
           setRally(0);
-          startServe(-1, 'POINT! +1', '#fde047');
+          if (isTwoP) {
+            setP1Score((s) => s + 1);
+            playSfxSafe('emoteChime');
+            spawnSparks(W - 12, ballY, 16, Math.PI, 2.0, '#f87171', 70, 220);
+            startServe(-1, 'P1 SCORES!', '#fca5a5');
+          } else {
+            setPlayerWins((w) => w + 1);
+            triggerFlash('point');
+            playSfxSafe('emoteChime');
+            spawnSparks(W - 12, ballY, 16, Math.PI, 2.0, '#facc15', 70, 220);
+            startServe(-1, 'POINT! +1', '#fde047');
+          }
         }
       }
       }
@@ -684,14 +822,15 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
       ctx.arc(ballX - 1.8, ballY - 1.8, 1.8, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle status banner (MISS / POINT!)
+      // Subtle status banner (MISS / POINT! / P1 SCORES! / P2 SCORES!)
       if (statusBanner && statusTimer > 0) {
         const a = Math.min(1, statusTimer / 0.25);
         ctx.globalAlpha = a;
         ctx.font = 'bold 16px monospace';
         ctx.textAlign = 'center';
+        const bannerW = Math.max(124, Math.ceil(ctx.measureText(statusBanner).width) + 24);
         ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-        ctx.fillRect(W / 2 - 62, 22, 124, 28);
+        ctx.fillRect(W / 2 - bannerW / 2, 22, bannerW, 28);
         ctx.fillStyle = statusColor;
         ctx.fillText(statusBanner, W / 2, 41);
         ctx.globalAlpha = 1;
@@ -717,14 +856,26 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
       window.removeEventListener('pointercancel', onPointerEnd);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
-  }, [difficulty, restartNonce]);
+  }, [mode, restartNonce]);
 
-  const handleSelectDifficulty = (tier: Difficulty) => {
-    if (tier === difficulty) return;
+  const clearFlash = () => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = null;
+    }
+    setLastFlash('none');
+  };
+
+  const handleSelectMode = (nextMode: GameMode) => {
+    if (nextMode === mode) return;
     playSfxSafe('uiClick');
     setPaused(false);
-    setDifficulty(tier);
+    clearFlash();
+    setP1Score(0);
+    setP2Score(0);
+    setMode(nextMode);
   };
 
   const handleTogglePause = () => {
@@ -735,6 +886,9 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
   const handleRestart = () => {
     playSfxSafe('uiClick');
     setPaused(false);
+    clearFlash();
+    setP1Score(0);
+    setP2Score(0);
     setRestartNonce((n) => n + 1);
   };
 
@@ -757,7 +911,6 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
   };
 
   const combo = getComboBadge(rally);
-  const tierBest = bestByTier[difficulty];
 
   return (
     <div
@@ -783,8 +936,17 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
               GAME CORNER — PING-PONG RALLY
             </h2>
             <p className="text-[11px] text-slate-400">
-              Mouse/touch drag or <span className="text-slate-200">W/S</span> ·{' '}
-              <span className="text-slate-200">↑/↓</span> · Move paddle while hitting for spin!
+              {is2P ? (
+                <>
+                  <span className="text-rose-300">W/S (P1)</span> vs{' '}
+                  <span className="text-sky-300">↑/↓ (P2)</span> · Move paddle while hitting for spin!
+                </>
+              ) : (
+                <>
+                  Mouse/touch drag or <span className="text-slate-200">W/S</span> ·{' '}
+                  <span className="text-slate-200">↑/↓</span> · Move paddle while hitting for spin!
+                </>
+              )}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -817,18 +979,36 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
         </div>
 
         <div className="p-4 space-y-3">
-          {/* Difficulty tier selector */}
+          {/* Difficulty tier / 2P mode selector */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5" role="group" aria-label="Difficulty">
-              {TIER_ORDER.map((id) => {
+            <div className="flex items-center gap-1.5" role="group" aria-label="Difficulty and mode">
+              {MODE_ORDER.map((id) => {
+                const active = id === mode;
+                if (id === '2p') {
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleSelectMode(id)}
+                      title="Local 2-Player pass-and-play (W/S vs ↑/↓)"
+                      className={`px-2.5 py-1 rounded text-[11px] font-pixel border transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                        active
+                          ? TWO_P_CONFIG.accent
+                          : 'border-white/10 bg-[#070b13]/70 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {TWO_P_CONFIG.label}
+                    </button>
+                  );
+                }
                 const t = TIERS[id];
-                const active = id === difficulty;
                 return (
                   <button
                     key={id}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => handleSelectDifficulty(id)}
+                    onClick={() => handleSelectMode(id)}
                     title={`${t.label} best rally: ${bestByTier[id]}`}
                     className={`px-2.5 py-1 rounded text-[11px] font-pixel border transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                       active
@@ -842,12 +1022,23 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
                 );
               })}
             </div>
-            <div
-              className="text-[11px] font-pixel text-amber-200/90"
-              title="Rounds where you beat the AI opponent"
-            >
-              WINS: <span className="text-white">{playerWins}</span>
-            </div>
+            {is2P ? (
+              <div
+                className="text-[11px] font-pixel text-slate-200"
+                title="Local 2-Player score"
+              >
+                <span className="text-rose-300">P1 {p1Score}</span>
+                <span className="mx-1.5 text-slate-500">—</span>
+                <span className="text-sky-300">{p2Score} P2</span>
+              </div>
+            ) : (
+              <div
+                className="text-[11px] font-pixel text-amber-200/90"
+                title="Rounds where you beat the AI opponent"
+              >
+                WINS: <span className="text-white">{playerWins}</span>
+              </div>
+            )}
           </div>
 
           {/* Score / Combo HUD */}
@@ -861,28 +1052,37 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
                   {combo.label}
                 </span>
               )}
-              {lastFlash === 'best' && !combo && (
+              {!is2P && lastFlash === 'best' && !combo && (
                 <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 text-[10px]">
                   NEW BEST!
                 </span>
               )}
-              {lastFlash === 'point' && (
+              {!is2P && lastFlash === 'point' && (
                 <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-200 text-[10px]">
                   NICE!
                 </span>
               )}
-              {lastFlash === 'miss' && (
+              {!is2P && lastFlash === 'miss' && (
                 <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/60 text-rose-200 text-[10px]">
                   RESET
                 </span>
               )}
             </div>
-            <span
-              className="text-emerald-300"
-              title={`Best rally streak on ${TIERS[difficulty].label} difficulty`}
-            >
-              BEST: {tierBest}
-            </span>
+            {is2P ? (
+              <span
+                className="px-2 py-0.5 rounded border border-amber-400/50 bg-amber-500/15 text-amber-200 text-[10px]"
+                title="Local pass-and-play mode — solo high scores are unchanged"
+              >
+                LOCAL 2P
+              </span>
+            ) : (
+              <span
+                className="text-emerald-300"
+                title={`Best rally streak on ${TIERS[mode].label} difficulty`}
+              >
+                BEST: {bestByTier[mode]}
+              </span>
+            )}
           </div>
 
           <div className="relative rounded overflow-hidden border border-slate-700">

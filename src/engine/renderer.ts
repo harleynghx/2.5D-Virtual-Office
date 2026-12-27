@@ -1777,6 +1777,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       const subW = ctx.measureText(subText).width + 10;
       const sx = Math.max(8, Math.min(width - subW - 8, Math.round(anchorX - subW / 2)));
       const sy = Math.max(8, pillY - 15);
+      placedTags.push({ x: sx, y: sy, w: subW, h: 14 });
       ctx.fillStyle = 'rgba(27, 38, 56, 0.90)';
       ctx.fillRect(sx, sy, subW, 14);
       ctx.textAlign = 'center';

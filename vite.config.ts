@@ -248,7 +248,12 @@ export default defineConfig({
           if (normalized.endsWith('/src/engine/avatarSprites.ts')) {
             return 'engine-avatars';
           }
-          if (normalized.endsWith('/src/data/defaultOffice.ts')) {
+          if (
+            normalized.endsWith('/src/data/defaultOffice.ts') ||
+            normalized.endsWith('/src/engine/floorUtils.ts') ||
+            normalized.endsWith('/src/engine/pathfinding.ts') ||
+            normalized.includes('/src/types/')
+          ) {
             return 'data-office';
           }
           if (normalized.endsWith('/src/data/changelog.ts')) {

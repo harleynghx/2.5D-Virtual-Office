@@ -2791,7 +2791,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
             <span className="shrink-0 font-pixel text-[9px] text-sky-300 w-12">CLASS</span>
             {PRACTICE_CLASSES.map((cls) => {
               const meta = CHARACTER_CLASS_META[cls];
-              const active = practiceSkin === 'none' && practiceClass === cls;
+              const active = practiceClass === cls;
+              const visuallySelected = practiceSkin === 'none' && active;
               return (
                 <button
                   key={cls}
@@ -2803,9 +2804,11 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                   }}
                   title={`${meta.label} — ${meta.weaponLabel}`}
                   className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
-                    active
+                    visuallySelected
                       ? 'border-sky-400 bg-sky-500/25 text-sky-100'
-                      : 'border-slate-700/80 bg-slate-800/70 text-slate-300 hover:border-slate-500 hover:text-white'
+                      : active
+                        ? 'border-sky-400/40 bg-sky-500/10 text-sky-200/80 hover:border-sky-400/60 hover:text-white'
+                        : 'border-slate-700/80 bg-slate-800/70 text-slate-300 hover:border-slate-500 hover:text-white'
                   }`}
                 >
                   {meta.shortLabel}

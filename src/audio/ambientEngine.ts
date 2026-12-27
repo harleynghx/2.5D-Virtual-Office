@@ -1,6 +1,6 @@
 import { soundEngine } from './soundEngine';
 
-export type AmbientChannel = 'rain' | 'cafe' | 'fireplace' | 'keyboard';
+export type AmbientChannel = 'rain' | 'cafe' | 'fireplace' | 'keyboard' | 'rooftop';
 
 export type AmbientLevels = Record<AmbientChannel, number>;
 
@@ -9,6 +9,7 @@ export const DEFAULT_AMBIENT_LEVELS: AmbientLevels = {
   cafe: 0,
   fireplace: 0,
   keyboard: 0,
+  rooftop: 0,
 };
 
 export const AMBIENT_PRESETS: ReadonlyArray<{
@@ -21,35 +22,48 @@ export const AMBIENT_PRESETS: ReadonlyArray<{
     id: 'rainy_focus',
     label: 'Rainy Focus',
     desc: 'Steady rain, quiet café & soft typing',
-    levels: { rain: 65, cafe: 15, fireplace: 0, keyboard: 25 },
+    levels: { rain: 65, cafe: 15, fireplace: 0, keyboard: 25, rooftop: 0 },
   },
   {
     id: 'cozy_lounge',
     label: 'Cozy Lounge',
     desc: 'Warm fireplace, gentle café & window rain',
-    levels: { rain: 20, cafe: 45, fireplace: 55, keyboard: 0 },
+    levels: { rain: 20, cafe: 45, fireplace: 55, keyboard: 0, rooftop: 0 },
   },
   {
     id: 'deep_sprint',
     label: 'Deep Sprint',
     desc: 'Crisp rain, low hearth & rhythmic keys',
-    levels: { rain: 35, cafe: 0, fireplace: 25, keyboard: 40 },
+    levels: { rain: 35, cafe: 0, fireplace: 25, keyboard: 40, rooftop: 0 },
+  },
+  {
+    id: 'rooftop_night',
+    label: 'Rooftop Night',
+    desc: 'Night breeze & distant rooftop crickets',
+    levels: { rain: 0, cafe: 0, fireplace: 0, keyboard: 0, rooftop: 65 },
+  },
+  {
+    id: 'stormy_deck',
+    label: 'Stormy Deck',
+    desc: 'Rain showers, rooftop wind & faint hearth',
+    levels: { rain: 60, cafe: 0, fireplace: 15, keyboard: 0, rooftop: 45 },
   },
   {
     id: 'off',
     label: 'Off',
     desc: 'Silence all ambient channels',
-    levels: { rain: 0, cafe: 0, fireplace: 0, keyboard: 0 },
+    levels: { rain: 0, cafe: 0, fireplace: 0, keyboard: 0, rooftop: 0 },
   },
 ];
 
-const CHANNELS: readonly AmbientChannel[] = ['rain', 'cafe', 'fireplace', 'keyboard'];
+const CHANNELS: readonly AmbientChannel[] = ['rain', 'cafe', 'fireplace', 'keyboard', 'rooftop'];
 
 const CHANNEL_MAX_GAIN: Record<AmbientChannel, number> = {
   rain: 0.24,
   cafe: 0.26,
   fireplace: 0.30,
   keyboard: 0.22,
+  rooftop: 0.22,
 };
 
 function clampLevel(raw: number): number {
@@ -63,6 +77,7 @@ function normalizeLevels(levels: AmbientLevels): AmbientLevels {
     cafe: clampLevel(levels.cafe),
     fireplace: clampLevel(levels.fireplace),
     keyboard: clampLevel(levels.keyboard),
+    rooftop: clampLevel(levels.rooftop),
   };
 }
 
@@ -517,6 +532,8 @@ class AmbientEngine {
       if (!this.burstBuffer) this.burstBuffer = createBurstBuffer(ctx, 0.06);
     } else if (channel === 'keyboard' && !this.burstBuffer) {
       this.burstBuffer = createBurstBuffer(ctx, 0.06);
+    } else if (channel === 'rooftop' && !this.pinkBuffer) {
+      this.pinkBuffer = createPinkNoiseBuffer(ctx, 3.2);
     }
 
     const gain = ctx.createGain();
@@ -647,6 +664,56 @@ class AmbientEngine {
 
       sources.push(src, lfo);
       nodes.push(lp, rumbleGain, lfoDepth);
+    } else if (channel === 'rooftop' && this.pinkBuffer) {
+      // Soft high-altitude wind bed
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkBuffer;
+      src.loop = true;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 380;
+      bp.Q.value = 1.4;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 920;
+      lp.Q.value = 0.7;
+
+      // Dedicated bed gain keeps the swell LFO strictly within [0.44, 1.0]
+      // without fighting slider automation on the channel's outer `gain` node.
+      const windGain = ctx.createGain();
+      windGain.gain.value = 0.72;
+
+      // Slow bandpass sweep (380Hz ± 210Hz => [170Hz, 590Hz])
+      const freqLfo = ctx.createOscillator();
+      freqLfo.type = 'sine';
+      freqLfo.frequency.value = 0.09;
+      const freqLfoDepth = ctx.createGain();
+      freqLfoDepth.gain.value = 210;
+      freqLfo.connect(freqLfoDepth);
+      freqLfoDepth.connect(bp.frequency);
+
+      // Slow gust swell (0.72 ± 0.28 => [0.44, 1.0])
+      const gainLfo = ctx.createOscillator();
+      gainLfo.type = 'sine';
+      gainLfo.frequency.value = 0.055;
+      const gainLfoDepth = ctx.createGain();
+      gainLfoDepth.gain.value = 0.28;
+      gainLfo.connect(gainLfoDepth);
+      gainLfoDepth.connect(windGain.gain);
+
+      src.connect(bp);
+      bp.connect(lp);
+      lp.connect(windGain);
+      windGain.connect(gain);
+
+      src.start();
+      freqLfo.start();
+      gainLfo.start();
+
+      sources.push(src, freqLfo, gainLfo);
+      nodes.push(bp, lp, windGain, freqLfoDepth, gainLfoDepth);
     }
     // Note: 'keyboard' is purely scheduled soft filtered key-clicks into `gain`.
 
@@ -680,6 +747,13 @@ class AmbientEngine {
       this.levels.keyboard > 0
     ) {
       this.scheduleKeyboardClick();
+    }
+    if (
+      this.channels.rooftop &&
+      this.channels.rooftop.timer === null &&
+      this.levels.rooftop > 0
+    ) {
+      this.scheduleRooftopCrickets();
     }
   }
 
@@ -857,6 +931,65 @@ class AmbientEngine {
         // Ignore cleanup race
       }
     };
+  }
+
+  private scheduleRooftopCrickets(): void {
+    const graph = this.channels.rooftop;
+    if (!graph || this.muted || this.pausedForHidden || this.levels.rooftop <= 0) return;
+
+    const delayMs = Math.round(900 + Math.random() * 1900);
+    graph.timer = window.setTimeout(() => {
+      graph.timer = null;
+      if (
+        !this.ctx ||
+        this.channels.rooftop !== graph ||
+        this.muted ||
+        this.pausedForHidden ||
+        this.levels.rooftop <= 0
+      ) {
+        return;
+      }
+      if (this.ctx.state === 'running') {
+        this.playCricketChirp(this.ctx, graph.gain);
+      }
+      this.scheduleRooftopCrickets();
+    }, delayMs);
+  }
+
+  private playCricketChirp(ctx: AudioContext, target: GainNode): void {
+    const baseTime = ctx.currentTime;
+    const pulseCount = Math.random() < 0.5 ? 3 : 4;
+    const freq = 4150 + Math.random() * 300;
+    const pulseDur = 0.028;
+    const pulseSpacing = 0.042;
+
+    for (let i = 0; i < pulseCount; i++) {
+      const start = baseTime + i * pulseSpacing;
+      const peak = 0.014 + Math.random() * 0.008;
+
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      env.gain.setValueAtTime(0.0001, start);
+      env.gain.linearRampToValueAtTime(peak, start + 0.002);
+      env.gain.exponentialRampToValueAtTime(0.0001, start + pulseDur);
+
+      osc.connect(env);
+      env.connect(target);
+      osc.start(start);
+      osc.stop(start + pulseDur + 0.006);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          env.disconnect();
+        } catch {
+          // Ignore cleanup race
+        }
+      };
+    }
   }
 
   private clearAllTimers(): void {

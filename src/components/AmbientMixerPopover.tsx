@@ -25,6 +25,7 @@ const CHANNEL_META: ReadonlyArray<{
   { key: 'cafe', label: 'Cozy Café Hum', icon: '☕', accent: 'accent-amber-400' },
   { key: 'fireplace', label: 'Fireplace Crackle', icon: '🔥', accent: 'accent-orange-400' },
   { key: 'keyboard', label: 'Soft Keyboard', icon: '⌨', accent: 'accent-emerald-400' },
+  { key: 'rooftop', label: 'Rooftop Wind & Crickets', icon: '🌙', accent: 'accent-indigo-400' },
 ];
 
 function levelsMatch(a: AmbientLevels, b: AmbientLevels): boolean {
@@ -32,7 +33,8 @@ function levelsMatch(a: AmbientLevels, b: AmbientLevels): boolean {
     a.rain === b.rain &&
     a.cafe === b.cafe &&
     a.fireplace === b.fireplace &&
-    a.keyboard === b.keyboard
+    a.keyboard === b.keyboard &&
+    a.rooftop === b.rooftop
   );
 }
 
@@ -122,7 +124,7 @@ export const AmbientMixerPopover: React.FC<AmbientMixerPopoverProps> = ({
           })}
         </div>
 
-        {/* 4 Channel sliders */}
+        {/* 5 Channel sliders */}
         <div className="space-y-2.5 pt-2 border-t border-white/10">
           {CHANNEL_META.map((ch) => {
             const val = Math.max(0, Math.min(100, Math.round(levels[ch.key])));

@@ -80,7 +80,7 @@ import {
   getTileThumbUrl,
   TILE_CHOICES,
   type CatalogDragPayload,
-} from './AdminLayoutPanel';
+} from '../data/editorCatalog';
 import {
   IconCube,
   IconFit,

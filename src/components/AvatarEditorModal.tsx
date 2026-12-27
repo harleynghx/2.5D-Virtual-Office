@@ -123,12 +123,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
         e.stopPropagation();
+        if (saving) return;
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, saving]);
 
   const activePetSpecies: CompanionPetSpecies = avatar.pet?.species ?? 'none';
   const activePetMeta = COMPANION_PET_META[activePetSpecies];
@@ -270,7 +271,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
       }}
       onClick={(e) => {
         if (backdropPointerDownRef.current && e.target === e.currentTarget) {
-          onClose();
+          if (!saving) onClose();
         }
         backdropPointerDownRef.current = false;
       }}
@@ -283,9 +284,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            disabled={saving}
+            onClick={() => {
+              if (saving) return;
+              onClose();
+            }}
             aria-label="Close Pixel Avatar Studio"
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+            className="text-xs font-pixel text-slate-400 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           >
             [ESC] CLOSE
           </button>
@@ -839,8 +844,12 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
           <div className="shrink-0 px-5 py-3 bg-white/[0.04] border-t border-white/10 flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-pixel text-slate-200 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+              disabled={saving}
+              onClick={() => {
+                if (saving) return;
+                onClose();
+              }}
+              className="px-4 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 disabled:cursor-not-allowed border border-white/10 text-xs font-pixel text-slate-200 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               CANCEL
             </button>

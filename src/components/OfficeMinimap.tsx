@@ -13,6 +13,7 @@ export interface OfficeMinimapProps {
   localPresence: PresenceState;
   peers: PresenceState[];
   activeFloorId: string;
+  defaultFloorId?: string;
   floorLabel?: string;
   followTargetUserId?: string | null;
   onWalkToWorld: (wx: number, wy: number) => void;
@@ -96,6 +97,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
   localPresence,
   peers,
   activeFloorId,
+  defaultFloorId: defaultFloorIdProp,
   floorLabel,
   followTargetUserId = null,
   onWalkToWorld,
@@ -109,6 +111,10 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
     sub?: string;
     dotColor?: string;
   } | null>(null);
+
+  useEffect(() => {
+    setHoverTip(null);
+  }, [activeFloorId, layout]);
 
   const dims = useMemo(() => {
     const w = Math.max(1, layout.width);
@@ -126,6 +132,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
     localPresence,
     peers,
     activeFloorId,
+    defaultFloorId: defaultFloorIdProp,
     followTargetUserId,
     layout,
   });
@@ -133,6 +140,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
     localPresence,
     peers,
     activeFloorId,
+    defaultFloorId: defaultFloorIdProp,
     followTargetUserId,
     layout,
   };
@@ -346,6 +354,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
         localPresence: me,
         peers: allPeers,
         activeFloorId: floorId,
+        defaultFloorId: defaultFloorIdProp,
         followTargetUserId: followId,
         layout: curLayout,
       } = liveRef.current;
@@ -361,7 +370,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
       ctx.drawImage(baseCanvas, 0, 0, dims.cssW, dims.cssH);
 
       const defaultFloorId =
-        curLayout.defaultFloorId ?? curLayout.floors?.[0]?.id ?? 'floor-1';
+        defaultFloorIdProp ?? curLayout.defaultFloorId ?? curLayout.floors?.[0]?.id ?? 'floor-1';
 
       const myX = me.x * sx;
       const myY = me.y * sy;
@@ -500,6 +509,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
       localPresence: me,
       peers: allPeers,
       activeFloorId: floorId,
+      defaultFloorId: defaultFloorIdProp,
       layout: curLayout,
     } = liveRef.current;
 
@@ -508,7 +518,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
     const sx = dims.cssW / worldW;
     const sy = dims.cssH / worldH;
     const defaultFloorId =
-      curLayout.defaultFloorId ?? curLayout.floors?.[0]?.id ?? 'floor-1';
+      defaultFloorIdProp ?? curLayout.defaultFloorId ?? curLayout.floors?.[0]?.id ?? 'floor-1';
 
     let bestPeer: { p: PresenceState; d: number } | null = null;
     for (const p of allPeers) {
@@ -596,7 +606,7 @@ export const OfficeMinimap: React.FC<OfficeMinimapProps> = ({
           onPointerLeave={() => setHoverTip(null)}
           style={{ width: `${dims.cssW}px`, height: `${dims.cssH}px` }}
           className="block rounded-sm cursor-crosshair"
-          title="Click anywhere on the minimap to walk there"
+          aria-label="Click anywhere on the minimap to walk there"
         />
         {hoverTip && (
           <div

@@ -60,7 +60,8 @@ import type {
   VelocityPayload,
   WalkTargetPayload,
 } from '../types/realtime';
-import type { AdminToolMode, CatalogDragPayload } from './AdminLayoutPanel';
+import { type GymActivityKey } from '../data/dailyRituals';
+import type { AdminToolMode, CatalogDragPayload } from '../data/editorCatalog';
 import { MapControls } from './MapControls';
 
 export interface OfficeCanvasHandle {
@@ -79,6 +80,7 @@ export interface OfficeCanvasHandle {
   respawnLocal: () => void;
   walkToWorld: (wx: number, wy: number) => void;
   celebratePomodoro: () => void;
+  showWorkoutProgress: (kind: GymActivityKey, totalReps: number) => void;
 }
 
 export interface OfficeCanvasProps {
@@ -133,6 +135,18 @@ const FOLLOW_REPATH_MS = 500;
 const FOLLOW_UNREACHABLE_BACKOFF_MS = 1500;
 const PROXIMITY_HALO_PX = 4.5 * TILE_SIZE; // 144px
 const ONBOARD_DISMISSED_KEY = 'vo:onboard_dismissed_v1';
+
+const WORKOUT_BAR_PRESETS: Record<
+  GymActivityKey,
+  { durationMs: number; color: string; label: string }
+> = {
+  treadmill: { durationMs: 1800, color: '#22d3ee', label: 'CARDIO' },
+  bench_press: { durationMs: 1600, color: '#f87171', label: 'BENCH' },
+  dumbbell_rack: { durationMs: 1500, color: '#fb923c', label: 'CURLS' },
+  pullup_rig: { durationMs: 1700, color: '#eab308', label: 'PULL-UPS' },
+  punching_bag: { durationMs: 1300, color: '#fb7185', label: 'COMBO' },
+  yoga_mat: { durationMs: 1600, color: '#2dd4bf', label: 'BREATH' },
+};
 
 export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   layout,
@@ -289,6 +303,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const hoveredPetUserIdRef = useRef<string | null>(null);
   const petStreakRef = useRef<Map<string, { count: number; lastAt: number }>>(new Map());
   const propImpulsesRef = useRef<Record<string, { startedAt: number; power: number }>>({});
+  const workoutBarRef = useRef<{
+    startedAt: number;
+    durationMs: number;
+    label: string;
+    color: string;
+    repCount: number;
+  } | null>(null);
   const lastSitPetGreetAtRef = useRef(0);
   const particlesRef = useRef<Particle[]>([]);
   const walkMarkerRef = useRef<{ x: number; y: number; until: number } | null>(null);
@@ -423,6 +444,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     hoveredPetUserIdRef.current = null;
     petStreakRef.current.clear();
     propImpulsesRef.current = {};
+    workoutBarRef.current = null;
     pendingInteractRef.current = null;
     walkMarkerRef.current = null;
     hoveredItemRef.current = null;
@@ -966,6 +988,17 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         } else {
           spawnPetHearts(me.x, me.y, '♥', 4);
         }
+      },
+      showWorkoutProgress: (kind: GymActivityKey, totalReps: number) => {
+        const preset = WORKOUT_BAR_PRESETS[kind];
+        if (!preset) return;
+        workoutBarRef.current = {
+          startedAt: performance.now(),
+          durationMs: preset.durationMs,
+          label: preset.label,
+          color: preset.color,
+          repCount: totalReps,
+        };
       },
     };
   });
@@ -2271,6 +2304,11 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       }
 
+      const activeWorkout = workoutBarRef.current;
+      if (activeWorkout && now - activeWorkout.startedAt >= activeWorkout.durationMs) {
+        workoutBarRef.current = null;
+      }
+
       renderOfficeScene({
         ctx,
         width: viewW,
@@ -2365,6 +2403,106 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           ctx.setLineDash([]);
         }
         ctx.restore();
+      }
+
+      // Client-only floating workout rep progress bar (0 network messages)
+      const wb = workoutBarRef.current;
+      if (!editMode && !me.isDead && wb) {
+        const elapsed = Math.max(0, now - wb.startedAt);
+        if (elapsed < wb.durationMs) {
+          const cam = cameraRef.current;
+          const flat = isCameraFlat(cam);
+          const headPos = projectWorld(
+            me.x,
+            me.y - (flat ? 32 : 0),
+            flat ? 0 : me.sittingChairId ? 36 : 33,
+            cam,
+            viewW,
+            viewH
+          );
+          const hasSpeech = Boolean(
+            me.speechText && (!me.speechExpiresAt || me.speechExpiresAt > now)
+          );
+          const speechLift = hasSpeech
+            ? (me.speechText && (me.speechText.length > 28 || me.speechText.includes('\n')) ? 48 : 34)
+            : 0;
+          const hasEmote = Boolean(
+            me.activeEmote && (!me.emoteExpiresAt || me.emoteExpiresAt > now)
+          );
+          const emoteLift = hasEmote ? 20 : 0;
+          const barW = 68;
+          const barH = 7;
+          const barX = Math.max(8, Math.min(viewW - barW - 8, Math.round(headPos.sx - barW / 2)));
+          const barY = Math.max(
+            20,
+            Math.min(
+              viewH - barH - 8,
+              Math.round(headPos.sy - (me.customStatus ? 50 : 34) - speechLift - emoteLift)
+            )
+          );
+
+          const fillSpan = Math.max(1, wb.durationMs - 250);
+          const rawProgress = Math.max(0, Math.min(1, elapsed / fillSpan));
+          const eased = 1 - Math.pow(1 - rawProgress, 3);
+          const remaining = wb.durationMs - elapsed;
+          const alpha = remaining < 250 ? Math.max(0, remaining / 250) : 1;
+
+          const drawPillPath = (x: number, y: number, w: number, h: number) => {
+            const r = Math.min(h / 2, w / 2);
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.lineTo(x + w - r, y);
+            ctx.arcTo(x + w, y, x + w, y + r, r);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+            ctx.lineTo(x + r, y + h);
+            ctx.arcTo(x, y + h, x, y + h - r, r);
+            ctx.lineTo(x, y + r);
+            ctx.arcTo(x, y, x + r, y, r);
+            ctx.closePath();
+          };
+
+          ctx.save();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.globalAlpha = alpha;
+
+          // Caption above pill
+          ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          const caption = `${wb.label} #${wb.repCount}`;
+          const cx = barX + barW / 2;
+          const cy = barY - 3;
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = 'rgba(7, 11, 19, 0.9)';
+          ctx.strokeText(caption, cx, cy);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText(caption, cx, cy);
+
+          // Dark-glass pill background
+          drawPillPath(barX, barY, barW, barH);
+          ctx.fillStyle = 'rgba(11, 18, 32, 0.86)';
+          ctx.fill();
+
+          // Clipped ease-out accent fill
+          const innerW = Math.max(0, Math.round((barW - 2) * eased));
+          if (innerW > 0) {
+            ctx.save();
+            drawPillPath(barX + 1, barY + 1, barW - 2, barH - 2);
+            ctx.clip();
+            ctx.fillStyle = wb.color;
+            ctx.fillRect(barX + 1, barY + 1, innerW, barH - 2);
+            ctx.restore();
+          }
+
+          // Subtle glass border
+          drawPillPath(barX + 0.5, barY + 0.5, barW - 1, barH - 1);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.restore();
+        }
       }
 
       if (!propsRef.current.paused && !document.hidden) {

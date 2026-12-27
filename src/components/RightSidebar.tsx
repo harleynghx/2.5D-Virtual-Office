@@ -27,6 +27,7 @@ interface RightSidebarProps {
   localUserId: string;
   localUserRole: UserRole;
   floors?: OfficeFloor[];
+  defaultFloorId?: string;
   activeFloorId?: string;
   followTargetUserId?: string | null;
   onToggleFollow?: (player: PresenceState) => void;
@@ -54,6 +55,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   localUserId,
   localUserRole,
   floors,
+  defaultFloorId,
   activeFloorId,
   followTargetUserId = null,
   onToggleFollow,
@@ -74,13 +76,44 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   const [statusFilter, setStatusFilter] = useState<UserStatus | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatListRef = useRef<HTMLDivElement | null>(null);
+  const nearBottomRef = useRef(true);
+  const prevChatVisibleRef = useRef(false);
+  const prevLastMsgIdRef = useRef<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchFocusTimerRef = useRef<number | null>(null);
+
+  const handleChatScroll = () => {
+    const el = chatListRef.current;
+    if (!el) return;
+    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
 
   useEffect(() => {
-    if (activeTab === 'chat' && open) {
+    const isChatVisible = activeTab === 'chat' && open;
+    const justOpenedChat = isChatVisible && !prevChatVisibleRef.current;
+    prevChatVisibleRef.current = isChatVisible;
+    const lastMsg = chatMessages[chatMessages.length - 1];
+    const lastId = lastMsg?.id ?? null;
+    const isNewLastMsg = lastId !== null && lastId !== prevLastMsgIdRef.current;
+    prevLastMsgIdRef.current = lastId;
+    if (!isChatVisible) return;
+
+    const sentByMe = isNewLastMsg && Boolean(lastMsg && lastMsg.userId === localUserId);
+    if (justOpenedChat || sentByMe || (isNewLastMsg && nearBottomRef.current)) {
+      nearBottomRef.current = true;
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [chatMessages.length, activeTab, open]);
+  }, [chatMessages, activeTab, open, localUserId]);
+
+  useEffect(() => {
+    return () => {
+      if (searchFocusTimerRef.current !== null) {
+        window.clearTimeout(searchFocusTimerRef.current);
+        searchFocusTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // `/` keyboard shortcut focuses team search when no input or dialog is focused
   useEffect(() => {
@@ -102,7 +135,13 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       e.preventDefault();
       if (!open) onToggleOpen();
       onChangeTab('team');
-      window.setTimeout(() => searchInputRef.current?.focus(), 40);
+      if (searchFocusTimerRef.current !== null) {
+        window.clearTimeout(searchFocusTimerRef.current);
+      }
+      searchFocusTimerRef.current = window.setTimeout(() => {
+        searchFocusTimerRef.current = null;
+        searchInputRef.current?.focus();
+      }, 40);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -146,6 +185,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     e.preventDefault();
     const trimmed = draft.trim();
     if (!trimmed) return;
+    nearBottomRef.current = true;
     onSendChat(trimmed);
     setDraft('');
   };
@@ -245,6 +285,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             onClick={onToggleOpen}
             className="h-7 w-7 text-xs rounded bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 border border-white/10 cursor-pointer flex items-center justify-center transition"
             title="Collapse sidebar"
+            aria-label="Collapse sidebar"
           >
             »
           </button>
@@ -406,7 +447,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               filteredPeers.map((p) => {
                 const meta = STATUS_META[p.status];
                 const isMe = p.userId === localUserId;
-                const peerFloorId = p.floorId ?? floors?.[0]?.id ?? 'floor-1';
+                const peerFloorId = p.floorId ?? defaultFloorId ?? floors?.[0]?.id ?? 'floor-1';
                 const peerFloor = floorById.get(peerFloorId);
                 const showFloorBadge = Boolean(floors && floors.length > 1 && peerFloor);
                 const onOtherFloor = Boolean(
@@ -559,7 +600,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         </div>
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
-          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+          <div
+            ref={chatListRef}
+            onScroll={handleChatScroll}
+            className="flex-1 overflow-y-auto p-3 space-y-2.5"
+          >
             {chatMessages.length === 0 ? (
               <div className="text-xs text-slate-500 text-center py-8">
                 No messages yet. Say hi to your team or try <code>/dance</code>,{' '}
@@ -605,6 +650,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                               type="button"
                               onClick={() => onDeleteChat(m.id)}
                               title="Delete message"
+                              aria-label="Delete message"
                               className="text-[11px] leading-none text-slate-400 hover:text-red-400 opacity-70 group-hover:opacity-100 cursor-pointer"
                             >
                               ×

@@ -5,7 +5,7 @@ import {
   type AmbientLevels,
 } from './audio/ambientEngine';
 import { soundEngine } from './audio/soundEngine';
-import { createBackend, isSupabaseConfigured } from './backend/createBackend';
+import { createBackendAsync, isSupabaseConfigured } from './backend/createBackend';
 import type { ArcadeMode } from './components/ArcadeGameModal';
 import { BottomToolbar } from './components/BottomToolbar';
 import type { DuelArenaHandle, DuelParticipant } from './components/DuelArena';
@@ -191,6 +191,7 @@ function loadSavedAmbientLevels(): AmbientLevels {
       cafe: clampAmbientValue(parsed.cafe),
       fireplace: clampAmbientValue(parsed.fireplace),
       keyboard: clampAmbientValue(parsed.keyboard),
+      rooftop: clampAmbientValue(parsed.rooftop),
     };
   } catch {
     return { ...DEFAULT_AMBIENT_LEVELS };
@@ -285,7 +286,7 @@ const SPARRING_BOT_AVATAR: AvatarConfig = {
 
 export const App: React.FC = () => {
   const supabaseAvailable = isSupabaseConfigured();
-  const [backend, setBackend] = useState<OfficeBackend>(() => createBackend(false));
+  const [backend, setBackend] = useState<OfficeBackend | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
   const [snapshotLoaded, setSnapshotLoaded] = useState(false);
@@ -665,7 +666,10 @@ export const App: React.FC = () => {
     let active = true;
     (async () => {
       try {
-        const restored = await backend.restoreSession();
+        const activeBackend = await createBackendAsync(false);
+        if (!active) return;
+        setBackend(activeBackend);
+        const restored = await activeBackend.restoreSession();
         if (active && restored) {
           setProfile(restored);
         }
@@ -681,7 +685,7 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [backend]);
+  }, []);
 
   const clampLocalPlayerToLayout = useCallback(
     (nextLayout: OfficeLayout, fitCamera = true) => {
@@ -737,7 +741,7 @@ export const App: React.FC = () => {
             customStatus: updated.customStatus,
             floorId: targetFloor.id,
           });
-          backend.updatePresence(updated).catch(() => {});
+          backend?.updatePresence(updated).catch(() => {});
         }
       }
       if (fitCamera) {
@@ -754,7 +758,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const activeProfile = profileRef.current;
-    if (!profileId || !activeProfile) return;
+    if (!backend || !profileId || !activeProfile) return;
 
     setSnapshotLoaded(false);
     const defaultLayout = createDefaultOfficeLayout();
@@ -1218,7 +1222,7 @@ export const App: React.FC = () => {
         customStatus: next.customStatus,
         floorId: nextFloorId,
       });
-      backend.updatePresence(next).catch(() => {});
+      backend?.updatePresence(next).catch(() => {});
     },
     [backend]
   );
@@ -1254,7 +1258,7 @@ export const App: React.FC = () => {
     (emote: EmoteId, silent = false) => {
       if (!profile) return;
       canvasHandleRef.current?.triggerLocalEmote(emote, silent ? { silent: true } : undefined);
-      backend.broadcastEmote({
+      backend?.broadcastEmote({
         userId: profile.id,
         emote,
         sentAt: Date.now(),
@@ -1286,6 +1290,10 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (!backend) {
+        showToast('Still connecting to office...');
+        return;
+      }
       try {
         await backend.sendChatMessage({
           userId: profile.id,
@@ -1353,11 +1361,11 @@ export const App: React.FC = () => {
           customStatus: updated.customStatus,
           floorId: targetFloor.id,
         });
-        backend.updatePresence(updated).catch(() => {});
+        backend?.updatePresence(updated).catch(() => {});
 
         const nextSeq = Math.max(++floorVelSeqRef.current, Date.now() * 10 + 5);
         floorVelSeqRef.current = nextSeq;
-        backend.broadcastVelocity({
+        backend?.broadcastVelocity({
           userId: updated.userId,
           x: updated.x,
           y: updated.y,
@@ -1489,6 +1497,10 @@ export const App: React.FC = () => {
           soundEngine.playSfx('uiClick');
           handleTriggerEmote('sweat', true);
           const next = recordGymActivity(item.type as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress?.(
+            item.type as GymActivityKey,
+            next.gym.totalReps
+          );
           setDailyRituals(next);
           showToast(`Cardio time! Hit the treadmill. (#${next.gym.totalReps} workout today)`);
           break;
@@ -1497,6 +1509,10 @@ export const App: React.FC = () => {
           soundEngine.playSfx('gymThud');
           handleTriggerEmote('focus', true);
           const next = recordGymActivity(item.type as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress?.(
+            item.type as GymActivityKey,
+            next.gym.totalReps
+          );
           setDailyRituals(next);
           showToast(`Crushing a bench press set! (#${next.gym.totalReps} workout today)`);
           break;
@@ -1505,6 +1521,10 @@ export const App: React.FC = () => {
           soundEngine.playSfx('gymThud');
           handleTriggerEmote('focus', true);
           const next = recordGymActivity(item.type as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress?.(
+            item.type as GymActivityKey,
+            next.gym.totalReps
+          );
           setDailyRituals(next);
           showToast(`Grabbed a pair of dumbbells! (#${next.gym.totalReps} workout today)`);
           break;
@@ -1513,6 +1533,10 @@ export const App: React.FC = () => {
           soundEngine.playSfx('gymBell');
           handleTriggerEmote('heart', true);
           const next = recordGymActivity(item.type as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress?.(
+            item.type as GymActivityKey,
+            next.gym.totalReps
+          );
           setDailyRituals(next);
           showToast(`Deep breath & stretch on the rooftop. (#${next.gym.totalReps} workout today)`);
           setArcadeModalMode('breath');
@@ -1522,6 +1546,10 @@ export const App: React.FC = () => {
           soundEngine.playSfx('gymThud');
           handleTriggerEmote('party', true);
           const next = recordGymActivity(item.type as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress?.(
+            item.type as GymActivityKey,
+            next.gym.totalReps
+          );
           setDailyRituals(next);
           showToast(`Pow! Nice combo on the heavy bag! (#${next.gym.totalReps} workout today)`);
           break;
@@ -1530,6 +1558,10 @@ export const App: React.FC = () => {
           soundEngine.playSfx('gymThud');
           handleTriggerEmote('sweat', true);
           const next = recordGymActivity(item.type as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress?.(
+            item.type as GymActivityKey,
+            next.gym.totalReps
+          );
           setDailyRituals(next);
           showToast(`Clean pull-ups! Feel the burn. (#${next.gym.totalReps} workout today)`);
           break;
@@ -2000,7 +2032,7 @@ export const App: React.FC = () => {
     );
   }
 
-  if (!profile || !localPresence) {
+  if (!profile || !localPresence || !backend) {
     return (
       <Suspense
         fallback={
@@ -2012,29 +2044,35 @@ export const App: React.FC = () => {
         <AuthScreen
           supabaseConfigured={supabaseAvailable}
           onJoinDemo={async (displayName, roleTitle, avatar) => {
-            const demoBackend = createBackend(true);
+            const demoBackend = await createBackendAsync(true);
             const user = await demoBackend.signInDemo(displayName, roleTitle, avatar);
             setBackend(demoBackend);
             setProfile(user);
           }}
           onSignInSupabase={async (email, password) => {
-            const sb = createBackend(false);
+            const sb =
+              backend?.mode === 'supabase' ? backend : await createBackendAsync(false);
             const user = await sb.signInWithEmail(email, password);
             setBackend(sb);
             setProfile(user);
           }}
           onSignUpSupabase={async (args) => {
-            const sb = createBackend(false);
+            const sb =
+              backend?.mode === 'supabase' ? backend : await createBackendAsync(false);
             const user = await sb.signUpWithEmail(args);
             setBackend(sb);
             setProfile(user);
           }}
           onSignInGitHub={async () => {
-            const sb = createBackend(false);
+            const sb =
+              backend?.mode === 'supabase' ? backend : await createBackendAsync(false);
+            setBackend(sb);
             await sb.signInWithGitHub();
           }}
           onSignInGoogle={async () => {
-            const sb = createBackend(false);
+            const sb =
+              backend?.mode === 'supabase' ? backend : await createBackendAsync(false);
+            setBackend(sb);
             await sb.signInWithGoogle();
           }}
         />
@@ -2077,7 +2115,8 @@ export const App: React.FC = () => {
     (ambientLevels.rain > 0 ||
       ambientLevels.cafe > 0 ||
       ambientLevels.fireplace > 0 ||
-      ambientLevels.keyboard > 0);
+      ambientLevels.keyboard > 0 ||
+      ambientLevels.rooftop > 0);
   const followTargetName = followTargetUserId
     ? peers[followTargetUserId]?.displayName ?? followTargetNameRef.current ?? 'Teammate'
     : null;
@@ -2186,6 +2225,7 @@ export const App: React.FC = () => {
                 localPresence={localPresence}
                 peers={Object.values(peersOnActiveFloor)}
                 activeFloorId={activeFloor.id}
+                defaultFloorId={defaultFloorId}
                 floorLabel={activeFloor.shortLabel}
                 followTargetUserId={followTargetUserId}
                 onWalkToWorld={(wx, wy) => {
@@ -2392,6 +2432,7 @@ export const App: React.FC = () => {
           onToggleFollow={handleToggleFollow}
           floors={floors}
           activeFloorId={activeFloor.id}
+          defaultFloorId={defaultFloorId}
           chatMessages={chatMessages}
           onSendChat={handleSendChat}
           onDeleteChat={async (messageId) => {
