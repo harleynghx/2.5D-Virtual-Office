@@ -1395,24 +1395,127 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     ctx.restore();
   }
 
-  // Zone headers
+  // Zone headers (pulsing ● LIVE · N for 2+ seated, steady IN USE for 1 seated)
   if (layers.zones) {
+    meetingZoneCounts.clear();
+    if (layout.zones.length > 0 && players.length > 0) {
+      meetingZoneCandidates.length = 0;
+      for (let i = 0; i < layout.zones.length; i++) {
+        const z = layout.zones[i];
+        if (isMeetingZoneLabel(z.label)) {
+          meetingZoneCandidates.push(z);
+        }
+      }
+      if (meetingZoneCandidates.length > 0) {
+        for (let pi = 0; pi < players.length; pi++) {
+          const p = players[pi];
+          if (p.isDead || !p.sittingChairId) continue;
+          const chair = furnitureById.get(p.sittingChairId);
+          if (!chair || chair.meta?.seatKind !== 'meeting') continue;
+          const cxTile = chair.x + 0.5;
+          const cyTile = chair.y + 0.5;
+          let bestId: string | null = null;
+          let bestDistSq = 25; // up to ~5 tiles to cover far row across conf_table
+          for (let i = 0; i < meetingZoneCandidates.length; i++) {
+            const mz = meetingZoneCandidates[i];
+            const zx = mz.x + 0.5;
+            const zy = mz.y + 0.5;
+            const dx = cxTile - zx;
+            const dy = cyTile - zy;
+            const dSq = dx * dx + dy * dy;
+            if (dSq > bestDistSq) continue;
+            if (hasBlockingWallBetween(layout, cxTile, cyTile, zx, zy)) continue;
+            bestDistSq = dSq;
+            bestId = mz.id;
+          }
+          if (bestId) {
+            meetingZoneCounts.set(bestId, (meetingZoneCounts.get(bestId) ?? 0) + 1);
+          }
+        }
+      }
+    }
+
+    const livePulse = 0.5 + 0.5 * Math.sin(now * 0.0065);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    for (const z of layout.zones) {
+    for (let zi = 0; zi < layout.zones.length; zi++) {
+      const z = layout.zones[zi];
       const pos = toScreen(z.x * TILE_SIZE + 16, z.y * TILE_SIZE - 8, flat ? 0 : 12);
       if (pos.sx < -120 || pos.sx > width + 120 || pos.sy < -40 || pos.sy > height + 40) continue;
-      const textW = ctx.measureText(z.label).width + 14;
+      const meetingCount = meetingZoneCounts.get(z.id) ?? 0;
+      const isLive = meetingCount >= 2;
+      const isInUse = meetingCount === 1;
+      const hasBadge = meetingCount > 0;
+      const badgeText = isLive ? `LIVE · ${meetingCount}` : isInUse ? 'IN USE' : '';
+
+      ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const labelW = ctx.measureText(z.label).width;
+      let badgeTextW = 0;
+      let badgeGap = 0;
+      if (hasBadge) {
+        ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+        badgeTextW = ctx.measureText(badgeText).width;
+        badgeGap = 15; // dot + horizontal padding
+      }
+      const textW = labelW + 14 + badgeGap + badgeTextW;
       const cx = Math.max(textW / 2 + 6, Math.min(width - textW / 2 - 6, pos.sx));
       const cy = Math.max(14, Math.min(height - 14, pos.sy));
-      ctx.fillStyle = 'rgba(13, 20, 34, 0.82)';
-      ctx.fillRect(cx - textW / 2, cy - 9, textW, 18);
-      ctx.strokeStyle = z.color;
+      const left = cx - textW / 2;
+
+      ctx.fillStyle = isLive
+        ? 'rgba(24, 14, 28, 0.88)'
+        : isInUse
+        ? 'rgba(24, 20, 18, 0.86)'
+        : 'rgba(13, 20, 34, 0.82)';
+      ctx.fillRect(left, cy - 9, textW, 18);
+      ctx.strokeStyle = isLive
+        ? `rgba(251, 113, 133, ${0.65 + 0.35 * livePulse})`
+        : isInUse
+        ? 'rgba(251, 191, 36, 0.55)'
+        : z.color;
       ctx.lineWidth = 1;
-      ctx.strokeRect(cx - textW / 2 + 0.5, cy - 8.5, textW - 1, 17);
-      ctx.fillStyle = z.color;
-      ctx.fillText(z.label, cx, cy + 0.5);
+      ctx.strokeRect(left + 0.5, cy - 8.5, textW - 1, 17);
+
+      if (hasBadge) {
+        ctx.textAlign = 'left';
+        ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = z.color;
+        ctx.fillText(z.label, left + 7, cy + 0.5);
+
+        const dotX = left + 7 + labelW + 9;
+        if (isLive) {
+          ctx.fillStyle = `rgba(244, 63, 94, ${0.24 + 0.28 * livePulse})`;
+          ctx.beginPath();
+          ctx.arc(dotX, cy, 4.4, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = livePulse > 0.35 ? '#fb7185' : '#f43f5e';
+          ctx.beginPath();
+          ctx.arc(dotX, cy, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = '#fda4af';
+        } else {
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.14)';
+          ctx.beginPath();
+          ctx.arc(dotX, cy, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.78)';
+          ctx.beginPath();
+          ctx.arc(dotX, cy, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = 'rgba(253, 230, 138, 0.88)';
+        }
+        ctx.fillText(badgeText, dotX + 6, cy + 0.5);
+        ctx.textAlign = 'center';
+      } else {
+        ctx.fillStyle = z.color;
+        ctx.fillText(z.label, cx, cy + 0.5);
+      }
     }
   }
 
@@ -1842,6 +1945,384 @@ function drawStairsChevronPulse(
   ctx.closePath();
   ctx.fill();
   ctx.restore();
+}
+
+const MEETING_ZONE_LABEL_RE = /\b(MEETING|BOARDROOM|HUDDLE)\b/i;
+const meetingZoneCounts = new Map<string, number>();
+const meetingZoneCandidates: OfficeLayout['zones'] = [];
+
+function isMeetingZoneLabel(label: string): boolean {
+  return MEETING_ZONE_LABEL_RE.test(label);
+}
+
+function hashItemId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function hasBlockingWallBetween(
+  layout: OfficeLayout,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): boolean {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * 3));
+  const startTx = Math.floor(x0);
+  const startTy = Math.floor(y0);
+  const endTx = Math.floor(x1);
+  const endTy = Math.floor(y1);
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps;
+    const tx = Math.floor(x0 + dx * t);
+    const ty = Math.floor(y0 + dy * t);
+    if ((tx === startTx && ty === startTy) || (tx === endTx && ty === endTy)) continue;
+    const tile = layout.tiles[ty]?.[tx];
+    if (tile && isWallLayerTile(tile)) return true;
+  }
+  return false;
+}
+
+function drawLayeredFairyBulb(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  warmAlt: boolean,
+  twinkle: number,
+  isNight: boolean
+): void {
+  const outerAlpha = (isNight ? 0.15 : 0.11) * twinkle;
+  const midAlpha = (isNight ? 0.36 : 0.28) * twinkle;
+  const coreAlpha = 0.92 * twinkle;
+
+  ctx.fillStyle = warmAlt
+    ? `rgba(251, 146, 60, ${outerAlpha})`
+    : `rgba(251, 191, 36, ${outerAlpha})`;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 2.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = warmAlt
+    ? `rgba(253, 186, 116, ${midAlpha})`
+    : `rgba(253, 224, 71, ${midAlpha})`;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 1.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = `rgba(255, 251, 235, ${coreAlpha})`;
+  ctx.beginPath();
+  ctx.arc(x, y, Math.max(1, radius * 0.45), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawWindowSunbeams2D(
+  ctx: CanvasRenderingContext2D,
+  layout: OfficeLayout,
+  lighting: 'day' | 'evening',
+  now: number,
+  minTx: number,
+  maxTx: number,
+  minTy: number,
+  maxTy: number
+): void {
+  const isEvening = lighting === 'evening';
+  const shaftLen = isEvening ? 104 : 82;
+  const slant = isEvening ? 30 : 20;
+  const shaftColor = isEvening
+    ? 'rgba(253, 186, 116, 0.09)'
+    : 'rgba(254, 249, 195, 0.06)';
+  const moteRgb = isEvening ? '254, 215, 170' : '255, 251, 235';
+  const moteBaseAlpha = isEvening ? 0.55 : 0.42;
+
+  const ty0 = Math.max(0, minTy - 4);
+  const ty1 = Math.min(layout.height - 1, maxTy);
+  const tx0 = Math.max(0, minTx - 2);
+  const tx1 = Math.min(layout.width - 1, maxTx + 1);
+
+  ctx.save();
+  for (let ty = ty0; ty <= ty1; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = tx0; tx <= tx1; tx++) {
+      if (row[tx] !== 'window') continue;
+      const wx = tx * TILE_SIZE;
+      const wy = (ty + 1) * TILE_SIZE;
+      const topL = wx + 2;
+      const topR = wx + 30;
+      const botL = wx + 2 + slant * 0.55;
+      const botR = wx + 30 + slant;
+
+      ctx.fillStyle = shaftColor;
+      ctx.beginPath();
+      ctx.moveTo(topL, wy);
+      ctx.lineTo(topR, wy);
+      ctx.lineTo(botR, wy + shaftLen);
+      ctx.lineTo(botL, wy + shaftLen);
+      ctx.closePath();
+      ctx.fill();
+
+      // Deterministic drifting dust motes inside the shaft (0 allocations)
+      for (let i = 0; i < 3; i++) {
+        const seed = tx * 0.37 + ty * 0.19 + i * 0.33;
+        const rawT = (now * 0.00016 + seed) % 1;
+        const t = rawT < 0 ? rawT + 1 : rawT;
+        const u = 0.2 + 0.6 * (0.5 + 0.5 * Math.sin(now * 0.00085 + tx * 2.1 + i * 1.9));
+        const rowL = topL + (botL - topL) * t;
+        const rowR = topR + (botR - topR) * t;
+        const mx = rowL + (rowR - rowL) * u;
+        const my = wy + shaftLen * t;
+        const twinkle = 0.55 + 0.45 * Math.sin(now * 0.0022 + tx * 1.7 + i * 2.9);
+        const alpha = moteBaseAlpha * Math.sin(t * Math.PI) * twinkle;
+        if (alpha <= 0.05) continue;
+        ctx.fillStyle = `rgba(${moteRgb}, ${alpha})`;
+        const sz = i === 0 ? 2 : 1.5;
+        ctx.fillRect(Math.round(mx), Math.round(my), sz, sz);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawWindowSunbeams25D(
+  ctx: CanvasRenderingContext2D,
+  layout: OfficeLayout,
+  lighting: 'day' | 'evening',
+  now: number,
+  camera: CameraState,
+  width: number,
+  height: number,
+  zoom: number
+): void {
+  const isEvening = lighting === 'evening';
+  const shaftLen = isEvening ? 104 : 82;
+  const slant = isEvening ? 30 : 20;
+  const shaftColor = isEvening
+    ? 'rgba(253, 186, 116, 0.09)'
+    : 'rgba(254, 249, 195, 0.06)';
+  const moteRgb = isEvening ? '254, 215, 170' : '255, 251, 235';
+  const moteBaseAlpha = isEvening ? 0.55 : 0.42;
+
+  ctx.save();
+  for (let ty = 0; ty < layout.height; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      if (row[tx] !== 'window') continue;
+      const wx = tx * TILE_SIZE;
+      const wy = ty * TILE_SIZE + 14;
+      const topL = wx + 2;
+      const topR = wx + 30;
+      const botL = wx + 2 + slant * 0.55;
+      const botR = wx + 30 + slant;
+
+      const p0 = projectWorld(topL, wy, 18, camera, width, height);
+      const p1 = projectWorld(topR, wy, 18, camera, width, height);
+      const p2 = projectWorld(botR, wy + shaftLen, 1, camera, width, height);
+      const p3 = projectWorld(botL, wy + shaftLen, 1, camera, width, height);
+
+      if (
+        Math.max(p0.sx, p1.sx, p2.sx, p3.sx) < -40 ||
+        Math.min(p0.sx, p1.sx, p2.sx, p3.sx) > width + 40 ||
+        Math.max(p0.sy, p1.sy, p2.sy, p3.sy) < -40 ||
+        Math.min(p0.sy, p1.sy, p2.sy, p3.sy) > height + 40
+      ) {
+        continue;
+      }
+
+      ctx.fillStyle = shaftColor;
+      ctx.beginPath();
+      ctx.moveTo(p0.sx, p0.sy);
+      ctx.lineTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+      ctx.lineTo(p3.sx, p3.sy);
+      ctx.closePath();
+      ctx.fill();
+
+      const sz = Math.max(1.5, Math.round(1.6 * zoom));
+      for (let i = 0; i < 3; i++) {
+        const seed = tx * 0.37 + ty * 0.19 + i * 0.33;
+        const rawT = (now * 0.00016 + seed) % 1;
+        const t = rawT < 0 ? rawT + 1 : rawT;
+        const u = 0.2 + 0.6 * (0.5 + 0.5 * Math.sin(now * 0.00085 + tx * 2.1 + i * 1.9));
+        const rowL = topL + (botL - topL) * t;
+        const rowR = topR + (botR - topR) * t;
+        const mwx = rowL + (rowR - rowL) * u;
+        const mwy = wy + shaftLen * t;
+        const mwz = 18 - 17 * t;
+        const mp = projectWorld(mwx, mwy, mwz, camera, width, height);
+        const twinkle = 0.55 + 0.45 * Math.sin(now * 0.0022 + tx * 1.7 + i * 2.9);
+        const alpha = moteBaseAlpha * Math.sin(t * Math.PI) * twinkle;
+        if (alpha <= 0.05) continue;
+        ctx.fillStyle = `rgba(${moteRgb}, ${alpha})`;
+        ctx.fillRect(Math.round(mp.sx), Math.round(mp.sy), sz, sz);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawCoffeeSteam2D(
+  ctx: CanvasRenderingContext2D,
+  furniture: FurnitureItem[],
+  now: number,
+  minTx: number,
+  maxTx: number,
+  minTy: number,
+  maxTy: number
+): void {
+  for (let fi = 0; fi < furniture.length; fi++) {
+    const item = furniture[fi];
+    if (item.type !== 'coffee_machine') continue;
+    if (item.x < minTx || item.x > maxTx || item.y < minTy || item.y > maxTy) continue;
+    const seed = hashItemId(item.id) % 1000;
+    const ax = (item.x + 0.5) * TILE_SIZE;
+    const ay = item.y * TILE_SIZE + 2;
+    for (let i = 0; i < 3; i++) {
+      const rawPhase = (now * 0.00052 + seed * 0.001 + i / 3) % 1;
+      const phase = rawPhase < 0 ? rawPhase + 1 : rawPhase;
+      const rise = phase * 18;
+      const sway = Math.sin(now * 0.0026 + seed + i * 2.1) * (1.8 + phase * 2.4);
+      const alpha = Math.sin(phase * Math.PI) * 0.42;
+      if (alpha <= 0.04) continue;
+      const sz = phase < 0.45 ? 2 : 3;
+      ctx.fillStyle = `rgba(241, 245, 249, ${alpha})`;
+      ctx.fillRect(Math.round(ax + sway - sz * 0.5), Math.round(ay - rise), sz, sz);
+    }
+  }
+}
+
+function drawCoffeeSteam25D(
+  ctx: CanvasRenderingContext2D,
+  furniture: FurnitureItem[],
+  now: number,
+  camera: CameraState,
+  width: number,
+  height: number,
+  zoom: number
+): void {
+  for (let fi = 0; fi < furniture.length; fi++) {
+    const item = furniture[fi];
+    if (item.type !== 'coffee_machine') continue;
+    const seed = hashItemId(item.id) % 1000;
+    const wx = (item.x + 0.5) * TILE_SIZE;
+    const wy = (item.y + 0.5) * TILE_SIZE;
+    for (let i = 0; i < 3; i++) {
+      const rawPhase = (now * 0.00052 + seed * 0.001 + i / 3) % 1;
+      const phase = rawPhase < 0 ? rawPhase + 1 : rawPhase;
+      const rise = phase * 18;
+      const sway = Math.sin(now * 0.0026 + seed + i * 2.1) * (1.8 + phase * 2.4) * zoom;
+      const alpha = Math.sin(phase * Math.PI) * 0.44;
+      if (alpha <= 0.04) continue;
+      const pos = projectWorld(wx, wy, 33 + rise, camera, width, height);
+      if (pos.sx < -20 || pos.sx > width + 20 || pos.sy < -20 || pos.sy > height + 20) continue;
+      const sz = Math.max(2, Math.round((phase < 0.45 ? 2 : 3) * zoom));
+      ctx.fillStyle = `rgba(241, 245, 249, ${alpha})`;
+      ctx.fillRect(Math.round(pos.sx + sway - sz * 0.5), Math.round(pos.sy), sz, sz);
+    }
+  }
+}
+
+function drawRailingStringLights2D(
+  ctx: CanvasRenderingContext2D,
+  layout: OfficeLayout,
+  isNight: boolean,
+  now: number,
+  minTx: number,
+  maxTx: number,
+  minTy: number,
+  maxTy: number
+): void {
+  for (let ty = minTy; ty <= maxTy; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const tile = row[tx];
+      if (tile !== 'railing' && tile !== 'railing_v') continue;
+      const mask = getAutoWallMask(layout, tx, ty, tile);
+      const hasH = (mask & 2) !== 0 || (mask & 8) !== 0;
+      const hasV = (mask & 1) !== 0 || (mask & 4) !== 0;
+      const ox = tx * TILE_SIZE;
+      const oy = ty * TILE_SIZE;
+
+      if (hasH && hasV) {
+        const twinkle = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3);
+        drawLayeredFairyBulb(ctx, ox + 15, oy + 9, 2.5, (tx + ty) % 3 === 0, twinkle, isNight);
+      } else if (hasV) {
+        const tw0 = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3);
+        const tw1 = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3 + 1.7);
+        drawLayeredFairyBulb(ctx, ox + 14, oy + 8, 2.4, (tx + ty * 2) % 3 === 0, tw0, isNight);
+        drawLayeredFairyBulb(ctx, ox + 14, oy + 24, 2.4, (tx + ty * 2 + 1) % 3 === 0, tw1, isNight);
+      } else {
+        const tw0 = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3);
+        const tw1 = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3 + 1.7);
+        drawLayeredFairyBulb(ctx, ox + 8, oy + 9, 2.4, (tx * 2 + ty) % 3 === 0, tw0, isNight);
+        drawLayeredFairyBulb(ctx, ox + 24, oy + 9, 2.4, (tx * 2 + ty + 1) % 3 === 0, tw1, isNight);
+      }
+    }
+  }
+}
+
+function drawRailingStringLights25D(
+  ctx: CanvasRenderingContext2D,
+  layout: OfficeLayout,
+  isNight: boolean,
+  now: number,
+  camera: CameraState,
+  width: number,
+  height: number,
+  zoom: number
+): void {
+  const r = 2.4 * zoom;
+  for (let ty = 0; ty < layout.height; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      const tile = row[tx];
+      if (tile !== 'railing' && tile !== 'railing_v') continue;
+      const mask = getAutoWallMask(layout, tx, ty, tile);
+      const hasH = (mask & 2) !== 0 || (mask & 8) !== 0;
+      const hasV = (mask & 1) !== 0 || (mask & 4) !== 0;
+      const ox = tx * TILE_SIZE;
+      const oy = ty * TILE_SIZE;
+
+      if (hasH && hasV) {
+        const p = projectWorld(ox + 16, oy + 16, 22, camera, width, height);
+        if (p.sx >= -16 && p.sx <= width + 16 && p.sy >= -16 && p.sy <= height + 16) {
+          const twinkle = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3);
+          drawLayeredFairyBulb(ctx, p.sx, p.sy, r, (tx + ty) % 3 === 0, twinkle, isNight);
+        }
+      } else if (hasV) {
+        const p0 = projectWorld(ox + 16, oy + 8, 22, camera, width, height);
+        if (p0.sx >= -16 && p0.sx <= width + 16 && p0.sy >= -16 && p0.sy <= height + 16) {
+          const tw0 = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3);
+          drawLayeredFairyBulb(ctx, p0.sx, p0.sy, r, (tx + ty * 2) % 3 === 0, tw0, isNight);
+        }
+        const p1 = projectWorld(ox + 16, oy + 24, 22, camera, width, height);
+        if (p1.sx >= -16 && p1.sx <= width + 16 && p1.sy >= -16 && p1.sy <= height + 16) {
+          const tw1 = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3 + 1.7);
+          drawLayeredFairyBulb(ctx, p1.sx, p1.sy, r, (tx + ty * 2 + 1) % 3 === 0, tw1, isNight);
+        }
+      } else {
+        const p0 = projectWorld(ox + 8, oy + 16, 22, camera, width, height);
+        if (p0.sx >= -16 && p0.sx <= width + 16 && p0.sy >= -16 && p0.sy <= height + 16) {
+          const tw0 = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3);
+          drawLayeredFairyBulb(ctx, p0.sx, p0.sy, r, (tx * 2 + ty) % 3 === 0, tw0, isNight);
+        }
+        const p1 = projectWorld(ox + 24, oy + 16, 22, camera, width, height);
+        if (p1.sx >= -16 && p1.sx <= width + 16 && p1.sy >= -16 && p1.sy <= height + 16) {
+          const tw1 = 0.8 + 0.2 * Math.sin(now * 0.0024 + tx * 3.1 + ty * 2.3 + 1.7);
+          drawLayeredFairyBulb(ctx, p1.sx, p1.sy, r, (tx * 2 + ty + 1) % 3 === 0, tw1, isNight);
+        }
+      }
+    }
+  }
 }
 
 function renderClassic2D(
@@ -2397,6 +2878,25 @@ function renderClassic2D(
           c.fillRect(drawOriginX + 10, drawOriginY + 12, 12, 4);
         }
 
+        if (item.type === 'treadmill') {
+          const beltScroll = (now * 0.022) % 8;
+          for (let i = 0; i < 5; i++) {
+            const by = drawOriginY + 23 + ((i * 8 + beltScroll) % 38);
+            if (by >= drawOriginY + 22 && by <= drawOriginY + 59) {
+              c.fillStyle =
+                i % 2 === 0 ? 'rgba(226, 232, 240, 0.24)' : 'rgba(148, 163, 184, 0.18)';
+              c.fillRect(drawOriginX + 10, Math.round(by), 12, 1.5);
+            }
+          }
+          const ledPulse =
+            0.22 + 0.34 * (0.5 + 0.5 * Math.sin(now * 0.006 + item.x * 1.3 + item.y * 0.7));
+          c.fillStyle = `rgba(56, 189, 248, ${ledPulse})`;
+          c.fillRect(drawOriginX + 7, drawOriginY + 6, 8, 2);
+          c.fillStyle = `rgba(74, 222, 128, ${ledPulse * 1.1})`;
+          c.fillRect(drawOriginX + 16, drawOriginY + 6, 4, 2);
+          c.fillRect(drawOriginX + 21, drawOriginY + 7, 3, 4);
+        }
+
         if (rotated || mirrorBag) {
           c.restore();
         }
@@ -2647,23 +3147,14 @@ function renderClassic2D(
     drawCombatProjectileAtScreen(ctx, proj, proj.x, proj.y - 12, 1, 0);
   }
 
+  if (layers.furniture) {
+    drawCoffeeSteam2D(ctx, layout.furniture, now, minTx, maxTx, minTy, maxTy);
+  }
+
   if (lighting === 'day') {
-    ctx.save();
-    ctx.fillStyle = 'rgba(254, 249, 195, 0.08)';
-    for (let tx = 0; tx < layout.width; tx++) {
-      if (layout.tiles[1]?.[tx] === 'window') {
-        const wx = tx * TILE_SIZE;
-        const wy = 2 * TILE_SIZE;
-        ctx.beginPath();
-        ctx.moveTo(wx + 2, wy);
-        ctx.lineTo(wx + 30, wy);
-        ctx.lineTo(wx + 48, wy + 74);
-        ctx.lineTo(wx + 12, wy + 74);
-        ctx.closePath();
-        ctx.fill();
-      }
+    if (layers.walls) {
+      drawWindowSunbeams2D(ctx, layout, 'day', now, minTx, maxTx, minTy, maxTy);
     }
-    ctx.restore();
   } else {
     ctx.save();
     ctx.fillStyle = hasVoid
@@ -2675,7 +3166,23 @@ function renderClassic2D(
       : 'rgba(10, 14, 34, 0.56)';
     ctx.fillRect(camLeft - 32, camTop - 32, width / zoom + 64, height / zoom + 64);
 
+    if (lighting === 'evening' && layers.walls) {
+      drawWindowSunbeams2D(ctx, layout, 'evening', now, minTx, maxTx, minTy, maxTy);
+    }
+
     ctx.globalCompositeOperation = 'lighter';
+    if (layers.walls) {
+      drawRailingStringLights2D(
+        ctx,
+        layout,
+        lighting === 'night',
+        now,
+        minTx,
+        maxTx,
+        minTy,
+        maxTy
+      );
+    }
     const drawGlow = (gx: number, gy: number, r: number, color: string) => {
       const grad = ctx.createRadialGradient(gx, gy, 2, gx, gy, r);
       grad.addColorStop(0, color);
@@ -3205,7 +3712,38 @@ function renderDiorama25D(
     stackItems.push({
       depth: floorDepth(wx, wy),
       subLayer: 2,
-      draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, furnTurn, camera, width, height),
+      draw: () => {
+        drawSpriteStack(ctx, stack, wx, wy, 0, furnTurn, camera, width, height);
+        if (item.type === 'treadmill') {
+          const pos = projectWorld(wx, wy, 0, camera, width, height);
+          const beltScroll = (now * 0.022) % 8;
+          const beltLift = Math.round(7 * camera.spacing * zoom);
+          ctx.save();
+          ctx.translate(Math.round(pos.sx), Math.round(pos.sy - beltLift));
+          ctx.scale(zoom, zoom * camera.squash);
+          ctx.rotate(camera.yaw + furnTurn);
+          for (let i = 0; i < 5; i++) {
+            const ly = -15 + ((i * 8 + beltScroll) % 40);
+            ctx.fillStyle =
+              i % 2 === 0 ? 'rgba(226, 232, 240, 0.28)' : 'rgba(148, 163, 184, 0.20)';
+            ctx.fillRect(-6, ly, 12, 1.4);
+          }
+          ctx.restore();
+
+          const ledLift = Math.round(29 * camera.spacing * zoom);
+          const ledPulse =
+            0.26 + 0.36 * (0.5 + 0.5 * Math.sin(now * 0.006 + item.x * 1.3 + item.y * 0.7));
+          ctx.save();
+          ctx.translate(Math.round(pos.sx), Math.round(pos.sy - ledLift));
+          ctx.scale(zoom, zoom * camera.squash);
+          ctx.rotate(camera.yaw + furnTurn);
+          ctx.fillStyle = `rgba(56, 189, 248, ${ledPulse})`;
+          ctx.fillRect(-8, -18, 7, 2);
+          ctx.fillStyle = `rgba(74, 222, 128, ${ledPulse * 1.1})`;
+          ctx.fillRect(1, -18, 6, 2);
+          ctx.restore();
+        }
+      },
     });
     if (item.type === 'stairs_up' || item.type === 'stairs_down') {
       const isUp = item.type === 'stairs_up';
@@ -3438,7 +3976,15 @@ function renderDiorama25D(
     ctx.globalAlpha = 1;
   }
 
-  if (lighting === 'evening' || lighting === 'night') {
+  if (layers.furniture) {
+    drawCoffeeSteam25D(ctx, layout.furniture, now, camera, width, height, zoom);
+  }
+
+  if (lighting === 'day') {
+    if (layers.walls) {
+      drawWindowSunbeams25D(ctx, layout, 'day', now, camera, width, height, zoom);
+    }
+  } else {
     ctx.save();
     ctx.fillStyle = floorEntry.hasVoid
       ? lighting === 'evening'
@@ -3449,7 +3995,23 @@ function renderDiorama25D(
       : 'rgba(10, 14, 34, 0.52)';
     ctx.fillRect(0, 0, width, height);
 
+    if (lighting === 'evening' && layers.walls) {
+      drawWindowSunbeams25D(ctx, layout, 'evening', now, camera, width, height, zoom);
+    }
+
     ctx.globalCompositeOperation = 'lighter';
+    if (layers.walls) {
+      drawRailingStringLights25D(
+        ctx,
+        layout,
+        lighting === 'night',
+        now,
+        camera,
+        width,
+        height,
+        zoom
+      );
+    }
     const intensity = lighting === 'night' ? 0.36 : 0.18;
     const drawGlow3D = (wx: number, wy: number, wz: number, radius: number, color: string) => {
       const pos = projectWorld(wx, wy, wz, camera, width, height);

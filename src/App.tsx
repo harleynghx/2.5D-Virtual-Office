@@ -6,6 +6,7 @@ import {
 } from './audio/ambientEngine';
 import { soundEngine } from './audio/soundEngine';
 import { createBackend, isSupabaseConfigured } from './backend/createBackend';
+import type { ArcadeMode } from './components/ArcadeGameModal';
 import { BottomToolbar } from './components/BottomToolbar';
 import type { DuelArenaHandle, DuelParticipant } from './components/DuelArena';
 import { ElevatorModal, FloorSwitcher } from './components/FloorSwitcher';
@@ -95,6 +96,9 @@ const PingPongModal = lazy(() =>
 );
 const DartboardModal = lazy(() =>
   import('./components/DartboardModal').then((m) => ({ default: m.DartboardModal }))
+);
+const ArcadeGameModal = lazy(() =>
+  import('./components/ArcadeGameModal').then((m) => ({ default: m.ArcadeGameModal }))
 );
 const JukeboxModal = lazy(() =>
   import('./components/JukeboxModal').then((m) => ({ default: m.JukeboxModal }))
@@ -317,6 +321,7 @@ export const App: React.FC = () => {
   const [showJukebox, setShowJukebox] = useState(false);
   const [showPingPong, setShowPingPong] = useState(false);
   const [showDartboard, setShowDartboard] = useState(false);
+  const [arcadeModalMode, setArcadeModalMode] = useState<ArcadeMode | null>(null);
   const [showRoleManager, setShowRoleManager] = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [showElevatorModal, setShowElevatorModal] = useState(false);
@@ -1252,7 +1257,8 @@ export const App: React.FC = () => {
           break;
         }
         case 'arcade_cabinet': {
-          openPracticeArena();
+          soundEngine.playSfx('uiClick');
+          setArcadeModalMode('snake');
           break;
         }
         case 'sofa': {
@@ -1298,6 +1304,7 @@ export const App: React.FC = () => {
           soundEngine.playSfx('gymBell');
           handleTriggerEmote('heart', true);
           showToast('Deep breath & stretch on the rooftop.');
+          setArcadeModalMode('breath');
           break;
         }
         case 'punching_bag': {
@@ -1319,7 +1326,6 @@ export const App: React.FC = () => {
       floors,
       giveHeldItem,
       handleTriggerEmote,
-      openPracticeArena,
       profile,
       showToast,
       switchFloor,
@@ -1396,6 +1402,7 @@ export const App: React.FC = () => {
       showJukebox ||
       showPingPong ||
       showDartboard ||
+      Boolean(arcadeModalMode) ||
       showRoleManager ||
       showChangelog ||
       showElevatorModal ||
@@ -1776,6 +1783,7 @@ export const App: React.FC = () => {
       showJukebox ||
       showPingPong ||
       showDartboard ||
+      Boolean(arcadeModalMode) ||
       showRoleManager ||
       showChangelog ||
       showElevatorModal ||
@@ -2036,6 +2044,7 @@ export const App: React.FC = () => {
             setShowJukebox(false);
             setShowPingPong(false);
             setShowDartboard(false);
+            setArcadeModalMode(null);
             setShowRoleManager(false);
             setShowChangelog(false);
             setShowElevatorModal(false);
@@ -2415,6 +2424,19 @@ export const App: React.FC = () => {
               setDartScores(next);
             }}
             onClose={() => setShowDartboard(false)}
+          />
+        </Suspense>
+      )}
+
+      {arcadeModalMode && (
+        <Suspense fallback={null}>
+          <ArcadeGameModal
+            initialMode={arcadeModalMode}
+            onOpenPracticeArena={() => {
+              setArcadeModalMode(null);
+              openPracticeArena();
+            }}
+            onClose={() => setArcadeModalMode(null)}
           />
         </Suspense>
       )}

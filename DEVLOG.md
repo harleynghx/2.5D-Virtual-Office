@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Upgrade arcade mini-games and add procedural atmosphere & art juice
+2026-12-27 15:18 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Upgraded **Ping-Pong** (`EASY` / `NORMAL` / `PRO` tiers, swept paddle collision, pause/resume/restart, and fixed the inverted `WINS:` label) and **Dartboard** (concentric ring compass ticks, `BEST` scores, `Space` repeat guard, and polished round summary card).
+  - Added the new **Arcade & Mindfulness Modal** (`ArcadeGameModal`) with **Pixel Snake** (`arcadeBlip`/`arcadeOver` SFX, thumb-friendly D-pad, local best score) and a **60s Breath Pacer** on 4F yoga mats (`Space` toggle, synced mute indicator, right-aligned `COMBAT ARENA` button).
+  - Added procedural atmospheric polish across 2D and 2.5D: diagonal window sunbeams with drifting dust motes (Day/Evening), rising coffee machine steam, animated treadmill belts and LEDs, glowing 4F rooftop railing string lights (Evening/Night), and wall-aware meeting room occupancy badges (`IN USE` for 1 seated, pulsing `LIVE · N` for 2+).
+  - Widened `FloorSwitcher` so `"Rooftop Gym & Chill"` fits cleanly without truncation and added backdrop click-to-close plus `Escape` propagation guards across all mini-game modals.
+- **Supabase SQL touched:** None
+
 ### Redesign 4-floor HQ with Rooftop Gym, skyline, and chunk splitting
 2026-12-27 14:53 · `aryan-dev` · **Aryan**
 

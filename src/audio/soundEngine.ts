@@ -29,7 +29,9 @@ export type SfxName =
   | 'elevatorDing'
   | 'petChirp'
   | 'gymThud'
-  | 'gymBell';
+  | 'gymBell'
+  | 'arcadeBlip'
+  | 'arcadeOver';
 
 export interface JukeboxTrack {
   id: number;
@@ -441,6 +443,23 @@ class SoundEngine {
         this.tone(ctx, now, 528, 528, 1.1, 'sine', 0.045);
         this.tone(ctx, now + 0.015, 792, 792, 1.05, 'triangle', 0.04);
         this.tone(ctx, now + 0.015, 1056, 1056, 0.7, 'sine', 0.018);
+        break;
+      }
+      case 'arcadeBlip': {
+        if (ctx.state !== 'running') break;
+        // Crisp retro square chirp 520->780Hz, 55ms
+        this.tone(ctx, now, 520, 780, 0.055, 'square', 0.042);
+        break;
+      }
+      case 'arcadeOver': {
+        if (ctx.state !== 'running') break;
+        // Classic descending saw/triangle arpeggio 360->260->170Hz
+        this.tone(ctx, now, 360, 340, 0.095, 'sawtooth', 0.05);
+        this.tone(ctx, now, 360, 340, 0.095, 'triangle', 0.04);
+        this.tone(ctx, now + 0.09, 260, 245, 0.105, 'sawtooth', 0.052);
+        this.tone(ctx, now + 0.09, 260, 245, 0.105, 'triangle', 0.042);
+        this.tone(ctx, now + 0.19, 170, 145, 0.22, 'sawtooth', 0.055);
+        this.tone(ctx, now + 0.19, 170, 145, 0.22, 'triangle', 0.048);
         break;
       }
     }

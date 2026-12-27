@@ -124,7 +124,7 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
       </div>
 
       <div className="hidden sm:flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-[#243247] min-w-0">
-        <span className="font-pixel text-[10px] text-amber-200 truncate max-w-[120px]">
+        <span className="font-pixel text-[10px] text-amber-200 truncate max-w-[148px]">
           {activeFloor.name}
         </span>
         <span
