@@ -2,9 +2,13 @@ import { FURNITURE_SPECS } from '../data/defaultOffice';
 import { TILE_SIZE, type FurnitureItem, type OfficeLayout, type TileType } from '../types/office';
 
 const BLOCKING_TILES = new Set<TileType>([
+  'floor_void',
+  'railing',
+  'railing_v',
   'wall_top',
   'wall_front',
   'wall_side',
+  'wall_arcade',
   'window',
   'window_side',
   'divider_blue',

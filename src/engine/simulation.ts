@@ -540,6 +540,10 @@ const INTERACTIVE_FURNITURE_TYPES: ReadonlySet<FurnitureItem['type']> = new Set(
   'sofa',
   'atrium_tree',
   'floor_lamp',
+  'elevator',
+  'stairs_up',
+  'stairs_down',
+  'arcade_cabinet',
 ]);
 
 export function findNearestInteractiveFurniture(
@@ -573,6 +577,7 @@ export interface SavedLocalSpot {
   sittingChairId: string | null;
   status: UserStatus;
   customStatus: string;
+  floorId?: string;
 }
 
 const VALID_DIRS: ReadonlySet<string> = new Set(['up', 'down', 'left', 'right']);
@@ -623,6 +628,11 @@ export function loadSavedLocalSpot(
       return null;
     }
 
+    const floorId =
+      typeof parsed.floorId === 'string' && parsed.floorId.trim().length > 0
+        ? parsed.floorId.trim().slice(0, 32)
+        : undefined;
+
     return {
       x: parsed.x,
       y: parsed.y,
@@ -630,6 +640,7 @@ export function loadSavedLocalSpot(
       sittingChairId: parsed.sittingChairId,
       status: parsed.status as UserStatus,
       customStatus: parsed.customStatus.slice(0, 64),
+      ...(floorId ? { floorId } : {}),
     };
   } catch {
     return null;

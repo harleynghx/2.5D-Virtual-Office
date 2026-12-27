@@ -79,6 +79,7 @@ type StudioMode =
 
 interface MapEditorStudioProps {
   initialLayout: OfficeLayout;
+  floorLabel?: string;
   deskAssignments: DeskAssignment[];
   deskCustomizations: Record<string, DeskCustomization>;
   floorLampStates: Record<string, boolean>;
@@ -123,6 +124,7 @@ function isTextInputTarget(target: EventTarget | null): boolean {
 
 export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   initialLayout,
+  floorLabel,
   deskAssignments,
   deskCustomizations,
   floorLampStates,
@@ -1730,6 +1732,11 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           <span className="font-pixel text-[11px] font-bold text-amber-300 tracking-wide">
             MAP EDITOR<span className="hidden 2xl:inline"> STUDIO</span>
           </span>
+          {floorLabel && (
+            <span className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/45 text-sky-200 uppercase">
+              {floorLabel}
+            </span>
+          )}
           {dirty && (
             <span className="text-[8px] font-pixel px-1 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200">
               UNSAVED
@@ -2285,7 +2292,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                         setMode('place_furniture');
                         setPreview25D(false);
                       }}
-                      className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
+                      className={`px-1 py-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
                         selected
                           ? 'bg-amber-500/20 border-amber-400 text-amber-200'
                           : 'bg-[#0b101b] border-[#243247] hover:border-slate-500 text-slate-300'
@@ -2301,7 +2308,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                           style={{ imageRendering: 'pixelated' }}
                         />
                       </div>
-                      <span className="text-[9px] leading-tight text-center truncate w-full">
+                      <span className="text-[10px] leading-tight text-center break-words w-full min-h-[2.3em] flex items-center justify-center">
                         {FURNITURE_SPECS[ft].label}
                       </span>
                     </button>
@@ -2330,7 +2337,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                         if (!isTileTool) setMode('brush');
                         setPreview25D(false);
                       }}
-                      className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
+                      className={`px-1 py-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
                         selected
                           ? 'bg-amber-500/20 border-amber-400 text-amber-200'
                           : 'bg-[#0b101b] border-[#243247] hover:border-slate-500 text-slate-300'
@@ -2346,7 +2353,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                           style={{ imageRendering: 'pixelated' }}
                         />
                       </div>
-                      <span className="text-[9px] leading-tight text-center truncate w-full">
+                      <span className="text-[10px] leading-tight text-center break-words w-full min-h-[2.3em] flex items-center justify-center">
                         {t.label}
                       </span>
                     </button>

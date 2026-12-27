@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Add multi-floor office (1F HQ, 2F Sky Terrace, 3F Arcade & Dojo)
+2026-12-27 08:42 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Expanded the office into three connected floors stored in existing layout JSON with zero SQL migrations: 1F Main HQ, 2F Sky Terrace (cedar deck, rooftop turf, glass balcony railings over a dynamic sky backdrop, patio umbrellas, flower planters, and Sky Desks), and 3F Arcade & Dojo (neon arcade floor/walls, four playable arcade cabinets that launch Solo Practice Arena, dojo lounge, and R&D desks).
+  - Added working Elevators, Stairs Up/Down, an Elevator call modal, a warm two-tone elevator chime SFX, a floating bottom-left floor switcher (`[` / `]` shortcuts) with live teammate counts and desk markers, and cross-floor `MY DESK` and teammate visit jumps.
+  - Kept Supabase Free Tier compatibility by nesting active floor IDs inside `p.fl` (maintaining 8/10 top-level Presence keys), maintaining full Local Demo parity, filtering rendering and movement per active floor, and automatically adding safe Elevator and Stairs Up connectors when loading older single-floor saved maps.
+  - Updated Map Editor Studio to edit and save one floor at a time with a floor badge, added all 8 new tiles and 6 new furniture objects to the catalog, and fixed catalog label wrapping (including `Atrium Tree Bench`) and the floor transition banner offset.
+- **Supabase SQL touched:** None
+
 ### Add character classes, animated weapons, Practice Arena, and UI fixes
 2026-12-27 03:36 · `aryan-dev` · **Aryan**
 

@@ -46,12 +46,20 @@ export const TILE_CHOICES: { id: TileType; label: string }[] = [
   { id: 'floor_kitchen', label: 'Kitchen Tile' },
   { id: 'floor_carpet_blue', label: 'Blue Carpet' },
   { id: 'floor_carpet_amber', label: 'Amber Carpet' },
+  { id: 'floor_rooftop_deck', label: 'Cedar Deck' },
+  { id: 'floor_rooftop_turf', label: 'Rooftop Turf' },
+  { id: 'floor_rooftop_concrete', label: 'Concrete Paver' },
+  { id: 'floor_arcade', label: 'Arcade Carpet' },
+  { id: 'floor_void', label: 'Sky / Void' },
+  { id: 'railing', label: 'Glass Railing' },
+  { id: 'railing_v', label: 'Glass Rail (V)' },
   { id: 'divider_blue', label: 'Blue Divider' },
   { id: 'divider_blue_v', label: 'Blue Div (V)' },
   { id: 'divider_amber', label: 'Amber Divider' },
   { id: 'divider_amber_v', label: 'Amber Div (V)' },
   { id: 'wall_front', label: 'Wall Front' },
   { id: 'wall_side', label: 'Side Wall' },
+  { id: 'wall_arcade', label: 'Arcade Wall' },
   { id: 'window', label: 'Window' },
   { id: 'window_side', label: 'Side Window' },
   { id: 'glass_wall', label: 'Glass Wall' },
@@ -84,6 +92,12 @@ export const FURNITURE_CHOICES: FurnitureType[] = [
   'rug_entry',
   'filing_cabinet',
   'floor_lamp',
+  'elevator',
+  'stairs_up',
+  'stairs_down',
+  'arcade_cabinet',
+  'patio_umbrella',
+  'planter_box',
 ];
 
 const thumbCache = new Map<string, string>();
@@ -107,14 +121,29 @@ export function getTileThumbUrl(tile: TileType): string {
   if (hit) return hit;
 
   const atlas = getOfficeSpriteAtlas();
-  const src = atlas.tiles[tile] ?? atlas.tiles.floor_check;
   const c = document.createElement('canvas');
   c.width = 32;
   c.height = 32;
   const ctx = c.getContext('2d');
   if (ctx) {
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(src as CanvasImageSource, 0, 0, 32, 32);
+    if (tile === 'floor_void') {
+      const grad = ctx.createLinearGradient(0, 0, 0, 32);
+      grad.addColorStop(0, '#38bdf8');
+      grad.addColorStop(1, '#bae6fd');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillRect(6, 10, 12, 4);
+      ctx.fillRect(9, 7, 6, 3);
+      ctx.fillRect(18, 20, 10, 3);
+    } else {
+      if (tile === 'railing' || tile === 'railing_v') {
+        ctx.drawImage(atlas.tiles.floor_rooftop_deck as CanvasImageSource, 0, 0, 32, 32);
+      }
+      const src = atlas.tiles[tile] ?? atlas.tiles.floor_check;
+      ctx.drawImage(src as CanvasImageSource, 0, 0, 32, 32);
+    }
   }
   const url = c.toDataURL();
   thumbCache.set(key, url);
@@ -161,7 +190,13 @@ export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string
   } else {
     const spr = atlas.furniture[ft];
     if (spr) {
-      const keepUpright = ft === 'atrium_tree';
+      const keepUpright =
+        ft === 'atrium_tree' ||
+        ft === 'elevator' ||
+        ft === 'stairs_up' ||
+        ft === 'stairs_down' ||
+        ft === 'arcade_cabinet' ||
+        ft === 'patio_umbrella';
       const rot = !keepUpright && dir ? dirToTurnRad(dir) : 0;
       const rotatedSide = !keepUpright && (dir === 'left' || dir === 'right');
       const bw = rotatedSide ? spr.height : spr.width;

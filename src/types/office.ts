@@ -9,9 +9,15 @@ export type TileType =
   | 'floor_carpet_amber'
   | 'floor_kitchen'
   | 'floor_lounge'
+  | 'floor_rooftop_deck'
+  | 'floor_rooftop_turf'
+  | 'floor_rooftop_concrete'
+  | 'floor_arcade'
+  | 'floor_void'
   | 'wall_top'
   | 'wall_front'
   | 'wall_side'
+  | 'wall_arcade'
   | 'window'
   | 'window_side'
   | 'divider_blue'
@@ -19,7 +25,9 @@ export type TileType =
   | 'divider_amber'
   | 'divider_amber_v'
   | 'glass_wall'
-  | 'glass_wall_v';
+  | 'glass_wall_v'
+  | 'railing'
+  | 'railing_v';
 
 export type FurnitureType =
   | 'desk_slot'
@@ -45,7 +53,13 @@ export type FurnitureType =
   | 'rug_entry'
   | 'cafe_table'
   | 'filing_cabinet'
-  | 'floor_lamp';
+  | 'floor_lamp'
+  | 'elevator'
+  | 'stairs_up'
+  | 'stairs_down'
+  | 'arcade_cabinet'
+  | 'patio_umbrella'
+  | 'planter_box';
 
 export interface FurnitureItem {
   id: string;
@@ -60,12 +74,14 @@ export interface FurnitureItem {
   h: number;
   /** Optional facing direction (chairs, sofas, desks) */
   dir?: Direction;
-  /** Optional metadata e.g. desk label or chair seat role */
+  /** Optional metadata e.g. desk label, chair seat role, or floor portal link */
   meta?: {
     deskLabel?: string;
     seatKind?: 'desk' | 'meeting' | 'lounge';
     pairedDeskId?: string;
     variant?: string;
+    targetFloorId?: string;
+    portalGroupId?: string;
   };
 }
 
@@ -77,6 +93,22 @@ export interface ZoneLabel {
   color: string;
 }
 
+export type FloorTheme = 'office' | 'rooftop' | 'arcade' | 'custom';
+
+export interface OfficeFloor {
+  id: string;
+  name: string;
+  shortLabel: string;
+  level: number;
+  theme?: FloorTheme;
+  width: number;
+  height: number;
+  tiles: TileType[][];
+  furniture: FurnitureItem[];
+  zones: ZoneLabel[];
+  spawn: { x: number; y: number };
+}
+
 export interface OfficeLayout {
   width: number;
   height: number;
@@ -84,6 +116,9 @@ export interface OfficeLayout {
   furniture: FurnitureItem[];
   zones: ZoneLabel[];
   spawn: { x: number; y: number };
+  schemaVersion?: 1 | 2;
+  defaultFloorId?: string;
+  floors?: OfficeFloor[];
 }
 
 export type MonitorStyle =

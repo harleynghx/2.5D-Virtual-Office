@@ -112,6 +112,10 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function normalizeFloorId(floorId: string | undefined | null): string {
+  return typeof floorId === 'string' && floorId ? floorId : 'floor-1';
+}
+
 type LanStateSnapshot = {
   layout?: OfficeLayout | null;
   deskAssignments?: DeskAssignment[] | null;
@@ -240,7 +244,11 @@ export class LocalDemoBackend implements OfficeBackend {
     const myToken = ++this.connectionToken;
 
     this.profile = profile;
-    this.localPresence = { ...initialPresence, lastSeen: Date.now() };
+    this.localPresence = {
+      ...initialPresence,
+      floorId: normalizeFloorId(initialPresence.floorId),
+      lastSeen: Date.now(),
+    };
     this.handlers = handlers;
     this.peers.clear();
     this.peers.set(profile.id, this.localPresence);
@@ -314,7 +322,11 @@ export class LocalDemoBackend implements OfficeBackend {
     if (lanState?.peers) {
       for (const [uid, st] of Object.entries(lanState.peers)) {
         if (uid !== profile.id && st) {
-          this.peers.set(uid, { ...st, lastSeen: Date.now() });
+          this.peers.set(uid, {
+            ...st,
+            floorId: normalizeFloorId(st.floorId),
+            lastSeen: Date.now(),
+          });
         }
       }
     }
@@ -513,7 +525,11 @@ export class LocalDemoBackend implements OfficeBackend {
     switch (msg.kind) {
       case 'presence_ping': {
         const isNew = !this.peers.has(msg.senderId);
-        this.peers.set(msg.senderId, { ...msg.state, lastSeen: Date.now() });
+        this.peers.set(msg.senderId, {
+          ...msg.state,
+          floorId: normalizeFloorId(msg.state.floorId),
+          lastSeen: Date.now(),
+        });
         this.emitPresence();
         if (isNew && this.localPresence && this.profile) {
           this.post({
@@ -530,13 +546,51 @@ export class LocalDemoBackend implements OfficeBackend {
         }
         break;
       }
-      case 'walk_target':
-        this.handlers.onWalkTarget?.(msg.payload);
+      case 'walk_target': {
+        const floorId = normalizeFloorId(msg.payload.floorId);
+        const peer = this.peers.get(msg.senderId);
+        if (peer) {
+          const prevFloor = normalizeFloorId(peer.floorId);
+          const nextFloor = msg.payload.floorId ? floorId : prevFloor;
+          this.peers.set(msg.senderId, {
+            ...peer,
+            floorId: nextFloor,
+            lastSeen: Date.now(),
+          });
+          if (nextFloor !== prevFloor) {
+            this.emitPresence();
+          }
+        }
+        this.handlers.onWalkTarget?.({ ...msg.payload, floorId });
         break;
-      case 'vel_update':
+      }
+      case 'vel_update': {
         // Duel velocity packets carry duelId and must never mutate office PresenceState
-        this.handlers.onVelocityUpdate?.(msg.payload);
+        const floorId = normalizeFloorId(msg.payload.floorId);
+        if (!msg.payload.duelId) {
+          const peer = this.peers.get(msg.senderId);
+          if (peer) {
+            const prevFloor = normalizeFloorId(peer.floorId);
+            const nextFloor = msg.payload.floorId ? floorId : prevFloor;
+            this.peers.set(msg.senderId, {
+              ...peer,
+              x: msg.payload.x,
+              y: msg.payload.y,
+              dir: msg.payload.dir,
+              sittingChairId: msg.payload.sittingChairId,
+              floorId: nextFloor,
+              lastSeen: Date.now(),
+            });
+            if (nextFloor !== prevFloor) {
+              this.emitPresence();
+            }
+          }
+        }
+        this.handlers.onVelocityUpdate?.(
+          msg.payload.duelId ? msg.payload : { ...msg.payload, floorId }
+        );
         break;
+      }
       case 'emote':
         this.handlers.onEmote?.(msg.payload);
         break;
@@ -648,7 +702,11 @@ export class LocalDemoBackend implements OfficeBackend {
   }
 
   async updatePresence(state: PresenceState): Promise<void> {
-    this.localPresence = { ...state, lastSeen: Date.now() };
+    this.localPresence = {
+      ...state,
+      floorId: normalizeFloorId(state.floorId),
+      lastSeen: Date.now(),
+    };
     this.peers.set(state.userId, this.localPresence);
     this.post({
       kind: 'presence_ping',
@@ -660,22 +718,36 @@ export class LocalDemoBackend implements OfficeBackend {
 
   broadcastWalkTarget(payload: WalkTargetPayload): void {
     if (!this.profile) return;
+    const normalized: WalkTargetPayload = {
+      ...payload,
+      floorId: normalizeFloorId(payload.floorId ?? this.localPresence?.floorId),
+    };
     if (this.localPresence) {
-      this.localPresence.x = payload.fromX;
-      this.localPresence.y = payload.fromY;
+      this.localPresence.x = normalized.fromX;
+      this.localPresence.y = normalized.fromY;
+      this.localPresence.floorId = normalized.floorId;
     }
-    this.post({ kind: 'walk_target', senderId: this.profile.id, payload });
+    this.post({ kind: 'walk_target', senderId: this.profile.id, payload: normalized });
   }
 
   broadcastVelocity(payload: VelocityPayload): void {
     if (!this.profile) return;
-    if (this.localPresence && !payload.duelId) {
-      this.localPresence.x = payload.x;
-      this.localPresence.y = payload.y;
-      this.localPresence.dir = payload.dir;
-      this.localPresence.sittingChairId = payload.sittingChairId;
+    if (payload.duelId) {
+      this.post({ kind: 'vel_update', senderId: this.profile.id, payload });
+      return;
     }
-    this.post({ kind: 'vel_update', senderId: this.profile.id, payload });
+    const normalized: VelocityPayload = {
+      ...payload,
+      floorId: normalizeFloorId(payload.floorId ?? this.localPresence?.floorId),
+    };
+    if (this.localPresence) {
+      this.localPresence.x = normalized.x;
+      this.localPresence.y = normalized.y;
+      this.localPresence.dir = normalized.dir;
+      this.localPresence.sittingChairId = normalized.sittingChairId;
+      this.localPresence.floorId = normalized.floorId;
+    }
+    this.post({ kind: 'vel_update', senderId: this.profile.id, payload: normalized });
   }
 
   broadcastEmote(payload: EmotePayload): void {

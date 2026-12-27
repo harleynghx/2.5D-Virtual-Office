@@ -25,7 +25,8 @@ export type SfxName =
   | 'arcaneCast'
   | 'bowShot'
   | 'plasmaHammer'
-  | 'dashWhoosh';
+  | 'dashWhoosh'
+  | 'elevatorDing';
 
 export interface JukeboxTrack {
   id: number;
@@ -337,6 +338,19 @@ class SoundEngine {
         this.tone(ctx, now + 0.17, 880, 880, 0.16, 'sine', 0.08);
         break;
       }
+      case 'elevatorDing': {
+        if (ctx.state !== 'running') break;
+        // Soft filtered pneumatic door whoosh
+        this.playFilteredWhoosh(ctx, ctx.destination, now, 0.24, 0.022, 420, 880);
+        // Warm two-tone elevator bell (A5 880Hz -> E6 1318.5Hz)
+        this.tone(ctx, now + 0.02, 880, 880, 0.46, 'sine', 0.08);
+        this.tone(ctx, now + 0.02, 880, 880, 0.4, 'triangle', 0.032);
+        this.tone(ctx, now + 0.02, 1760, 1760, 0.24, 'sine', 0.015);
+        this.tone(ctx, now + 0.16, 1318.5, 1318.5, 0.6, 'sine', 0.078);
+        this.tone(ctx, now + 0.16, 1318.5, 1318.5, 0.5, 'triangle', 0.03);
+        this.tone(ctx, now + 0.16, 2637, 2637, 0.28, 'sine', 0.012);
+        break;
+      }
     }
   }
 
@@ -482,6 +496,44 @@ class SoundEngine {
     filter.connect(g);
     g.connect(dest);
     src.start(startTime);
+  }
+
+  private playFilteredWhoosh(
+    ctx: AudioContext,
+    dest: AudioNode,
+    startTime: number,
+    duration: number,
+    volume: number,
+    freqStart: number,
+    freqEnd: number
+  ): void {
+    if (ctx.state !== 'running') return;
+    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(1.4, startTime);
+    filter.frequency.setValueAtTime(Math.max(80, freqStart), startTime);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(80, freqEnd), startTime + duration * 0.65);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(80, freqStart * 0.85), startTime + duration);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, startTime);
+    g.gain.linearRampToValueAtTime(volume, startTime + duration * 0.25);
+    g.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(dest);
+    src.start(startTime);
+    src.stop(startTime + duration + 0.01);
   }
 
   stopJukebox(): void {

@@ -15,6 +15,7 @@ export interface PresenceState {
   dir: Direction;
   sittingChairId: string | null;
   activeEmote: EmoteId | null;
+  floorId?: string;
   hp?: number;
   maxHp?: number;
   isDead?: boolean;
@@ -128,6 +129,7 @@ export interface WalkTargetPayload {
   fromY: number;
   toTileX: number;
   toTileY: number;
+  floorId?: string;
   sentAt: number;
 }
 
@@ -140,6 +142,7 @@ export interface VelocityPayload {
   dir: Direction;
   sittingChairId: string | null;
   seq: number;
+  floorId?: string;
   duelId?: string;
   hp?: number;
 }

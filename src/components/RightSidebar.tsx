@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { STATUS_META, type UserStatus } from '../types/avatar';
 import { isAdminRole, type ConnectionStatus, type UserRole } from '../types/backend';
+import type { OfficeFloor } from '../types/office';
 import type { ChatMessage, PresenceState } from '../types/realtime';
 import { IconChat, IconHistory, IconSearch, IconUsers } from './PixelIcons';
 
@@ -13,6 +14,8 @@ interface RightSidebarProps {
   peers: PresenceState[];
   localUserId: string;
   localUserRole: UserRole;
+  floors?: OfficeFloor[];
+  activeFloorId?: string;
   chatMessages: ChatMessage[];
   onSendChat: (text: string) => void;
   onDeleteChat: (messageId: string) => void;
@@ -35,6 +38,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   peers,
   localUserId,
   localUserRole,
+  floors,
+  activeFloorId,
   chatMessages,
   onSendChat,
   onDeleteChat,
@@ -89,6 +94,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   for (const p of peers) {
     counts[p.status] = (counts[p.status] || 0) + 1;
   }
+
+  const floorById = useMemo(() => {
+    const map = new Map<string, OfficeFloor>();
+    if (floors) {
+      for (const f of floors) {
+        map.set(f.id, f);
+      }
+    }
+    return map;
+  }, [floors]);
 
   const filteredPeers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -320,12 +335,27 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               filteredPeers.map((p) => {
                 const meta = STATUS_META[p.status];
                 const isMe = p.userId === localUserId;
+                const peerFloorId = p.floorId ?? floors?.[0]?.id ?? 'floor-1';
+                const peerFloor = floorById.get(peerFloorId);
+                const showFloorBadge = Boolean(floors && floors.length > 1 && peerFloor);
+                const onOtherFloor = Boolean(
+                  showFloorBadge && activeFloorId && peerFloorId !== activeFloorId
+                );
                 return (
                   <button
                     key={p.userId}
                     type="button"
                     onClick={() => onFocusPlayer(p)}
-                    className="w-full text-left bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] rounded-md p-2.5 transition flex items-center justify-between gap-2 cursor-pointer"
+                    title={
+                      onOtherFloor && peerFloor
+                        ? `Click to visit ${p.displayName} on ${peerFloor.shortLabel} · ${peerFloor.name}`
+                        : `Focus camera on ${p.displayName}`
+                    }
+                    className={`w-full text-left border rounded-md p-2.5 transition flex items-center justify-between gap-2 cursor-pointer ${
+                      onOtherFloor
+                        ? 'bg-[#111929] hover:bg-[#19263c] border-[#293d5a]'
+                        : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247]'
+                    }`}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
@@ -353,6 +383,22 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {showFloorBadge && peerFloor && (
+                        <span
+                          className={`text-[9px] font-pixel px-1 py-0.5 rounded border shrink-0 ${
+                            onOtherFloor
+                              ? 'bg-amber-500/20 text-amber-200 border-amber-400/55'
+                              : 'bg-[#0d1422] text-slate-400 border-[#243247]'
+                          }`}
+                          title={
+                            onOtherFloor
+                              ? `${peerFloor.shortLabel} · ${peerFloor.name} (click to visit)`
+                              : `${peerFloor.shortLabel} · ${peerFloor.name}`
+                          }
+                        >
+                          {peerFloor.shortLabel}
+                        </span>
+                      )}
                       {!isMe && onChallengePlayer && (
                         <span
                           role="button"

@@ -381,16 +381,24 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
     case 'bookshelf':
       return -16;
     case 'whiteboard':
+    case 'planter_box':
       return -10;
     case 'filing_cabinet':
       return -8;
     case 'floor_lamp':
     case 'shelf':
       return -12;
+    case 'patio_umbrella':
+      return -14;
+    case 'elevator':
+    case 'arcade_cabinet':
+      return -18;
     case 'atrium_tree':
       return -48;
     case 'conf_table':
     case 'ping_pong':
+    case 'stairs_up':
+    case 'stairs_down':
       return 0;
     default:
       return -2;
@@ -452,9 +460,89 @@ interface FloorSurfaceCacheEntry {
   lastCustomsRef: Record<string, DeskCustomization>;
   rugSig: string;
   surface: SpriteSurface;
+  hasVoid: boolean;
+  slabDark?: SpriteSurface;
+  slabLight?: SpriteSurface;
 }
 
 const floorSurfaceCache = new WeakMap<OfficeLayout, FloorSurfaceCacheEntry>();
+
+function layoutHasFloorVoid(layout: OfficeLayout): boolean {
+  for (let ty = 0; ty < layout.height; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      if (row[tx] === 'floor_void') return true;
+    }
+  }
+  return false;
+}
+
+function drawSkyBackdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  lighting: LightingMode,
+  now: number
+): void {
+  const grad = ctx.createLinearGradient(0, 0, 0, height);
+  if (lighting === 'day') {
+    grad.addColorStop(0, '#38bdf8');
+    grad.addColorStop(0.55, '#7dd3fc');
+    grad.addColorStop(1, '#e0f2fe');
+  } else if (lighting === 'evening') {
+    grad.addColorStop(0, '#1e1b4b');
+    grad.addColorStop(0.45, '#6b21a8');
+    grad.addColorStop(0.78, '#ea580c');
+    grad.addColorStop(1, '#fdba74');
+  } else {
+    grad.addColorStop(0, '#050816');
+    grad.addColorStop(0.6, '#0f172a');
+    grad.addColorStop(1, '#1e2948');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  if (lighting === 'night') {
+    // Crisp deterministic twinkling starfield
+    const count = 48;
+    for (let i = 0; i < count; i++) {
+      const sx = ((i * 197 + 41) % 997) / 997 * width;
+      const sy = ((i * 131 + 29) % 577) / 577 * height;
+      const twinkle = 0.45 + 0.55 * Math.sin(now * 0.002 + i * 1.7);
+      const sz = i % 7 === 0 ? 2 : 1;
+      ctx.fillStyle =
+        i % 11 === 0
+          ? `rgba(186, 230, 253, ${twinkle})`
+          : `rgba(248, 250, 252, ${twinkle * 0.85})`;
+      ctx.fillRect(Math.round(sx), Math.round(sy), sz, sz);
+    }
+  } else {
+    // Soft drifting pixel-style cumulus clouds
+    const cloudAlpha = lighting === 'day' ? 0.42 : 0.24;
+    const cloudColor =
+      lighting === 'day'
+        ? `rgba(255, 255, 255, ${cloudAlpha})`
+        : `rgba(253, 186, 116, ${cloudAlpha})`;
+    const span = width + 240;
+    const drift = (now * 0.008) % span;
+    const clouds = [
+      { bx: 0.08, by: 0.14, w: 112, h: 24 },
+      { bx: 0.44, by: 0.22, w: 140, h: 28 },
+      { bx: 0.78, by: 0.12, w: 96, h: 20 },
+      { bx: 0.24, by: 0.76, w: 124, h: 22 },
+      { bx: 0.68, by: 0.82, w: 132, h: 24 },
+    ];
+    ctx.fillStyle = cloudColor;
+    for (const cl of clouds) {
+      const cx = ((cl.bx * span + drift) % span) - 120;
+      const cy = Math.round(cl.by * height);
+      ctx.fillRect(Math.round(cx), cy, cl.w, cl.h);
+      ctx.fillRect(Math.round(cx + cl.w * 0.16), cy - Math.round(cl.h * 0.48), Math.round(cl.w * 0.42), Math.round(cl.h * 0.52));
+      ctx.fillRect(Math.round(cx + cl.w * 0.5), cy - Math.round(cl.h * 0.3), Math.round(cl.w * 0.32), Math.round(cl.h * 0.36));
+    }
+  }
+}
 
 function computeDeskRugSig(
   layout: OfficeLayout,
@@ -471,41 +559,59 @@ function computeDeskRugSig(
   return sig;
 }
 
-function getCachedFloorSurface(
+function getCachedFloorEntry(
   layout: OfficeLayout,
   deskCustomizations: Record<string, DeskCustomization>
-): SpriteSurface {
+): FloorSurfaceCacheEntry {
   const cached = floorSurfaceCache.get(layout);
   if (cached && cached.lastCustomsRef === deskCustomizations) {
-    return cached.surface;
+    return cached;
   }
 
   const rugSig = computeDeskRugSig(layout, deskCustomizations);
   if (cached && cached.rugSig === rugSig) {
     cached.lastCustomsRef = deskCustomizations;
-    return cached.surface;
+    return cached;
   }
 
   const atlas = getOfficeSpriteAtlas();
+  const hasVoid = layoutHasFloorVoid(layout);
   const s = createSurface(layout.width * TILE_SIZE, layout.height * TILE_SIZE);
   const c = get2DContext(s);
+  const slabDark = hasVoid
+    ? createSurface(layout.width * TILE_SIZE, layout.height * TILE_SIZE)
+    : undefined;
+  const slabLight = hasVoid
+    ? createSurface(layout.width * TILE_SIZE, layout.height * TILE_SIZE)
+    : undefined;
+  const sdCtx = slabDark ? get2DContext(slabDark) : null;
+  const slCtx = slabLight ? get2DContext(slabLight) : null;
+  if (sdCtx) sdCtx.fillStyle = '#1b2130';
+  if (slCtx) slCtx.fillStyle = '#2b3448';
 
   for (let ty = 0; ty < layout.height; ty++) {
     const row = layout.tiles[ty];
     if (!row) continue;
     for (let tx = 0; tx < layout.width; tx++) {
       const tile = row[tx];
+      if (tile === 'floor_void') continue;
+      if (sdCtx) sdCtx.fillRect(tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+      if (slCtx) slCtx.fillRect(tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
       const baseTile =
-        tile === 'wall_front' ||
-        tile === 'wall_side' ||
-        tile === 'window' ||
-        tile === 'window_side' ||
-        tile === 'divider_blue' ||
-        tile === 'divider_blue_v' ||
-        tile === 'divider_amber' ||
-        tile === 'divider_amber_v' ||
-        tile === 'glass_wall' ||
-        tile === 'glass_wall_v'
+        tile === 'railing' || tile === 'railing_v'
+          ? atlas.tiles.floor_rooftop_deck
+          : tile === 'wall_arcade'
+          ? null
+          : tile === 'wall_front' ||
+            tile === 'wall_side' ||
+            tile === 'window' ||
+            tile === 'window_side' ||
+            tile === 'divider_blue' ||
+            tile === 'divider_blue_v' ||
+            tile === 'divider_amber' ||
+            tile === 'divider_amber_v' ||
+            tile === 'glass_wall' ||
+            tile === 'glass_wall_v'
           ? atlas.tiles.floor_check
           : tile === 'wall_top'
           ? null
@@ -547,12 +653,16 @@ function getCachedFloorSurface(
     }
   }
 
-  floorSurfaceCache.set(layout, {
+  const entry: FloorSurfaceCacheEntry = {
     lastCustomsRef: deskCustomizations,
     rugSig,
     surface: s,
-  });
-  return s;
+    hasVoid,
+    slabDark,
+    slabLight,
+  };
+  floorSurfaceCache.set(layout, entry);
+  return entry;
 }
 
 function drawRoundedBubble(
@@ -718,8 +828,13 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = '#070b13';
-  ctx.fillRect(0, 0, width, height);
+  const floorEntry = getCachedFloorEntry(layout, input.deskCustomizations);
+  if (floorEntry.hasVoid) {
+    drawSkyBackdrop(ctx, width, height, input.lighting, now);
+  } else {
+    ctx.fillStyle = '#070b13';
+    ctx.fillRect(0, 0, width, height);
+  }
 
   if (flat) {
     renderClassic2D({
@@ -729,6 +844,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       assignmentByDesk,
       deskOccupied,
       furnitureById,
+      floorEntry,
     });
   } else {
     renderDiorama25D({
@@ -739,6 +855,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       deskOccupied,
       furnitureById,
       seatedChairIds,
+      floorEntry,
     });
   }
 
@@ -753,11 +870,18 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     return { sx: Math.round(p.sx), sy: Math.round(p.sy) };
   };
 
-  // Real-time analog wall clock centered on north wall (keep on Old Office in side-by-side layout)
+  // Real-time analog wall clock centered on north wall (skip on open-air railings / void)
   const clockTileX = layout.width >= 38 ? 14 : layout.width / 2;
-  const clockPos = toScreen(clockTileX * TILE_SIZE, 1.45 * TILE_SIZE, flat ? 0 : 28);
-  if (clockPos.sx > -30 && clockPos.sx < width + 30 && clockPos.sy > -30 && clockPos.sy < height + 30) {
-    drawWallClockOverlay(ctx, clockPos.sx, clockPos.sy, zoom);
+  const clockWallTile = layout.tiles[1]?.[Math.floor(clockTileX)];
+  if (
+    clockWallTile === 'wall_front' ||
+    clockWallTile === 'wall_top' ||
+    clockWallTile === 'wall_arcade'
+  ) {
+    const clockPos = toScreen(clockTileX * TILE_SIZE, 1.45 * TILE_SIZE, flat ? 0 : 28);
+    if (clockPos.sx > -30 && clockPos.sx < width + 30 && clockPos.sy > -30 && clockPos.sy < height + 30) {
+      drawWallClockOverlay(ctx, clockPos.sx, clockPos.sy, zoom);
+    }
   }
 
   // Zone headers
@@ -1041,6 +1165,7 @@ function renderClassic2D(
     assignmentByDesk: Map<string, DeskAssignment>;
     deskOccupied: Map<string, boolean>;
     furnitureById: Map<string, FurnitureItem>;
+    floorEntry: FloorSurfaceCacheEntry;
   }
 ): void {
   const {
@@ -1064,6 +1189,7 @@ function renderClassic2D(
     assignmentByDesk,
     deskOccupied,
     furnitureById,
+    floorEntry,
   } = input;
 
   const atlas = getOfficeSpriteAtlas();
@@ -1083,6 +1209,10 @@ function renderClassic2D(
     if (!row) continue;
     for (let tx = minTx; tx <= maxTx; tx++) {
       const tile = row[tx];
+      if (tile === 'floor_void') continue;
+      if (tile === 'railing' || tile === 'railing_v') {
+        ctx.drawImage(atlas.tiles.floor_rooftop_deck as CanvasImageSource, tx * TILE_SIZE, ty * TILE_SIZE);
+      }
       const autoFam = getAutoWallFamily(tile);
       const sprite = autoFam
         ? getAutoWallSprite(autoFam, getAutoWallMask(layout, tx, ty, tile))
@@ -1305,7 +1435,15 @@ function renderClassic2D(
           const ch = spec.h * TILE_SIZE;
           const topOff = getCanonicalTopOffset(pType);
           ctx.translate(Math.round(px + pw / 2), Math.round(py + ph / 2));
-          if (pType !== 'atrium_tree') ctx.rotate(dirToTurnRad(pDir));
+          if (
+            pType !== 'atrium_tree' &&
+            pType !== 'stairs_up' &&
+            pType !== 'stairs_down' &&
+            pType !== 'elevator' &&
+            pType !== 'patio_umbrella'
+          ) {
+            ctx.rotate(dirToTurnRad(pDir));
+          }
           const ox = Math.round(-cw / 2);
           const oy = Math.round(-ch / 2 + topOff);
           ctx.drawImage(spr as CanvasImageSource, ox, oy);
@@ -1384,7 +1522,13 @@ function renderClassic2D(
       sortY,
       subLayer: 2,
       draw: (c) => {
-        const rotated = itemDir !== 'down' && item.type !== 'atrium_tree';
+        const rotated =
+          itemDir !== 'down' &&
+          item.type !== 'atrium_tree' &&
+          item.type !== 'stairs_up' &&
+          item.type !== 'stairs_down' &&
+          item.type !== 'elevator' &&
+          item.type !== 'patio_umbrella';
         let drawOriginX = dx;
         let drawOriginY = dy;
         if (rotated) {
@@ -1659,8 +1803,13 @@ function renderClassic2D(
     ctx.restore();
   } else {
     ctx.save();
-    ctx.fillStyle =
-      lighting === 'evening' ? 'rgba(46, 24, 18, 0.24)' : 'rgba(10, 14, 34, 0.56)';
+    ctx.fillStyle = floorEntry.hasVoid
+      ? lighting === 'evening'
+        ? 'rgba(46, 20, 14, 0.14)'
+        : 'rgba(8, 12, 30, 0.34)'
+      : lighting === 'evening'
+      ? 'rgba(46, 24, 18, 0.24)'
+      : 'rgba(10, 14, 34, 0.56)';
     ctx.fillRect(camLeft - 32, camTop - 32, width / zoom + 64, height / zoom + 64);
 
     ctx.globalCompositeOperation = 'lighter';
@@ -1672,6 +1821,26 @@ function renderClassic2D(
       ctx.fillRect(gx - r, gy - r, r * 2, r * 2);
     };
     const intensity = lighting === 'night' ? 0.34 : 0.16;
+
+    // Subtle neon ambient wash on exposed arcade walls (sparse for smooth FPS)
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      const row = layout.tiles[ty];
+      if (!row) continue;
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        if (row[tx] !== 'wall_arcade') continue;
+        if ((tx + ty) % 3 !== 0) continue;
+        const isExposed =
+          layout.tiles[ty + 1]?.[tx] !== 'wall_arcade' ||
+          layout.tiles[ty]?.[tx + 1] !== 'wall_arcade' ||
+          layout.tiles[ty]?.[tx - 1] !== 'wall_arcade';
+        if (!isExposed) continue;
+        const col =
+          (tx + ty) % 2 === 0
+            ? `rgba(34, 211, 238, ${intensity * 0.42})`
+            : `rgba(232, 121, 249, ${intensity * 0.42})`;
+        drawGlow(tx * TILE_SIZE + 16, ty * TILE_SIZE + 20, 48, col);
+      }
+    }
 
     for (const item of layout.furniture) {
       if (item.type === 'desk_slot') {
@@ -1714,6 +1883,50 @@ function renderClassic2D(
           jukeboxPlaying ? 56 : 36,
           `rgba(244, 114, 182, ${intensity * 1.1})`
         );
+      } else if (item.type === 'arcade_cabinet') {
+        const v = item.meta?.variant ?? 'cyber';
+        const rgb =
+          v === 'retro'
+            ? '251, 146, 60'
+            : v === 'synth'
+            ? '34, 211, 238'
+            : v === 'emerald'
+            ? '74, 222, 128'
+            : '232, 121, 249';
+        drawGlow(
+          item.x * TILE_SIZE + 16,
+          item.y * TILE_SIZE + 12,
+          56,
+          `rgba(${rgb}, ${intensity * 1.35})`
+        );
+      } else if (item.type === 'elevator') {
+        drawGlow(
+          (item.x + item.w / 2) * TILE_SIZE,
+          item.y * TILE_SIZE + 4,
+          52,
+          `rgba(56, 189, 248, ${intensity * 0.95})`
+        );
+      } else if (item.type === 'stairs_up') {
+        drawGlow(
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h / 2) * TILE_SIZE,
+          44,
+          `rgba(250, 204, 21, ${intensity * 0.55})`
+        );
+      } else if (item.type === 'stairs_down') {
+        drawGlow(
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h / 2) * TILE_SIZE,
+          44,
+          `rgba(56, 189, 248, ${intensity * 0.55})`
+        );
+      } else if (item.type === 'patio_umbrella') {
+        drawGlow(
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h / 2) * TILE_SIZE,
+          54,
+          `rgba(251, 191, 36, ${intensity * 0.55})`
+        );
       } else if (item.type === 'vending_machine') {
         drawGlow(item.x * TILE_SIZE + 16, item.y * TILE_SIZE + 14, 44, `rgba(186, 230, 253, ${intensity * 0.9})`);
       } else if (item.type === 'coffee_machine') {
@@ -1738,6 +1951,7 @@ function renderDiorama25D(
     deskOccupied: Map<string, boolean>;
     furnitureById: Map<string, FurnitureItem>;
     seatedChairIds: Set<string>;
+    floorEntry: FloorSurfaceCacheEntry;
   }
 ): void {
   const {
@@ -1761,6 +1975,7 @@ function renderDiorama25D(
     deskOccupied,
     furnitureById,
     seatedChairIds,
+    floorEntry,
   } = input;
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1768,7 +1983,7 @@ function renderDiorama25D(
 
   const worldW = layout.width * TILE_SIZE;
   const worldH = layout.height * TILE_SIZE;
-  const floorSurface = getCachedFloorSurface(layout, deskCustomizations);
+  const floorSurface = floorEntry.surface;
 
   const slabDepth = 12;
   for (let s = slabDepth; s >= 1; s -= 2) {
@@ -1777,8 +1992,13 @@ function renderDiorama25D(
     ctx.translate(Math.round(p.sx), Math.round(p.sy));
     ctx.scale(zoom, zoom * camera.squash);
     ctx.rotate(camera.yaw);
-    ctx.fillStyle = s > 6 ? '#1b2130' : '#2b3448';
-    ctx.fillRect(-worldW / 2, -worldH / 2, worldW, worldH);
+    if (floorEntry.hasVoid && floorEntry.slabDark && floorEntry.slabLight) {
+      const slabImg = s > 6 ? floorEntry.slabDark : floorEntry.slabLight;
+      ctx.drawImage(slabImg as CanvasImageSource, -worldW / 2, -worldH / 2);
+    } else {
+      ctx.fillStyle = s > 6 ? '#1b2130' : '#2b3448';
+      ctx.fillRect(-worldW / 2, -worldH / 2, worldW, worldH);
+    }
     ctx.restore();
   }
 
@@ -1880,14 +2100,19 @@ function renderDiorama25D(
         tile === 'wall_front' || tile === 'window'
           ? ty * TILE_SIZE + 12
           : ty * TILE_SIZE + TILE_SIZE / 2;
-      const isBackWall = ty <= 1 && (tile === 'wall_top' || tile === 'wall_front' || tile === 'window');
+      const isBackWall =
+        ty <= 1 &&
+        (tile === 'wall_top' ||
+          tile === 'wall_front' ||
+          tile === 'window' ||
+          tile === 'wall_arcade');
       stackItems.push({
         depth: floorDepth(wx, wy),
         subLayer: 1,
         draw: () =>
           drawSpriteStack(ctx, st, wx, wy, 0, 0, camera, width, height, {
             maxZ: isBackWall ? backCutMaxZ : undefined,
-            shadow: tile !== 'wall_top',
+            shadow: tile !== 'wall_top' && tile !== 'wall_arcade',
           }),
       });
 
@@ -2110,8 +2335,13 @@ function renderDiorama25D(
 
   if (lighting === 'evening' || lighting === 'night') {
     ctx.save();
-    ctx.fillStyle =
-      lighting === 'evening' ? 'rgba(46, 24, 18, 0.22)' : 'rgba(10, 14, 34, 0.52)';
+    ctx.fillStyle = floorEntry.hasVoid
+      ? lighting === 'evening'
+        ? 'rgba(46, 20, 14, 0.14)'
+        : 'rgba(8, 12, 30, 0.34)'
+      : lighting === 'evening'
+      ? 'rgba(46, 24, 18, 0.22)'
+      : 'rgba(10, 14, 34, 0.52)';
     ctx.fillRect(0, 0, width, height);
 
     ctx.globalCompositeOperation = 'lighter';
@@ -2125,6 +2355,26 @@ function renderDiorama25D(
       ctx.fillStyle = grad;
       ctx.fillRect(pos.sx - r, pos.sy - r, r * 2, r * 2);
     };
+
+    // Subtle neon ambient wash on exposed arcade walls (sparse for smooth FPS)
+    for (let ty = 0; ty < layout.height; ty++) {
+      const row = layout.tiles[ty];
+      if (!row) continue;
+      for (let tx = 0; tx < layout.width; tx++) {
+        if (row[tx] !== 'wall_arcade') continue;
+        if ((tx + ty) % 3 !== 0) continue;
+        const isExposed =
+          layout.tiles[ty + 1]?.[tx] !== 'wall_arcade' ||
+          layout.tiles[ty]?.[tx + 1] !== 'wall_arcade' ||
+          layout.tiles[ty]?.[tx - 1] !== 'wall_arcade';
+        if (!isExposed) continue;
+        const col =
+          (tx + ty) % 2 === 0
+            ? `rgba(34, 211, 238, ${intensity * 0.4})`
+            : `rgba(232, 121, 249, ${intensity * 0.4})`;
+        drawGlow3D(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 22, 48, col);
+      }
+    }
 
     for (const item of layout.furniture) {
       if (item.type === 'desk_slot') {
@@ -2169,6 +2419,55 @@ function renderDiorama25D(
           24,
           jukeboxPlaying ? 56 : 36,
           `rgba(244, 114, 182, ${intensity * 1.1})`
+        );
+      } else if (item.type === 'arcade_cabinet') {
+        const v = item.meta?.variant ?? 'cyber';
+        const rgb =
+          v === 'retro'
+            ? '251, 146, 60'
+            : v === 'synth'
+            ? '34, 211, 238'
+            : v === 'emerald'
+            ? '74, 222, 128'
+            : '232, 121, 249';
+        drawGlow3D(
+          item.x * TILE_SIZE + 16,
+          item.y * TILE_SIZE + 16,
+          26,
+          58,
+          `rgba(${rgb}, ${intensity * 1.35})`
+        );
+      } else if (item.type === 'elevator') {
+        drawGlow3D(
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h / 2) * TILE_SIZE,
+          36,
+          52,
+          `rgba(56, 189, 248, ${intensity * 0.95})`
+        );
+      } else if (item.type === 'stairs_up') {
+        drawGlow3D(
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h / 2) * TILE_SIZE,
+          14,
+          44,
+          `rgba(250, 204, 21, ${intensity * 0.55})`
+        );
+      } else if (item.type === 'stairs_down') {
+        drawGlow3D(
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h / 2) * TILE_SIZE,
+          8,
+          44,
+          `rgba(56, 189, 248, ${intensity * 0.55})`
+        );
+      } else if (item.type === 'patio_umbrella') {
+        drawGlow3D(
+          (item.x + item.w / 2) * TILE_SIZE,
+          (item.y + item.h / 2) * TILE_SIZE,
+          22,
+          56,
+          `rgba(251, 191, 36, ${intensity * 0.55})`
         );
       } else if (item.type === 'vending_machine') {
         drawGlow3D(

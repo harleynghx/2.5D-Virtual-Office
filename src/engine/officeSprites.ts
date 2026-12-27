@@ -114,6 +114,213 @@ function buildTiles(): Record<TileType, SpriteSurface> {
       ctx.fillRect(0, 31, 32, 1);
     }),
 
+    floor_rooftop_deck: makeTile((ctx) => {
+      // Warm cedar rooftop deck planks
+      ctx.fillStyle = '#976139';
+      ctx.fillRect(0, 0, 32, 32);
+      const planks = [
+        { y: 0, col: '#a86f44', hi: '#bb8256' },
+        { y: 8, col: '#b37a4e', hi: '#c58c60' },
+        { y: 16, col: '#9e673e', hi: '#b1794e' },
+        { y: 24, col: '#aa7247', hi: '#bc8459' },
+      ];
+      for (const p of planks) {
+        ctx.fillStyle = p.col;
+        ctx.fillRect(0, p.y, 32, 7);
+        ctx.fillStyle = p.hi;
+        ctx.fillRect(0, p.y, 32, 1);
+        // Recessed drainage groove
+        ctx.fillStyle = '#6c4223';
+        ctx.fillRect(0, p.y + 7, 32, 1);
+      }
+      // Staggered plank butt seams + tiny nail dots
+      const seams = [
+        [6, 0],
+        [21, 8],
+        [12, 16],
+        [27, 24],
+      ];
+      for (const [sx, sy] of seams) {
+        ctx.fillStyle = '#6c4223';
+        ctx.fillRect(sx, sy, 1, 7);
+        ctx.fillStyle = '#5c371c';
+        ctx.fillRect(sx - 2, sy + 2, 1, 1);
+        ctx.fillRect(sx - 2, sy + 5, 1, 1);
+        ctx.fillRect(sx + 2, sy + 2, 1, 1);
+        ctx.fillRect(sx + 2, sy + 5, 1, 1);
+      }
+    }),
+
+    floor_rooftop_turf: makeTile((ctx) => {
+      // Mowed rooftop garden turf with subtle directional stripes & blades
+      ctx.fillStyle = '#4a8844';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#55964e';
+      ctx.fillRect(0, 0, 16, 32);
+      ctx.fillStyle = '#66aa5b';
+      const tuftsLight = [
+        [2, 3], [9, 6], [13, 14], [4, 21], [11, 27],
+        [19, 4], [26, 9], [22, 18], [29, 25], [17, 28],
+      ];
+      for (const [gx, gy] of tuftsLight) {
+        ctx.fillRect(gx, gy, 2, 1);
+        ctx.fillRect(gx, gy - 1, 1, 1);
+      }
+      ctx.fillStyle = '#3b6f36';
+      const tuftsDark = [
+        [6, 11], [1, 17], [12, 23], [24, 2], [18, 13], [28, 19], [21, 29],
+      ];
+      for (const [gx, gy] of tuftsDark) {
+        ctx.fillRect(gx, gy, 2, 1);
+      }
+    }),
+
+    floor_rooftop_concrete: makeTile((ctx) => {
+      // Clean architectural light-slate stone paver slabs
+      ctx.fillStyle = '#8b95a3';
+      ctx.fillRect(0, 0, 32, 32);
+      const slabs = [
+        { x: 1, y: 1, w: 14, h: 14, c: '#b7c0ca' },
+        { x: 17, y: 1, w: 14, h: 14, c: '#adb6c1' },
+        { x: 1, y: 17, w: 14, h: 14, c: '#afb8c3' },
+        { x: 17, y: 17, w: 14, h: 14, c: '#bac2cc' },
+      ];
+      for (const s of slabs) {
+        ctx.fillStyle = s.c;
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.fillStyle = '#cad2db';
+        ctx.fillRect(s.x, s.y, s.w, 1);
+        ctx.fillRect(s.x, s.y, 1, s.h);
+        ctx.fillStyle = '#9aa3b0';
+        ctx.fillRect(s.x, s.y + s.h - 1, s.w, 1);
+      }
+      // Subtle mineral fleck
+      ctx.fillStyle = '#9ea7b4';
+      ctx.fillRect(5, 6, 2, 1);
+      ctx.fillRect(23, 9, 1, 2);
+      ctx.fillRect(9, 24, 2, 1);
+      ctx.fillRect(24, 22, 2, 1);
+    }),
+
+    floor_arcade: makeTile((ctx) => {
+      // Deep midnight-indigo retro arcade carpet with subtle synthwave pixel confetti
+      ctx.fillStyle = '#171b33';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#1e2442';
+      for (let y = 0; y < 32; y += 8) {
+        ctx.fillRect(0, y, 32, 1);
+        ctx.fillRect(y, 0, 1, 32);
+      }
+      ctx.fillStyle = '#252c52';
+      ctx.fillRect(4, 4, 2, 2);
+      ctx.fillRect(20, 4, 2, 2);
+      ctx.fillRect(12, 20, 2, 2);
+      ctx.fillRect(28, 20, 2, 2);
+      // Sparse crisp arcade carpet specks
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(6, 12, 2, 1);
+      ctx.fillRect(25, 27, 1, 2);
+      ctx.fillStyle = '#e879f9';
+      ctx.fillRect(22, 6, 2, 1);
+      ctx.fillRect(11, 26, 2, 1);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(15, 14, 1, 1);
+      ctx.fillRect(27, 15, 1, 1);
+    }),
+
+    floor_void: makeTile(() => {
+      // Fully transparent so renderer draws lighting-aware sky/sunset/stars backdrop
+    }),
+
+    railing: makeTile((ctx) => {
+      // Transparent background — glass & brushed aluminum horizontal balustrade
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+      ctx.fillRect(0, 25, 32, 3);
+      // Bottom curb rail
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 22, 32, 3);
+      // Tinted translucent glass pane
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.42)';
+      ctx.fillRect(0, 10, 32, 12);
+      // Specular glass sheen
+      ctx.fillStyle = 'rgba(240, 249, 255, 0.65)';
+      ctx.fillRect(5, 12, 3, 2);
+      ctx.fillRect(4, 14, 3, 2);
+      ctx.fillRect(22, 13, 2, 2);
+      ctx.fillRect(21, 15, 2, 2);
+      // Sleek aluminum vertical posts
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(0, 8, 2, 17);
+      ctx.fillRect(15, 8, 2, 17);
+      ctx.fillRect(30, 8, 2, 17);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(0, 8, 1, 16);
+      ctx.fillRect(15, 8, 1, 16);
+      ctx.fillRect(30, 8, 1, 16);
+      // Top brushed handrail
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(0, 7, 32, 3);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(0, 7, 32, 1);
+    }),
+
+    railing_v: makeTile((ctx) => {
+      // Transparent background — glass & brushed aluminum vertical balustrade
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+      ctx.fillRect(21, 0, 3, 32);
+      // Outer glass body
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(12, 0, 9, 32);
+      ctx.clearRect(13, 0, 7, 32);
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.42)';
+      ctx.fillRect(13, 0, 7, 32);
+      // Specular glass sheen streaks
+      ctx.fillStyle = 'rgba(240, 249, 255, 0.62)';
+      ctx.fillRect(14, 5, 2, 3);
+      ctx.fillRect(15, 8, 2, 2);
+      ctx.fillRect(14, 21, 2, 3);
+      ctx.fillRect(15, 24, 2, 2);
+      // Steel posts
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(11, 0, 10, 2);
+      ctx.fillRect(11, 15, 10, 2);
+      ctx.fillRect(11, 30, 10, 2);
+      // Top rail edge
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(11, 0, 3, 32);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(11, 0, 1, 32);
+    }),
+
+    wall_arcade: makeTile((ctx) => {
+      ctx.fillStyle = '#130f26';
+      ctx.fillRect(0, 0, 32, 32);
+      // Upper indigo acoustic wall panel
+      ctx.fillStyle = '#221a45';
+      ctx.fillRect(0, 0, 32, 20);
+      ctx.fillStyle = '#2d225c';
+      ctx.fillRect(2, 2, 28, 12);
+      // Top cyan neon accent bar
+      ctx.fillStyle = '#0891b2';
+      ctx.fillRect(0, 5, 32, 3);
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(0, 6, 32, 1);
+      // Mid magenta neon trim strip
+      ctx.fillStyle = '#a21caf';
+      ctx.fillRect(0, 18, 32, 3);
+      ctx.fillStyle = '#f0abfc';
+      ctx.fillRect(0, 19, 32, 1);
+      // Recessed dark lower panel
+      ctx.fillStyle = '#191333';
+      ctx.fillRect(0, 21, 32, 8);
+      ctx.fillStyle = '#261d4a';
+      ctx.fillRect(3, 23, 11, 4);
+      ctx.fillRect(18, 23, 11, 4);
+      // Baseboard
+      ctx.fillStyle = '#0c091a';
+      ctx.fillRect(0, 29, 32, 3);
+    }),
+
     wall_top: makeTile((ctx) => {
       ctx.fillStyle = '#1b2230';
       ctx.fillRect(0, 0, 32, 32);
@@ -1491,6 +1698,383 @@ function buildFurniture(): Record<string, SpriteSurface> {
     ctx.ellipse(cx, topCy - 0.8, topRx - 1.2, topRy - 1.2, 0, Math.PI, Math.PI * 2);
     ctx.stroke();
 
+    return s;
+  })();
+
+  // Elevator (64x50, w=2, h=1, topOffset=-18)
+  map.elevator = (() => {
+    const s = createSurface(64, 50);
+    const ctx = get2DContext(s);
+    // Floor shadow & metallic sill threshold
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(2, 46, 60, 4);
+    // Outer brushed steel frame
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(2, 2, 60, 45);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(4, 4, 56, 41);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(4, 4, 56, 2);
+    // Transom LED indicator header
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(10, 6, 44, 8);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(14, 9, 6, 2);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(28, 8, 8, 4);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(30, 9, 4, 2);
+    ctx.fillStyle = '#38bdf8';
+    // Up chevron on left indicator
+    ctx.fillRect(16, 8, 2, 1);
+    // Down chevron on right indicator
+    ctx.fillStyle = '#f472b6';
+    ctx.fillRect(44, 9, 6, 2);
+    ctx.fillRect(46, 11, 2, 1);
+    // Twin sliding brushed stainless steel doors
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(9, 16, 40, 29);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(10, 17, 18, 27);
+    ctx.fillRect(30, 17, 18, 27);
+    // Specular vertical brushed sheen
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(12, 18, 4, 25);
+    ctx.fillRect(32, 18, 4, 25);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(13, 18, 1, 25);
+    ctx.fillRect(33, 18, 1, 25);
+    // Center seam
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(28, 16, 2, 29);
+    // Side call button panel
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(51, 23, 7, 12);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(53, 25, 3, 3);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(53, 30, 3, 3);
+    // Threshold plate
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(7, 45, 44, 2);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(7, 47, 44, 1);
+    return s;
+  })();
+
+  // Stairs Up (64x64, w=2, h=2, topOffset=0)
+  map.stairs_up = (() => {
+    const s = createSurface(64, 64);
+    const ctx = get2DContext(s);
+    // Outer stairwell shadow/frame
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(2, 4, 60, 58);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(2, 2, 60, 60);
+    // 7 ascending warm oak/slate treads toward north
+    const stepColors = [
+      '#785234',
+      '#875d3c',
+      '#966844',
+      '#a5744e',
+      '#b48058',
+      '#c38d64',
+      '#d19b72',
+    ];
+    for (let i = 0; i < 7; i++) {
+      const y = 52 - i * 8;
+      // Dark riser
+      ctx.fillStyle = '#3f2818';
+      ctx.fillRect(8, y + 6, 48, 2);
+      // Warm tread
+      ctx.fillStyle = stepColors[i];
+      ctx.fillRect(8, y, 48, 6);
+      // Crisp front nosing highlight
+      ctx.fillStyle = '#e5bc96';
+      ctx.fillRect(8, y + 5, 48, 1);
+    }
+    // Steel side stringers & handrails
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(3, 2, 5, 60);
+    ctx.fillRect(56, 2, 5, 60);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(4, 3, 2, 58);
+    ctx.fillRect(58, 3, 2, 58);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(4, 3, 1, 58);
+    ctx.fillRect(58, 3, 1, 58);
+    // Glowing subtle emerald/amber upward chevrons
+    ctx.fillStyle = '#fde047';
+    const drawUpChevron = (cy: number) => {
+      ctx.fillRect(31, cy, 2, 2);
+      ctx.fillRect(29, cy + 2, 2, 2);
+      ctx.fillRect(33, cy + 2, 2, 2);
+      ctx.fillRect(27, cy + 4, 2, 2);
+      ctx.fillRect(35, cy + 4, 2, 2);
+    };
+    drawUpChevron(24);
+    drawUpChevron(36);
+    return s;
+  })();
+
+  // Stairs Down (64x64, w=2, h=2, topOffset=0)
+  map.stairs_down = (() => {
+    const s = createSurface(64, 64);
+    const ctx = get2DContext(s);
+    // Recessed concrete rim framing stairwell opening
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(2, 2, 60, 60);
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(7, 4, 50, 56);
+    // Descending slate treads fading deeper into shadow toward north
+    const stepColors = [
+      '#64748b',
+      '#516075',
+      '#404d61',
+      '#313c4e',
+      '#242d3d',
+      '#18202c',
+      '#0e141f',
+    ];
+    for (let i = 0; i < 7; i++) {
+      const y = 52 - i * 8;
+      ctx.fillStyle = stepColors[i];
+      ctx.fillRect(8, y, 48, 6);
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(8, y + 6, 48, 2);
+      if (i < 4) {
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.35)';
+        ctx.fillRect(8, y, 48, 1);
+      }
+    }
+    // Side walls & handrails
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(3, 2, 5, 60);
+    ctx.fillRect(56, 2, 5, 60);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(4, 3, 2, 58);
+    ctx.fillRect(58, 3, 2, 58);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(4, 3, 1, 58);
+    ctx.fillRect(58, 3, 1, 58);
+    // Bottom entry rim
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(3, 59, 58, 3);
+    // Crisp sky-blue downward chevrons
+    ctx.fillStyle = '#38bdf8';
+    const drawDownChevron = (cy: number) => {
+      ctx.fillRect(27, cy, 2, 2);
+      ctx.fillRect(35, cy, 2, 2);
+      ctx.fillRect(29, cy + 2, 2, 2);
+      ctx.fillRect(33, cy + 2, 2, 2);
+      ctx.fillRect(31, cy + 4, 2, 2);
+    };
+    drawDownChevron(34);
+    drawDownChevron(46);
+    return s;
+  })();
+
+  // Arcade Cabinet (32x50, w=1, h=1, topOffset=-18)
+  map.arcade_cabinet = (() => {
+    const s = createSurface(32, 50);
+    const ctx = get2DContext(s);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+    ctx.fillRect(4, 45, 24, 5);
+    // Cabinet outer shell + vibrant magenta/cyan side T-molding
+    ctx.fillStyle = '#1e1b4b';
+    ctx.fillRect(4, 2, 24, 45);
+    ctx.fillStyle = '#e879f9';
+    ctx.fillRect(4, 2, 2, 44);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(26, 2, 2, 44);
+    // Glowing backlit marquee header
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(6, 4, 20, 7);
+    ctx.fillStyle = '#f472b6';
+    ctx.fillRect(7, 5, 18, 5);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(9, 6, 4, 3);
+    ctx.fillRect(15, 6, 3, 3);
+    ctx.fillRect(20, 6, 3, 3);
+    // CRT screen recess with retro space game art
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(6, 12, 20, 15);
+    ctx.fillStyle = '#090d1f';
+    ctx.fillRect(8, 14, 16, 11);
+    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(10, 16, 3, 2);
+    ctx.fillRect(15, 16, 3, 2);
+    ctx.fillRect(20, 16, 2, 2);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(14, 21, 4, 2);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(15, 19, 2, 2);
+    // Slanted control deck with joystick + buttons
+    ctx.fillStyle = '#312e81';
+    ctx.fillRect(4, 27, 24, 7);
+    ctx.fillStyle = '#4338ca';
+    ctx.fillRect(6, 28, 20, 4);
+    // Joystick ball
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(10, 27, 2, 4);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(9, 25, 4, 3);
+    // Arcade buttons
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(17, 29, 2, 2);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(20, 28, 2, 2);
+    ctx.fillStyle = '#f472b6';
+    ctx.fillRect(22, 30, 2, 2);
+    // Lower front panel & glowing coin slots
+    ctx.fillStyle = '#17153b';
+    ctx.fillRect(6, 34, 20, 12);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(11, 36, 10, 8);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(13, 38, 2, 3);
+    ctx.fillRect(17, 38, 2, 3);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(5, 45, 22, 2);
+    return s;
+  })();
+
+  // Patio Umbrella with round teak table (64x78, w=2, h=2, topOffset=-14)
+  map.patio_umbrella = (() => {
+    const s = createSurface(64, 78);
+    const ctx = get2DContext(s);
+    const cx = 32;
+    // Wide ground shadow beneath canopy
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(cx, 59, 27, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Iron stand & pole
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(cx - 5, 58, 10, 4);
+    ctx.fillRect(cx - 2, 36, 4, 24);
+    // Round teak table edge & surface tucked under umbrella
+    ctx.fillStyle = '#6b4226';
+    ctx.beginPath();
+    ctx.ellipse(cx, 50, 17, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#a4714a';
+    ctx.beginPath();
+    ctx.ellipse(cx, 48, 17, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c48f62';
+    ctx.fillRect(cx - 12, 46, 24, 1);
+    ctx.fillRect(cx - 14, 49, 28, 1);
+    // Lower canopy shade band
+    const canopyCy = 26;
+    const rx = 29;
+    const ry = 18;
+    // Alternating coastal terracotta & warm cream scalloped wedges
+    const wedges = 8;
+    for (let i = 0; i < wedges; i++) {
+      const a0 = (i / wedges) * Math.PI * 2 - Math.PI / 2;
+      const a1 = ((i + 1) / wedges) * Math.PI * 2 - Math.PI / 2;
+      const isTerracotta = i % 2 === 0;
+      ctx.beginPath();
+      ctx.moveTo(cx, canopyCy - 11);
+      ctx.ellipse(cx, canopyCy + 2, rx, ry, 0, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = isTerracotta ? '#c2410c' : '#d6d0be';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(cx, canopyCy - 12);
+      ctx.ellipse(cx, canopyCy, rx, ry, 0, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = isTerracotta ? '#ea580c' : '#f8f4e8';
+      ctx.fill();
+
+      // Subtle ridge seam
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, canopyCy - 12);
+      ctx.lineTo(cx + Math.cos(a0) * rx, canopyCy + Math.sin(a0) * ry);
+      ctx.stroke();
+    }
+    // Warm sunlit upper ring highlight
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 4, canopyCy - 6, 12, 6, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    // Brass finial cap
+    ctx.fillStyle = '#92400e';
+    ctx.beginPath();
+    ctx.arc(cx, canopyCy - 12, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(cx - 0.5, canopyCy - 12.5, 2, 0, Math.PI * 2);
+    ctx.fill();
+    return s;
+  })();
+
+  // Planter Box (64x42, w=2, h=1, topOffset=-10)
+  map.planter_box = (() => {
+    const s = createSurface(64, 42);
+    const ctx = get2DContext(s);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+    ctx.fillRect(4, 36, 56, 5);
+    // Cedar trough planter body
+    ctx.fillStyle = '#5c3419';
+    ctx.fillRect(4, 18, 56, 19);
+    ctx.fillStyle = '#8b572a';
+    ctx.fillRect(6, 20, 52, 15);
+    // Horizontal cedar slat grooves
+    ctx.fillStyle = '#6c401d';
+    ctx.fillRect(6, 24, 52, 1);
+    ctx.fillRect(6, 29, 52, 1);
+    // Matte dark steel corner straps
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(4, 18, 3, 19);
+    ctx.fillRect(57, 18, 3, 19);
+    // Top rim & dark soil
+    ctx.fillStyle = '#a4714a';
+    ctx.fillRect(3, 16, 58, 3);
+    ctx.fillStyle = '#3b2c20';
+    ctx.fillRect(6, 15, 52, 3);
+    // Lush layered foliage hedge
+    const blobs: [number, number, number, number, string][] = [
+      [14, 13, 9, 7, '#14532d'],
+      [28, 12, 11, 8, '#14532d'],
+      [44, 13, 10, 7, '#14532d'],
+      [53, 14, 7, 6, '#14532d'],
+      [13, 11, 7, 5, '#15803d'],
+      [25, 9, 9, 6, '#22c55e'],
+      [39, 10, 8, 6, '#22c55e'],
+      [51, 12, 6, 5, '#15803d'],
+      [19, 10, 5, 4, '#4ade80'],
+      [34, 8, 6, 4, '#4ade80'],
+      [46, 10, 5, 4, '#4ade80'],
+    ];
+    for (const [bx, by, rx, ry, col] of blobs) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Cheerful rooftop flowers
+    const flowers: [number, number, string][] = [
+      [12, 10, '#fb7185'],
+      [22, 12, '#facc15'],
+      [30, 7, '#fef9ec'],
+      [38, 11, '#c084fc'],
+      [48, 9, '#fb7185'],
+      [54, 13, '#facc15'],
+    ];
+    for (const [fx, fy, col] of flowers) {
+      ctx.fillStyle = col;
+      ctx.fillRect(fx, fy, 3, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(fx + 1, fy + 1, 1, 1);
+    }
     return s;
   })();
 

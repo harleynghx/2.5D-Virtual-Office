@@ -75,6 +75,7 @@ export interface OfficeCanvasHandle {
 
 export interface OfficeCanvasProps {
   layout: OfficeLayout;
+  activeFloorId?: string;
   localUserId: string;
   localPresence: PresenceState;
   peers: Record<string, PresenceState>;
@@ -116,6 +117,7 @@ const INACTIVITY_MS = 7 * 60 * 1000;
 
 export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   layout,
+  activeFloorId = 'floor-1',
   localUserId,
   localPresence,
   peers,
@@ -159,6 +161,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
   const propsRef = useRef({
     layout: effectiveLayout,
+    activeFloorId,
     localUserId,
     localPresence,
     peers,
@@ -177,6 +180,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   });
   propsRef.current = {
     layout: effectiveLayout,
+    activeFloorId,
     localUserId,
     localPresence,
     peers,
@@ -265,6 +269,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const lastInputTimeRef = useRef(Date.now());
   const autoIdleSentRef = useRef(false);
   const cameraFollowRef = useRef(false);
+  const prevFloorIdRef = useRef<string>(activeFloorId);
 
   const spawnConfetti = (wx: number, wy: number) => {
     const colors = ['#facc15', '#f472b6', '#38bdf8', '#4ade80', '#fb923c'];
@@ -283,6 +288,62 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       });
     }
   };
+
+  useEffect(() => {
+    if (prevFloorIdRef.current === activeFloorId) return;
+    prevFloorIdRef.current = activeFloorId;
+
+    remoteSimsRef.current.clear();
+    lastKnownRemoteRef.current.clear();
+    pendingInteractRef.current = null;
+    walkMarkerRef.current = null;
+    hoveredItemRef.current = null;
+    draggedFurnitureRef.current = null;
+    particlesRef.current = [];
+    keysDownRef.current.clear();
+    lastVelVectorRef.current = { vx: 0, vy: 0 };
+
+    const me = localSimRef.current;
+    const maxX = Math.max(48, (effectiveLayout.width - 1.5) * TILE_SIZE);
+    const maxY = Math.max(80, (effectiveLayout.height - 1.5) * TILE_SIZE);
+    me.path = [];
+    me.vx = 0;
+    me.vy = 0;
+    me.isMoving = false;
+    me.sittingChairId = null;
+    me.targetX = null;
+    me.targetY = null;
+    me.x = Math.max(48, Math.min(maxX, localPresence.x));
+    me.y = Math.max(80, Math.min(maxY, localPresence.y));
+    me.dir = localPresence.dir;
+
+    lastSyncedPresenceRef.current = {
+      userId: localPresence.userId,
+      x: me.x,
+      y: me.y,
+      sittingChairId: null,
+    };
+
+    const container = containerRef.current;
+    if (container) {
+      cameraRef.current.baseScale = computeFitScale(
+        cameraRef.current,
+        effectiveLayout.width * TILE_SIZE,
+        effectiveLayout.height * TILE_SIZE,
+        container.clientWidth,
+        container.clientHeight
+      );
+    }
+    if (cameraRef.current.zoomIndex === 0) {
+      cameraFollowRef.current = false;
+      cameraRef.current.x = (effectiveLayout.width * TILE_SIZE) / 2;
+      cameraRef.current.y = (effectiveLayout.height * TILE_SIZE) / 2;
+    } else {
+      cameraFollowRef.current = true;
+      cameraRef.current.x = me.x;
+      cameraRef.current.y = me.y;
+    }
+  }, [activeFloorId, effectiveLayout, localPresence, cameraRef]);
 
   useEffect(() => {
     const me = localSimRef.current;
@@ -409,7 +470,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         lastKnownRemoteRef.current.delete(uid);
       }
     }
-  }, [peers, localUserId]);
+  }, [peers, localUserId, activeFloorId]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -491,6 +552,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       },
       applyRemoteWalk: (payload: WalkTargetPayload) => {
+        if ((payload.floorId ?? 'floor-1') !== propsRef.current.activeFloorId) return;
         let r = remoteSimsRef.current.get(payload.userId);
         if (!r) {
           if (!propsRef.current.peers[payload.userId]) return;
@@ -516,6 +578,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         );
       },
       applyRemoteVel: (payload: VelocityPayload) => {
+        if ((payload.floorId ?? 'floor-1') !== propsRef.current.activeFloorId) return;
         let r = remoteSimsRef.current.get(payload.userId);
         if (!r) {
           if (!propsRef.current.peers[payload.userId]) return;
@@ -611,6 +674,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           sittingChairId: null,
           status: me.status,
           customStatus: me.customStatus,
+          floorId: propsRef.current.activeFloorId,
         });
         callbacksRef.current.onBroadcastVel({
           userId: propsRef.current.localUserId,
@@ -621,6 +685,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           dir: 'down',
           sittingChairId: null,
           seq: ++velSeqRef.current,
+          floorId: propsRef.current.activeFloorId,
         });
         callbacksRef.current.onSyncLocalState({
           x: wx,
@@ -674,6 +739,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         dir: me.dir,
         sittingChairId: me.sittingChairId,
         seq: velSeqRef.current,
+        floorId: propsRef.current.activeFloorId,
       });
       callbacksRef.current.onSyncLocalState({
         x: me.x,
@@ -757,6 +823,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         dir,
         sittingChairId: me.sittingChairId,
         seq: velSeqRef.current,
+        floorId: propsRef.current.activeFloorId,
       });
       if (vx === 0 && vy === 0) {
         callbacksRef.current.onSyncLocalState({
@@ -907,6 +974,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         sittingChairId: me.sittingChairId,
         status: me.status,
         customStatus: me.customStatus,
+        floorId: propsRef.current.activeFloorId,
       });
     };
     window.addEventListener('pagehide', persistSpot);
@@ -940,6 +1008,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         dir: me.dir,
         sittingChairId: item.id,
         seq: velSeqRef.current,
+        floorId: propsRef.current.activeFloorId,
       });
       callbacksRef.current.onSyncLocalState({
         x: me.x,
@@ -1175,6 +1244,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
               dir: clickedPlayer.dir,
               sittingChairId: clickedPlayer.sittingChairId,
               activeEmote: clickedPlayer.activeEmote,
+              floorId: propsRef.current.activeFloorId,
               lastSeen: Date.now(),
             };
           callbacksRef.current.onChallengePlayer(peer);
@@ -1208,6 +1278,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
             fromY: me.y,
             toTileX: goalTx,
             toTileY: goalTy,
+            floorId: propsRef.current.activeFloorId,
             sentAt: Date.now(),
           });
         }
@@ -1236,6 +1307,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
               fromY: me.y,
               toTileX: adj.x,
               toTileY: adj.y,
+              floorId: propsRef.current.activeFloorId,
               sentAt: Date.now(),
             });
           }
@@ -1256,6 +1328,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           fromY: me.y,
           toTileX: tx,
           toTileY: ty,
+          floorId: propsRef.current.activeFloorId,
           sentAt: Date.now(),
         });
       }
@@ -1402,6 +1475,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           dir: me.dir,
           sittingChairId: me.sittingChairId,
           seq: velSeqRef.current,
+          floorId: propsRef.current.activeFloorId,
         });
       }
 
@@ -1519,6 +1593,14 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
                 ? lampStates[nearest.id] === false
                   ? 'Lamp On'
                   : 'Lamp Off'
+                : nearest.type === 'elevator'
+                ? 'Elevator'
+                : nearest.type === 'stairs_up'
+                ? 'Go Upstairs'
+                : nearest.type === 'stairs_down'
+                ? 'Go Downstairs'
+                : nearest.type === 'arcade_cabinet'
+                ? 'Arcade'
                 : FURNITURE_SPECS[nearest.type]?.label ?? 'Interact',
           }
         : null;

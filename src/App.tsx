@@ -3,6 +3,7 @@ import { soundEngine } from './audio/soundEngine';
 import { createBackend, isSupabaseConfigured } from './backend/createBackend';
 import { BottomToolbar } from './components/BottomToolbar';
 import type { DuelArenaHandle, DuelParticipant } from './components/DuelArena';
+import { ElevatorModal, FloorSwitcher } from './components/FloorSwitcher';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { RightSidebar } from './components/RightSidebar';
 import { CURRENT_VERSION } from './data/changelog';
@@ -13,6 +14,15 @@ import {
   type ViewMode,
 } from './engine/camera';
 import { getWeaponForAvatar } from './engine/combat';
+import {
+  DEFAULT_FLOOR_ID,
+  findDeskFloorId,
+  findFloorArrivalSpot,
+  getFloorAsLayout,
+  getFloorShortLabel,
+  getLayoutFloors,
+  replaceFloorInLayout,
+} from './engine/floorUtils';
 import { ensureDeskChairs } from './engine/mapEditorUtils';
 import {
   loadSavedLocalSpot,
@@ -109,6 +119,26 @@ export const App: React.FC = () => {
   const [snapshotLoaded, setSnapshotLoaded] = useState(false);
 
   const [layout, setLayout] = useState<OfficeLayout>(() => createDefaultOfficeLayout());
+  const [activeFloorId, setActiveFloorId] = useState<string>(DEFAULT_FLOOR_ID);
+  const activeFloorIdRef = useRef<string>(DEFAULT_FLOOR_ID);
+  activeFloorIdRef.current = activeFloorId;
+  const floorVelSeqRef = useRef(0);
+  const [floorTransitionBanner, setFloorTransitionBanner] = useState<{
+    shortLabel: string;
+    name: string;
+  } | null>(null);
+  const floorBannerTimerRef = useRef<number | null>(null);
+
+  const floors = useMemo(() => getLayoutFloors(layout), [layout]);
+  const activeFloor = useMemo(
+    () => floors.find((f) => f.id === activeFloorId) ?? floors[0],
+    [floors, activeFloorId]
+  );
+  const activeFloorLayout = useMemo(
+    () => getFloorAsLayout(layout, activeFloor.id),
+    [layout, activeFloor.id]
+  );
+
   const [peers, setPeers] = useState<Record<string, PresenceState>>({});
   const [deskAssignments, setDeskAssignments] = useState<DeskAssignment[]>([]);
   const [deskCustomizations, setDeskCustomizations] = useState<
@@ -146,6 +176,7 @@ export const App: React.FC = () => {
   const [showDartboard, setShowDartboard] = useState(false);
   const [showRoleManager, setShowRoleManager] = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
+  const [showElevatorModal, setShowElevatorModal] = useState(false);
   const [hasUnseenChangelog, setHasUnseenChangelog] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('vo:seen_version') !== CURRENT_VERSION;
@@ -214,6 +245,26 @@ export const App: React.FC = () => {
     const id = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(id);
   }, [toast]);
+
+  useEffect(() => {
+    return () => {
+      if (floorBannerTimerRef.current !== null) {
+        window.clearTimeout(floorBannerTimerRef.current);
+        floorBannerTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const showFloorBanner = useCallback((shortLabel: string, name: string) => {
+    if (floorBannerTimerRef.current !== null) {
+      window.clearTimeout(floorBannerTimerRef.current);
+    }
+    setFloorTransitionBanner({ shortLabel, name });
+    floorBannerTimerRef.current = window.setTimeout(() => {
+      floorBannerTimerRef.current = null;
+      setFloorTransitionBanner(null);
+    }, 900);
+  }, []);
 
   // Preload DuelArena chunk before a duel starts so mount is instant with zero dropped packets
   useEffect(() => {
@@ -306,19 +357,40 @@ export const App: React.FC = () => {
 
   const clampLocalPlayerToLayout = useCallback(
     (nextLayout: OfficeLayout, fitCamera = true) => {
+      const nextFloors = getLayoutFloors(nextLayout);
+      const currentFloorId = activeFloorIdRef.current;
+      const targetFloor =
+        nextFloors.find((f) => f.id === currentFloorId) ??
+        nextFloors.find((f) => f.id === DEFAULT_FLOOR_ID) ??
+        nextFloors[0];
+      const floorSwitched = targetFloor.id !== currentFloorId;
+      if (floorSwitched) {
+        activeFloorIdRef.current = targetFloor.id;
+        setActiveFloorId(targetFloor.id);
+      }
+      const floorLayout = getFloorAsLayout(nextLayout, targetFloor.id);
       const prev = localPresenceRef.current;
       if (prev) {
-        const maxX = Math.max(48, (nextLayout.width - 1.5) * 32);
-        const maxY = Math.max(80, (nextLayout.height - 1.5) * 32);
-        const nx = Math.max(48, Math.min(maxX, prev.x));
-        const ny = Math.max(80, Math.min(maxY, prev.y));
-        const effective = ensureDeskChairs(nextLayout);
+        const maxX = Math.max(48, (floorLayout.width - 1.5) * 32);
+        const maxY = Math.max(80, (floorLayout.height - 1.5) * 32);
+        const fallbackSpawn = floorSwitched ? findFloorArrivalSpot(targetFloor, 'elevator') : null;
+        const nx = Math.max(48, Math.min(maxX, fallbackSpawn?.x ?? prev.x));
+        const ny = Math.max(80, Math.min(maxY, fallbackSpawn?.y ?? prev.y));
+        const effective = ensureDeskChairs(floorLayout);
         const chairStillExists =
-          !prev.sittingChairId ||
-          effective.furniture.some((f) => f.type === 'chair' && f.id === prev.sittingChairId);
-        if (nx !== prev.x || ny !== prev.y || !chairStillExists) {
+          !floorSwitched &&
+          (!prev.sittingChairId ||
+            effective.furniture.some((f) => f.type === 'chair' && f.id === prev.sittingChairId));
+        if (
+          floorSwitched ||
+          prev.floorId !== targetFloor.id ||
+          nx !== prev.x ||
+          ny !== prev.y ||
+          !chairStillExists
+        ) {
           const updated: PresenceState = {
             ...prev,
+            floorId: targetFloor.id,
             x: nx,
             y: ny,
             sittingChairId: chairStillExists ? prev.sittingChairId : null,
@@ -334,6 +406,7 @@ export const App: React.FC = () => {
             sittingChairId: updated.sittingChairId,
             status: updated.status,
             customStatus: updated.customStatus,
+            floorId: targetFloor.id,
           });
           backend.updatePresence(updated).catch(() => {});
         }
@@ -358,6 +431,9 @@ export const App: React.FC = () => {
     const defaultLayout = createDefaultOfficeLayout();
     const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
     const savedSpot = loadSavedLocalSpot(activeProfile.id, 96, 64);
+    const initialFloorId = savedSpot?.floorId ?? DEFAULT_FLOOR_ID;
+    activeFloorIdRef.current = initialFloorId;
+    setActiveFloorId(initialFloorId);
 
     const initialPresence: PresenceState = {
       userId: activeProfile.id,
@@ -373,6 +449,7 @@ export const App: React.FC = () => {
       dir: savedSpot?.dir ?? 'down',
       sittingChairId: savedSpot?.sittingChairId ?? null,
       activeEmote: null,
+      floorId: initialFloorId,
       hp: 100,
       maxHp: 100,
       isDead: false,
@@ -650,12 +727,21 @@ export const App: React.FC = () => {
       })
       .then((snap) => {
         if (cancelled) return;
-        const maxX = Math.max(48, (snap.layout.width - 1.5) * 32);
-        const maxY = Math.max(80, (snap.layout.height - 1.5) * 32);
+        const snapFloors = getLayoutFloors(snap.layout);
+        const restoredFloor =
+          (savedSpot?.floorId && snapFloors.find((f) => f.id === savedSpot.floorId)) ||
+          snapFloors.find((f) => f.id === DEFAULT_FLOOR_ID) ||
+          snapFloors[0];
+        const resolvedFloorId = restoredFloor.id;
+        const restoredFloorLayout = getFloorAsLayout(snap.layout, resolvedFloorId);
+        const maxX = Math.max(48, (restoredFloorLayout.width - 1.5) * 32);
+        const maxY = Math.max(80, (restoredFloorLayout.height - 1.5) * 32);
+        activeFloorIdRef.current = resolvedFloorId;
+        setActiveFloorId(resolvedFloorId);
         cameraRef.current = {
           ...loadInitialCameraState(
-            (snap.layout.width * 32) / 2,
-            (snap.layout.height * 32) / 2
+            (restoredFloorLayout.width * 32) / 2,
+            (restoredFloorLayout.height * 32) / 2
           ),
           zoomIndex: 0,
         };
@@ -669,24 +755,35 @@ export const App: React.FC = () => {
         setWhiteboardStickies(snap.whiteboardStickies);
         setDartScores(snap.dartScores);
 
-        const effectiveLayout = ensureDeskChairs(snap.layout);
-        const snapSpawnPos = tileCenterPx(snap.layout.spawn.x, snap.layout.spawn.y);
-        const desiredX = savedSpot ? initialPresence.x : snapSpawnPos.x;
-        const desiredY = savedSpot ? initialPresence.y : snapSpawnPos.y;
+        const effectiveLayout = ensureDeskChairs(restoredFloorLayout);
+        const snapSpawnPos = tileCenterPx(restoredFloorLayout.spawn.x, restoredFloorLayout.spawn.y);
+        const floorChangedFromSaved = Boolean(
+          savedSpot?.floorId && savedSpot.floorId !== resolvedFloorId
+        );
+        const desiredX = savedSpot && !floorChangedFromSaved ? initialPresence.x : snapSpawnPos.x;
+        const desiredY = savedSpot && !floorChangedFromSaved ? initialPresence.y : snapSpawnPos.y;
         const clampedX = Math.max(48, Math.min(maxX, desiredX));
         const clampedY = Math.max(80, Math.min(maxY, desiredY));
         const chairMissing = Boolean(
           initialPresence.sittingChairId &&
-            !effectiveLayout.furniture.some(
-              (f) => f.type === 'chair' && f.id === initialPresence.sittingChairId
-            )
+            (floorChangedFromSaved ||
+              !effectiveLayout.furniture.some(
+                (f) => f.type === 'chair' && f.id === initialPresence.sittingChairId
+              ))
         );
-        if (clampedX !== initialPresence.x || clampedY !== initialPresence.y || chairMissing) {
+        if (
+          floorChangedFromSaved ||
+          initialPresence.floorId !== resolvedFloorId ||
+          clampedX !== initialPresence.x ||
+          clampedY !== initialPresence.y ||
+          chairMissing
+        ) {
           if (chairMissing) canvasHandleRef.current?.standUpLocal();
           const curPresence = localPresenceRef.current;
           if (curPresence) {
             const next: PresenceState = {
               ...curPresence,
+              floorId: resolvedFloorId,
               x: clampedX,
               y: clampedY,
               sittingChairId: chairMissing ? null : curPresence.sittingChairId,
@@ -701,6 +798,7 @@ export const App: React.FC = () => {
               sittingChairId: next.sittingChairId,
               status: next.status,
               customStatus: next.customStatus,
+              floorId: resolvedFloorId,
             });
             backend.updatePresence(next).catch(() => {});
           }
@@ -722,7 +820,13 @@ export const App: React.FC = () => {
     (patch: Partial<PresenceState>) => {
       const prev = localPresenceRef.current;
       if (!prev) return;
-      const next: PresenceState = { ...prev, ...patch, lastSeen: Date.now() };
+      const nextFloorId = patch.floorId ?? prev.floorId ?? activeFloorIdRef.current;
+      const next: PresenceState = {
+        ...prev,
+        ...patch,
+        floorId: nextFloorId,
+        lastSeen: Date.now(),
+      };
       localPresenceRef.current = next;
       setLocalPresence(next);
       saveLocalSpot(next.userId, {
@@ -732,6 +836,7 @@ export const App: React.FC = () => {
         sittingChairId: next.sittingChairId,
         status: next.status,
         customStatus: next.customStatus,
+        floorId: nextFloorId,
       });
       backend.updatePresence(next).catch(() => {});
     },
@@ -809,6 +914,75 @@ export const App: React.FC = () => {
     [backend, giveHeldItem, handleTriggerEmote, profile, showToast, updateLocalPresence]
   );
 
+  const switchFloor = useCallback(
+    (
+      targetFloorId: string,
+      opts?: {
+        arrivalPrefer?: 'elevator' | 'stairs_down' | 'stairs_up';
+        targetPos?: { x: number; y: number };
+        sfx?: 'elevatorDing' | 'uiClick';
+      }
+    ) => {
+      const targetFloor = floors.find((f) => f.id === targetFloorId);
+      if (!targetFloor) return;
+      setShowElevatorModal(false);
+      if (targetFloor.id === activeFloorIdRef.current && !opts?.targetPos) return;
+
+      const sfx = opts?.sfx ?? 'elevatorDing';
+      soundEngine.playSfx(sfx);
+
+      const rawPos = opts?.targetPos ?? findFloorArrivalSpot(targetFloor, opts?.arrivalPrefer);
+      const maxX = Math.max(48, (targetFloor.width - 1.5) * 32);
+      const maxY = Math.max(80, (targetFloor.height - 1.5) * 32);
+      const x = Math.max(48, Math.min(maxX, rawPos.x));
+      const y = Math.max(80, Math.min(maxY, rawPos.y));
+
+      activeFloorIdRef.current = targetFloor.id;
+      setActiveFloorId(targetFloor.id);
+
+      const prev = localPresenceRef.current;
+      if (prev) {
+        const updated: PresenceState = {
+          ...prev,
+          floorId: targetFloor.id,
+          x,
+          y,
+          sittingChairId: null,
+          lastSeen: Date.now(),
+        };
+        localPresenceRef.current = updated;
+        setLocalPresence(updated);
+        saveLocalSpot(updated.userId, {
+          x: updated.x,
+          y: updated.y,
+          dir: updated.dir,
+          sittingChairId: null,
+          status: updated.status,
+          customStatus: updated.customStatus,
+          floorId: targetFloor.id,
+        });
+        backend.updatePresence(updated).catch(() => {});
+
+        const nextSeq = Math.max(++floorVelSeqRef.current, Date.now() * 10 + 5);
+        floorVelSeqRef.current = nextSeq;
+        backend.broadcastVelocity({
+          userId: updated.userId,
+          x: updated.x,
+          y: updated.y,
+          vx: 0,
+          vy: 0,
+          dir: updated.dir,
+          sittingChairId: null,
+          seq: nextSeq,
+          floorId: targetFloor.id,
+        });
+      }
+
+      showFloorBanner(targetFloor.shortLabel, targetFloor.name);
+    },
+    [backend, floors, showFloorBanner]
+  );
+
   const handleInteractFurniture = useCallback(
     (item: FurnitureItem) => {
       if (!profile) return;
@@ -867,6 +1041,36 @@ export const App: React.FC = () => {
           setShowDartboard(true);
           break;
         }
+        case 'elevator': {
+          soundEngine.playSfx('uiClick');
+          setShowElevatorModal(true);
+          break;
+        }
+        case 'stairs_up': {
+          const nextFloor = floors.find((f) => f.level > activeFloor.level);
+          if (nextFloor) {
+            switchFloor(nextFloor.id, { arrivalPrefer: 'stairs_down', sfx: 'uiClick' });
+          } else {
+            showToast('Already on the top floor');
+          }
+          break;
+        }
+        case 'stairs_down': {
+          let prevFloor = null;
+          for (const f of floors) {
+            if (f.level < activeFloor.level) prevFloor = f;
+          }
+          if (prevFloor) {
+            switchFloor(prevFloor.id, { arrivalPrefer: 'stairs_up', sfx: 'uiClick' });
+          } else {
+            showToast('Already on the ground floor');
+          }
+          break;
+        }
+        case 'arcade_cabinet': {
+          openPracticeArena();
+          break;
+        }
         case 'sofa': {
           soundEngine.playSfx('sit');
           updateLocalPresence({ status: 'break', customStatus: 'Chilling on sofa' });
@@ -890,17 +1094,28 @@ export const App: React.FC = () => {
         }
       }
     },
-    [giveHeldItem, profile, showToast, updateLocalPresence]
+    [
+      activeFloor.level,
+      floors,
+      giveHeldItem,
+      openPracticeArena,
+      profile,
+      showToast,
+      switchFloor,
+      updateLocalPresence,
+    ]
   );
 
   const myClaimedDesk = useMemo(() => {
     const assigned = deskAssignments.find((d) => d.userId === profile?.id) ?? null;
     if (!assigned) return null;
-    const existsInLayout = layout.furniture.some(
-      (f) => f.type === 'desk_slot' && f.id === assigned.deskId
-    );
-    return existsInLayout ? assigned : null;
-  }, [deskAssignments, layout.furniture, profile?.id]);
+    return findDeskFloorId(layout, assigned.deskId) ? assigned : null;
+  }, [deskAssignments, layout, profile?.id]);
+
+  const myDeskFloorId = useMemo(
+    () => (myClaimedDesk ? findDeskFloorId(layout, myClaimedDesk.deskId) : null),
+    [layout, myClaimedDesk]
+  );
 
   const peerList = useMemo(() => {
     const list = Object.values(peers);
@@ -909,6 +1124,91 @@ export const App: React.FC = () => {
     }
     return list.sort((a, b) => a.displayName.localeCompare(b.displayName));
   }, [localPresence, peers]);
+
+  const peersOnActiveFloor = useMemo(() => {
+    const filtered: Record<string, PresenceState> = {};
+    for (const [uid, peer] of Object.entries(peers)) {
+      if ((peer.floorId ?? DEFAULT_FLOOR_ID) === activeFloor.id) {
+        filtered[uid] = peer;
+      }
+    }
+    return filtered;
+  }, [peers, activeFloor.id]);
+
+  const floorCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const f of floors) counts[f.id] = 0;
+    const localId = localPresence?.userId;
+    if (localPresence) {
+      counts[activeFloor.id] = (counts[activeFloor.id] ?? 0) + 1;
+    }
+    for (const peer of Object.values(peers)) {
+      if (peer.userId === localId) continue;
+      const fid = peer.floorId ?? DEFAULT_FLOOR_ID;
+      counts[fid] = (counts[fid] ?? 0) + 1;
+    }
+    return counts;
+  }, [floors, localPresence, peers, activeFloor.id]);
+
+  const activeDeskItem = useMemo(() => {
+    if (!deskModalId) return undefined;
+    const onActive = activeFloorLayout.furniture.find(
+      (f) => f.type === 'desk_slot' && f.id === deskModalId
+    );
+    if (onActive) return onActive;
+    for (const floor of floors) {
+      const found = floor.furniture.find((f) => f.type === 'desk_slot' && f.id === deskModalId);
+      if (found) return found;
+    }
+    return undefined;
+  }, [activeFloorLayout.furniture, deskModalId, floors]);
+
+  const shortcutsDisabled = Boolean(
+    !profile ||
+      !snapshotLoaded ||
+      activeDuel ||
+      practiceDuel ||
+      adminEditMode ||
+      showAvatarModal ||
+      (deskModalId && activeDeskItem) ||
+      showWhiteboard ||
+      showJukebox ||
+      showPingPong ||
+      showDartboard ||
+      showRoleManager ||
+      showChangelog ||
+      showElevatorModal ||
+      challengeTarget ||
+      incomingDuel
+  );
+
+  // `[` / `]` floor switching shortcuts
+  useEffect(() => {
+    if (shortcutsDisabled || floors.length <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key !== '[' && e.key !== ']') return;
+      const idx = floors.findIndex((f) => f.id === activeFloor.id);
+      if (idx < 0) return;
+      const nextIdx = e.key === ']' ? idx + 1 : idx - 1;
+      const targetFloor = floors[nextIdx];
+      if (!targetFloor) return;
+      e.preventDefault();
+      switchFloor(targetFloor.id, { arrivalPrefer: 'elevator' });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeFloor.id, floors, shortcutsDisabled, switchFloor]);
 
   if (booting) {
     return (
@@ -968,10 +1268,6 @@ export const App: React.FC = () => {
     );
   }
 
-  const activeDeskItem = deskModalId
-    ? layout.furniture.find((f) => f.type === 'desk_slot' && f.id === deskModalId)
-    : undefined;
-
   const canvasPaused = Boolean(activeDuel || practiceDuel) || adminEditMode;
   const canvasInputDisabled = Boolean(
     activeDuel ||
@@ -985,6 +1281,7 @@ export const App: React.FC = () => {
       showDartboard ||
       showRoleManager ||
       showChangelog ||
+      showElevatorModal ||
       challengeTarget ||
       incomingDuel
   );
@@ -992,54 +1289,81 @@ export const App: React.FC = () => {
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0f121a] overflow-hidden">
       <div className="flex-1 flex min-h-0 relative">
-        <OfficeCanvas
-          layout={layout}
-          localUserId={profile.id}
-          localPresence={localPresence}
-          peers={peers}
-          deskAssignments={deskAssignments}
-          deskCustomizations={deskCustomizations}
-          floorLampStates={floorLampStates}
-          lighting={lighting}
-          jukeboxPlaying={jukeboxState.playing}
-          cameraRef={cameraRef}
-          zoomIndex={zoomIndex}
-          viewMode={viewMode}
-          onZoomChange={(nextIdx) => {
-            cameraRef.current.zoomIndex = nextIdx;
-            setZoomIndex(nextIdx);
-          }}
-          onViewModeChange={(nextMode) => setViewMode(nextMode)}
-          onBroadcastWalk={(payload) => backend.broadcastWalkTarget(payload)}
-          onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
-          onSyncLocalState={(patch) => updateLocalPresence(patch)}
-          onInteractFurniture={handleInteractFurniture}
-          onChallengePlayer={(peer) => {
-            if (!activeDuel && !outgoingDuel && peer.userId !== profile.id) {
-              setChallengeTarget(peer);
-              soundEngine.playSfx('uiClick');
-            }
-          }}
-          onStandFromChair={() => {
-            updateLocalPresence({ sittingChairId: null });
-          }}
-          onLocalEmoteTriggered={(emote) => {
-            backend.broadcastEmote({
-              userId: profile.id,
-              emote,
-              sentAt: Date.now(),
-            });
-          }}
-          adminEditMode={false}
-          adminTool={{ kind: 'move' }}
-          selectedFurnitureId={null}
-          snapPx={1}
-          catalogDragItem={null}
-          onAdminCanvasClick={() => {}}
-          handleRef={canvasHandleRef}
-          paused={canvasPaused}
-          inputDisabled={canvasInputDisabled}
-        />
+        <div className="relative flex-1 min-w-0 min-h-0 flex">
+          <OfficeCanvas
+            layout={activeFloorLayout}
+            activeFloorId={activeFloor.id}
+            localUserId={profile.id}
+            localPresence={localPresence}
+            peers={peersOnActiveFloor}
+            deskAssignments={deskAssignments}
+            deskCustomizations={deskCustomizations}
+            floorLampStates={floorLampStates}
+            lighting={lighting}
+            jukeboxPlaying={jukeboxState.playing}
+            cameraRef={cameraRef}
+            zoomIndex={zoomIndex}
+            viewMode={viewMode}
+            onZoomChange={(nextIdx) => {
+              cameraRef.current.zoomIndex = nextIdx;
+              setZoomIndex(nextIdx);
+            }}
+            onViewModeChange={(nextMode) => setViewMode(nextMode)}
+            onBroadcastWalk={(payload) => backend.broadcastWalkTarget(payload)}
+            onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
+            onSyncLocalState={(patch) => updateLocalPresence(patch)}
+            onInteractFurniture={handleInteractFurniture}
+            onChallengePlayer={(peer) => {
+              if (!activeDuel && !outgoingDuel && peer.userId !== profile.id) {
+                setChallengeTarget(peer);
+                soundEngine.playSfx('uiClick');
+              }
+            }}
+            onStandFromChair={() => {
+              updateLocalPresence({ sittingChairId: null });
+            }}
+            onLocalEmoteTriggered={(emote) => {
+              backend.broadcastEmote({
+                userId: profile.id,
+                emote,
+                sentAt: Date.now(),
+              });
+            }}
+            adminEditMode={false}
+            adminTool={{ kind: 'move' }}
+            selectedFurnitureId={null}
+            snapPx={1}
+            catalogDragItem={null}
+            onAdminCanvasClick={() => {}}
+            handleRef={canvasHandleRef}
+            paused={canvasPaused}
+            inputDisabled={canvasInputDisabled}
+          />
+
+          <FloorSwitcher
+            floors={floors}
+            activeFloorId={activeFloor.id}
+            floorCounts={floorCounts}
+            myDeskFloorId={myDeskFloorId}
+            onSelectFloor={(floorId) => switchFloor(floorId, { arrivalPrefer: 'elevator' })}
+          />
+
+          {floorTransitionBanner && (
+            <div
+              className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-[#0d1422]/95 border border-[#f5c84c]/70 px-4 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm transition-opacity duration-300"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="font-pixel text-xs font-bold text-[#f5c84c]">
+                {floorTransitionBanner.shortLabel}
+              </span>
+              <span className="text-slate-600">•</span>
+              <span className="font-pixel text-[11px] text-slate-100 uppercase tracking-wide">
+                {floorTransitionBanner.name}
+              </span>
+            </div>
+          )}
+        </div>
 
         <RightSidebar
           open={sidebarOpen}
@@ -1059,6 +1383,8 @@ export const App: React.FC = () => {
           peers={peerList}
           localUserId={profile.id}
           localUserRole={profile.role}
+          floors={floors}
+          activeFloorId={activeFloor.id}
           chatMessages={chatMessages}
           onSendChat={handleSendChat}
           onDeleteChat={async (messageId) => {
@@ -1069,6 +1395,13 @@ export const App: React.FC = () => {
             }
           }}
           onFocusPlayer={(p) => {
+            const peerFloorId = p.floorId ?? DEFAULT_FLOOR_ID;
+            if (peerFloorId !== activeFloor.id) {
+              const shortLabel = getFloorShortLabel(layout, peerFloorId);
+              switchFloor(peerFloorId, { targetPos: { x: p.x, y: p.y } });
+              showToast(`Visited ${p.displayName} on ${shortLabel}`);
+              return;
+            }
             canvasHandleRef.current?.focusAt(p.x, p.y);
           }}
           onChallengePlayer={(p) => {
@@ -1084,6 +1417,10 @@ export const App: React.FC = () => {
               window.clearTimeout(heldTimerRef.current);
               heldTimerRef.current = null;
             }
+            if (floorBannerTimerRef.current !== null) {
+              window.clearTimeout(floorBannerTimerRef.current);
+              floorBannerTimerRef.current = null;
+            }
             if (outgoingDuelRef.current) {
               backend.broadcastDuelResponse({
                 duelId: outgoingDuelRef.current.duelId,
@@ -1097,6 +1434,7 @@ export const App: React.FC = () => {
             await backend.signOut();
             localPresenceRef.current = null;
             liveStrokeTimestampsRef.current = {};
+            activeFloorIdRef.current = DEFAULT_FLOOR_ID;
             setProfile(null);
             setLocalPresence(null);
             setPeers({});
@@ -1111,6 +1449,7 @@ export const App: React.FC = () => {
             setJukeboxState({ playing: false, trackIndex: 0 });
             setFloorLampStates({});
             setToast(null);
+            setFloorTransitionBanner(null);
             setAdminEditMode(false);
             setShowAvatarModal(false);
             setDeskModalId(null);
@@ -1120,11 +1459,13 @@ export const App: React.FC = () => {
             setShowDartboard(false);
             setShowRoleManager(false);
             setShowChangelog(false);
+            setShowElevatorModal(false);
             setChallengeTarget(null);
             setIncomingDuel(null);
             setOutgoingDuel(null);
             setActiveDuel(null);
             setPracticeDuel(null);
+            setActiveFloorId(DEFAULT_FLOOR_ID);
             setSnapshotLoaded(false);
             setLayout(createDefaultOfficeLayout());
             setConnectionStatus('connected');
@@ -1145,24 +1486,27 @@ export const App: React.FC = () => {
             }
           >
             <MapEditorStudio
-              initialLayout={layout}
+              key={activeFloor.id}
+              initialLayout={activeFloorLayout}
+              floorLabel={`${activeFloor.shortLabel} · ${activeFloor.name}`}
               deskAssignments={deskAssignments}
               deskCustomizations={deskCustomizations}
               floorLampStates={floorLampStates}
               lighting={lighting}
               canResetDefault={isOwnerRole(profile.role)}
-              onSave={async (nextLayout) => {
-                await backend.saveLayout(nextLayout);
-                setLayout(nextLayout);
-                clampLocalPlayerToLayout(nextLayout, true);
+              onSave={async (nextFloor) => {
+                const merged = replaceFloorInLayout(layout, activeFloor.id, nextFloor);
+                await backend.saveLayout(merged);
+                setLayout(merged);
+                clampLocalPlayerToLayout(merged, true);
                 setAdminEditMode(false);
-                showToast('Map published for all teammates!');
+                showToast(`Published ${activeFloor.shortLabel} · ${activeFloor.name}!`);
               }}
               onResetDefault={async (def) => {
                 await backend.resetLayout(def);
                 setLayout(def);
                 clampLocalPlayerToLayout(def, true);
-                showToast('Reset office to default layout');
+                showToast('Reset office to default multi-floor layout');
               }}
               onCancel={() => setAdminEditMode(false)}
             />
@@ -1235,7 +1579,14 @@ export const App: React.FC = () => {
         onOpenPracticeArena={activeDuel ? undefined : openPracticeArena}
         hasClaimedDesk={Boolean(myClaimedDesk)}
         onOpenDeskEditor={() => {
-          if (myClaimedDesk) setDeskModalId(myClaimedDesk.deskId);
+          if (!myClaimedDesk) return;
+          const deskFloorId = findDeskFloorId(layout, myClaimedDesk.deskId);
+          if (deskFloorId && deskFloorId !== activeFloor.id) {
+            switchFloor(deskFloorId, { arrivalPrefer: 'elevator' });
+          } else {
+            soundEngine.playSfx('uiClick');
+          }
+          setDeskModalId(myClaimedDesk.deskId);
         }}
         userRole={profile.role}
         adminEditMode={adminEditMode}
@@ -1441,6 +1792,17 @@ export const App: React.FC = () => {
         <Suspense fallback={null}>
           <ChangelogModal onClose={() => setShowChangelog(false)} />
         </Suspense>
+      )}
+
+      {showElevatorModal && (
+        <ElevatorModal
+          floors={floors}
+          activeFloorId={activeFloor.id}
+          floorCounts={floorCounts}
+          myDeskFloorId={myDeskFloorId}
+          onSelectFloor={(floorId) => switchFloor(floorId, { arrivalPrefer: 'elevator' })}
+          onClose={() => setShowElevatorModal(false)}
+        />
       )}
 
       {/* Outgoing duel waiting pill */}
