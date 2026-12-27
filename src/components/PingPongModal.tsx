@@ -165,6 +165,7 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
   onToggleMute,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backdropPointerDownRef = useRef(false);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
   const [rally, setRally] = useState(0);
   const [bestByTier, setBestByTier] = useState<Record<Difficulty, number>>(() => ({
@@ -222,14 +223,15 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         playSfxSafe('uiClick');
         onCloseRef.current();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, []);
 
   useEffect(() => {
@@ -759,19 +761,23 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
 
   return (
     <div
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (backdropPointerDownRef.current && e.target === e.currentTarget) {
           playSfxSafe('uiClick');
           onClose();
         }
+        backdropPointerDownRef.current = false;
       }}
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Ping-Pong Rally"
     >
-      <div className="w-full max-w-xl bg-[#161b26] border-2 border-emerald-500/50 rounded-lg shadow-2xl overflow-hidden">
-        <div className="px-5 py-3 bg-[#1d2434] border-b border-slate-700 flex items-center justify-between gap-3">
+      <div className="w-full max-w-xl bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl max-h-[calc(100vh-2rem)] overflow-y-auto">
+        <div className="px-5 py-3 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3">
           <div>
             <h2 className="font-pixel text-sm font-bold text-emerald-300">
               GAME CORNER — PING-PONG RALLY
@@ -788,9 +794,9 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
               title={muted ? 'Sound muted — click to unmute' : 'Sound on — click to mute'}
               aria-label={muted ? 'Unmute sound' : 'Mute sound'}
               aria-pressed={muted}
-              className={`px-2 py-1 rounded border text-[10px] font-pixel cursor-pointer transition ${
+              className={`px-2 py-1 rounded border text-[10px] font-pixel cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                 muted
-                  ? 'bg-slate-800/80 border-slate-600 text-slate-400 hover:text-slate-200'
+                  ? 'bg-white/[0.06] border-white/15 text-slate-400 hover:text-slate-200'
                   : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
               }`}
             >
@@ -798,11 +804,12 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
             </button>
             <button
               type="button"
+              aria-label="Close Ping-Pong Rally"
               onClick={() => {
                 playSfxSafe('uiClick');
                 onClose();
               }}
-              className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
+              className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               CLOSE
             </button>
@@ -820,12 +827,13 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => handleSelectDifficulty(id)}
                     title={`${t.label} best rally: ${bestByTier[id]}`}
-                    className={`px-2.5 py-1 rounded text-[11px] font-pixel border transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded text-[11px] font-pixel border transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                       active
                         ? t.accent
-                        : 'border-slate-700 bg-[#11151f] text-slate-400 hover:text-slate-200'
+                        : 'border-white/10 bg-[#070b13]/70 text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {t.label.toUpperCase()}

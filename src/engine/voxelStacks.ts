@@ -493,14 +493,19 @@ export function getChairStack(color: string, dir: Direction): SpriteStack {
 
 export function getDeskStack(
   custom: DeskCustomization | undefined,
-  lit: boolean
+  lit: boolean,
+  stickyColor?: string
 ): SpriteStack {
   const mon = custom?.monitorStyle ?? 'none';
   const lamp = custom?.lampStyle ?? 'none';
   const plant = custom?.plantStyle ?? 'none';
   const mug = custom?.mugStyle ?? 'none';
   const plush = custom?.plushieStyle ?? 'none';
-  const key = `desk:v2:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}`;
+  const resolvedSticky =
+    stickyColor && stickyColor.trim().length > 0 ? stickyColor.trim() : '';
+  const key = resolvedSticky
+    ? `desk:v2:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}:st:${resolvedSticky}`
+    : `desk:v2:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}`;
 
   return getOrBake(key, () => {
     const stackH =
@@ -625,6 +630,12 @@ export function getDeskStack(
     if (plush !== 'none') {
       const col = plush === 'duck' ? '#facc15' : plush === 'cat' ? '#f8fafc' : '#22c55e';
       m.box(5, 16, 18, 6, 6, 6, col);
+    }
+
+    // Sticky note (matches 2D right-side desktop note)
+    if (resolvedSticky) {
+      m.box(50, 15, 18, 6, 5, 1, resolvedSticky);
+      m.box(52, 15, 18, 2, 1, 1, shadeHex(resolvedSticky, 0.8));
     }
 
     return m;

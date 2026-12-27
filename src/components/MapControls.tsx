@@ -45,7 +45,8 @@ export const MapControls: React.FC<MapControlsProps> = ({
         type="button"
         onClick={onZoomIn}
         disabled={zoomIndex >= ZOOM_STEPS.length - 1}
-        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 font-pixel text-sm flex items-center justify-center cursor-pointer transition"
+        aria-label="Zoom in"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 font-pixel text-sm flex items-center justify-center cursor-pointer transition focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none"
         title="Zoom in (+)"
       >
         +
@@ -57,7 +58,8 @@ export const MapControls: React.FC<MapControlsProps> = ({
         type="button"
         onClick={onZoomOut}
         disabled={zoomIndex <= 0}
-        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 font-pixel text-sm flex items-center justify-center cursor-pointer transition"
+        aria-label="Zoom out"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 font-pixel text-sm flex items-center justify-center cursor-pointer transition focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none"
         title="Zoom out (-)"
       >
         -
@@ -68,7 +70,8 @@ export const MapControls: React.FC<MapControlsProps> = ({
       <button
         type="button"
         onClick={onFitOffice}
-        className="w-8 h-8 rounded hover:bg-white/[0.08] text-slate-200 flex items-center justify-center cursor-pointer transition"
+        aria-label="Fit whole office"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] text-slate-200 flex items-center justify-center cursor-pointer transition focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none"
         title="Fit whole office (0)"
       >
         <IconFit className="w-4 h-4" />
@@ -76,7 +79,8 @@ export const MapControls: React.FC<MapControlsProps> = ({
       <button
         type="button"
         onClick={onRecenter}
-        className="w-8 h-8 rounded hover:bg-white/[0.08] text-slate-200 flex items-center justify-center cursor-pointer transition"
+        aria-label="Center on my avatar"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] text-slate-200 flex items-center justify-center cursor-pointer transition focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none"
         title="Center on my avatar"
       >
         <IconTarget className="w-4 h-4 text-sky-300" />
@@ -88,7 +92,8 @@ export const MapControls: React.FC<MapControlsProps> = ({
         type="button"
         onClick={onRotateLeft}
         disabled={adminEditMode}
-        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 flex items-center justify-center cursor-pointer transition"
+        aria-label="Rotate office left"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 flex items-center justify-center cursor-pointer transition focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none"
         title={adminEditMode ? 'Exit Edit Mode to rotate view' : 'Turn office left (Q)'}
       >
         <IconTurnLeft className="w-4 h-4" />
@@ -97,7 +102,8 @@ export const MapControls: React.FC<MapControlsProps> = ({
         type="button"
         onClick={onRotateRight}
         disabled={adminEditMode}
-        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 flex items-center justify-center cursor-pointer transition"
+        aria-label="Rotate office right"
+        className="w-8 h-8 rounded hover:bg-white/[0.08] disabled:opacity-35 text-slate-200 flex items-center justify-center cursor-pointer transition focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none"
         title={adminEditMode ? 'Exit Edit Mode to rotate view' : 'Turn office right (R)'}
       >
         <IconTurnRight className="w-4 h-4" />
@@ -106,7 +112,9 @@ export const MapControls: React.FC<MapControlsProps> = ({
         type="button"
         onClick={onToggleViewMode}
         disabled={adminEditMode}
-        className={`w-8 h-8 rounded flex items-center justify-center cursor-pointer transition ${
+        aria-label={is25D ? 'Switch to Classic 2D view' : 'Switch to Turnable 2.5D view'}
+        aria-pressed={is25D}
+        className={`w-8 h-8 rounded flex items-center justify-center cursor-pointer transition focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none ${
           is25D
             ? 'bg-[#f5c84c] text-[#1a1405] font-bold'
             : 'hover:bg-white/[0.08] text-slate-300'

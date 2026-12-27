@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Slim bundle chunks, add desk sticky bubbles, sky life, and fix emote/floor bugs
+2026-12-28 00:07 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Slimmed the initial entry bundle from `470.95 kB` down to **`263.45 kB`** (`77.86 kB` gzip) and shared `engine-combat` (shrinking `DuelArena` to `43.67 kB`) with clean acyclic `manualChunks` in `vite.config.ts`.
+  - Brought the office world to life in both 2D and 2.5D: added hoverable desk sticky note bubbles with pushpin and auto-contrast text (plus 2.5D desktop sticky squares), rooftop gliding birds/butterflies by day and shooting stars by night, missing 2.5D coffee machine glows and blinking station LEDs, pulsing arcade glows, held drink steam/fizz/shimmer effects, and beverage station interaction splash bursts.
+  - Added a dismissible first-time onboarding micro-tip beside `?`, unified `ArcadeGameModal`, `PingPongModal`, and `DartboardModal` onto dark-glass chrome with capture-safe `Escape`, drag-safe backdrop close, `max-h` scrolling, and `aria-pressed` states, and added `aria-label`/`focus-visible` states on `MapControls` and `max-h` scrolling on `FocusPomodoroModal`.
+  - Fixed real gameplay & parity bugs: direct `1–7` / numpad emotes with `e.repeat` guard and `recordSocialPing()`, active floor deletion arrival teleport, midnight rollover sync for Pomodoro & Daily Rituals, Supabase loading the newest 500 whiteboard strokes instead of the oldest 500, Breath Pacer `1:00` formatting and `Space` button guard, `AvatarEditorModal` save error alert, `WhiteboardModal` unmount stroke end / zero-rect / sticky clamping, `DeskEditorModal` unsaved edit reset, `localDemoBackend` `unclaimDesk` RBAC & chat history cap parity (`80`), and reachability-aware `findNearestWalkableWorldSpot`.
+- **Supabase SQL touched:** None
+
 ### Add elevator room directory, daily rituals & gym stats, and live desk preview
 2026-12-27 19:13 · `aryan-dev` · **Aryan**
 

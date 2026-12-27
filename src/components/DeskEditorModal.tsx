@@ -227,10 +227,17 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   const backdropPointerDownRef = useRef(false);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const initialCustomizationRef = useRef(initialCustomization);
+  initialCustomizationRef.current = initialCustomization;
+  const lastResetKeyRef = useRef(`${deskId}:${userId}`);
+
   useEffect(() => {
-    setCfg(initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId));
+    const nextKey = `${deskId}:${userId}`;
+    if (lastResetKeyRef.current === nextKey) return;
+    lastResetKeyRef.current = nextKey;
+    setCfg(initialCustomizationRef.current ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId));
     setErr(null);
-  }, [deskId, userId, initialCustomization]);
+  }, [deskId, userId]);
 
   useEffect(() => {
     if (!isOwner) return;

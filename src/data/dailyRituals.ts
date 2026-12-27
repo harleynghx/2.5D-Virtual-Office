@@ -65,7 +65,15 @@ function toNonNegInt(raw: unknown): number {
 }
 
 function isValidDateKey(raw: unknown): raw is string {
-  return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw);
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const [year, month, day] = raw.split('-').map(Number);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const dt = new Date(year, month - 1, day);
+  return (
+    dt.getFullYear() === year &&
+    dt.getMonth() === month - 1 &&
+    dt.getDate() === day
+  );
 }
 
 function getPreviousDateKey(dateKey: string): string {
@@ -247,7 +255,7 @@ export function loadDailyRituals(): DailyRitualSnapshot {
       readLegacyTodayPomodoroCount(today)
     );
   } catch {
-    return createFreshSnapshot(today);
+    return createFreshSnapshot(today, 0, null, readLegacyTodayPomodoroCount(today));
   }
 }
 

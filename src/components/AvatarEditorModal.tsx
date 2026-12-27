@@ -113,6 +113,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
   }));
   const [dir, setDir] = useState<Direction>('down');
   const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewStepRef = useRef(0);
@@ -232,6 +233,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setErr(null);
     try {
       const cleanPet: CompanionPetConfig =
         activePetSpecies === 'none'
@@ -249,6 +251,8 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
         avatar: { ...avatar, pet: cleanPet },
       });
       onClose();
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to save avatar');
     } finally {
       setSaving(false);
     }
@@ -814,6 +818,23 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
               </div>
             </div>
           </div>
+
+          {err && (
+            <div
+              role="alert"
+              className="shrink-0 mx-5 mt-2 px-3 py-2 rounded-lg bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-center justify-between gap-2"
+            >
+              <span>{err}</span>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={() => setErr(null)}
+                className="text-red-300 hover:text-white text-xs cursor-pointer rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 shrink-0"
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           <div className="shrink-0 px-5 py-3 bg-white/[0.04] border-t border-white/10 flex items-center justify-end gap-2">
             <button

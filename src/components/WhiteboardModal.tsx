@@ -76,6 +76,36 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
   const batchQueueRef = useRef<WhiteboardPoint[]>([]);
   const lastFlushRef = useRef<number>(0);
 
+  const onBroadcastBatchRef = useRef(onBroadcastBatch);
+  onBroadcastBatchRef.current = onBroadcastBatch;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+  const colorRef = useRef(color);
+  colorRef.current = color;
+  const widthRef = useRef(width);
+  widthRef.current = width;
+
+  useEffect(() => {
+    return () => {
+      if (!drawingRef.current) return;
+      drawingRef.current = false;
+      const strokeId = currentStrokeIdRef.current;
+      const pending = batchQueueRef.current;
+      batchQueueRef.current = [];
+      allPointsRef.current = [];
+      if (strokeId) {
+        onBroadcastBatchRef.current({
+          strokeId,
+          userId: userIdRef.current,
+          color: colorRef.current,
+          width: widthRef.current,
+          points: pending,
+          isEnd: true,
+        });
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
@@ -137,8 +167,9 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
     }
   }, [strokes, liveStrokes, color, width]);
 
-  const toCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>): WhiteboardPoint => {
+  const toCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>): WhiteboardPoint | null => {
     const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
     const scaleX = e.currentTarget.width / rect.width;
     const scaleY = e.currentTarget.height / rect.height;
     return {
@@ -162,8 +193,9 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
     const pt = toCanvasPoint(e);
+    if (!pt) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     drawingRef.current = true;
     currentStrokeIdRef.current = generateStrokeId();
     allPointsRef.current = [pt];
@@ -175,6 +207,7 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!drawingRef.current) return;
     const pt = toCanvasPoint(e);
+    if (!pt) return;
     const prev = allPointsRef.current[allPointsRef.current.length - 1];
     if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < WB_MIN_POINT_DIST_PX) {
       return;
@@ -409,30 +442,34 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
               onContextMenu={(e) => e.preventDefault()}
               className="block cursor-crosshair touch-none max-w-full h-auto"
             />
-            {stickies.map((st) => (
-              <div
-                key={st.id}
-                style={{
-                  left: `${(st.x / 820) * 100}%`,
-                  top: `${(st.y / 420) * 100}%`,
-                  backgroundColor: st.color,
-                }}
-                className="absolute w-36 p-2 rounded shadow-md text-slate-900 text-xs border border-black/15"
-              >
-                <div className="flex items-center justify-between text-[9px] font-bold text-slate-700 mb-0.5">
-                  <span className="truncate">{st.authorName}</span>
-                  <button
-                    type="button"
-                    aria-label={`Delete sticky note by ${st.authorName}`}
-                    onClick={() => void handleDeleteSticky(st.id)}
-                    className="text-slate-600 hover:text-red-700 font-bold cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
-                  >
-                    ×
-                  </button>
+            {stickies.map((st) => {
+              const leftPct = Math.min(Math.max(0, (st.x / 820) * 100), 100);
+              const topPct = Math.min(Math.max(0, (st.y / 420) * 100), 100);
+              return (
+                <div
+                  key={st.id}
+                  style={{
+                    left: `clamp(0.25rem, ${leftPct}%, calc(100% - min(9rem, 100% - 0.5rem) - 0.25rem))`,
+                    top: `clamp(0.25rem, ${topPct}%, calc(100% - 3.5rem))`,
+                    backgroundColor: st.color,
+                  }}
+                  className="absolute w-36 max-w-[calc(100%-0.5rem)] p-2 rounded shadow-md text-slate-900 text-xs border border-black/15"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[9px] font-bold text-slate-700 mb-0.5">
+                    <span className="truncate">{st.authorName}</span>
+                    <button
+                      type="button"
+                      aria-label={`Delete sticky note by ${st.authorName}`}
+                      onClick={() => void handleDeleteSticky(st.id)}
+                      className="shrink-0 text-slate-600 hover:text-red-700 font-bold cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="break-words leading-snug">{st.text}</div>
                 </div>
-                <div className="break-words leading-snug">{st.text}</div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 

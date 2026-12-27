@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   computeRitualChecklist,
   loadDailyRituals,
@@ -75,6 +75,17 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<'timer' | 'rituals'>('timer');
+  const [visibilityTick, setVisibilityTick] = useState(0);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        setVisibilityTick((t) => t + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
 
   const safeTotal = Math.max(1, totalSec);
   const clampedRemaining = Math.max(0, Math.min(safeTotal, remainingSec));
@@ -87,7 +98,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
 
   const effectiveRituals = useMemo(
     () => rituals ?? loadDailyRituals(),
-    [rituals, activeTab]
+    [rituals, activeTab, visibilityTick]
   );
   const checklist = useMemo(
     () => computeRitualChecklist(effectiveRituals),
@@ -101,7 +112,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
 
   return (
     <div
-      className="fixed bottom-[118px] left-3 z-40 w-72 bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden"
+      className="fixed bottom-[118px] left-3 z-40 w-72 max-h-[calc(100vh-134px)] overflow-y-auto overflow-x-hidden bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl"
       role="dialog"
       aria-label={activeTab === 'timer' ? 'Focus Pomodoro Timer' : 'Daily Cozy Rituals'}
     >

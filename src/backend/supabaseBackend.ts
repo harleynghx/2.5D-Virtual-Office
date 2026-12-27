@@ -744,7 +744,7 @@ export class SupabaseBackend implements OfficeBackend {
       this.client
         .from('whiteboard_strokes')
         .select('*')
-        .order('created_at', { ascending: true })
+        .order('created_at', { ascending: false })
         .limit(500),
       this.client.from('whiteboard_stickies').select('*'),
       this.client
@@ -785,14 +785,16 @@ export class SupabaseBackend implements OfficeBackend {
       }))
       .reverse();
 
-    const whiteboardStrokes: WhiteboardStroke[] = (strokesRes.data ?? []).map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      color: r.color,
-      width: r.width,
-      points: r.points,
-      createdAt: r.created_at,
-    }));
+    const whiteboardStrokes: WhiteboardStroke[] = (strokesRes.data ?? [])
+      .map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        color: r.color,
+        width: r.width,
+        points: r.points,
+        createdAt: r.created_at,
+      }))
+      .reverse();
 
     const whiteboardStickies: WhiteboardSticky[] = (stickiesRes.data ?? []).map((r) => ({
       id: r.id,

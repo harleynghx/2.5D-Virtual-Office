@@ -149,6 +149,7 @@ export const ArcadeGameModal: React.FC<ArcadeGameModalProps> = ({
   snakeStatusRef.current = snakeStatus;
   const snakeBestRef = useRef(snakeBest);
   snakeBestRef.current = snakeBest;
+  const backdropPointerDownRef = useRef(false);
 
   const gameRef = useRef<{
     snake: Point[];
@@ -276,6 +277,7 @@ export const ArcadeGameModal: React.FC<ArcadeGameModalProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         e.stopPropagation();
         playSfxSafe('uiClick');
@@ -284,6 +286,7 @@ export const ArcadeGameModal: React.FC<ArcadeGameModalProps> = ({
       }
 
       if (e.code === 'Space' || e.key === ' ') {
+        if (e.target instanceof HTMLButtonElement) return;
         e.preventDefault();
         if (e.repeat) return;
         if (mode === 'breath') {
@@ -321,8 +324,8 @@ export const ArcadeGameModal: React.FC<ArcadeGameModalProps> = ({
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [mode, queueDirection, resetSnakeState, handleToggleBreath]);
 
   // Pause snake / breath timer automatically when leaving their tab
@@ -724,39 +727,45 @@ export const ArcadeGameModal: React.FC<ArcadeGameModalProps> = ({
 
   return (
     <div
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (backdropPointerDownRef.current && e.target === e.currentTarget) {
           playSfxSafe('uiClick');
           onClose();
         }
+        backdropPointerDownRef.current = false;
       }}
-      className="fixed inset-0 z-50 bg-black/78 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Arcade & Rooftop Wellness"
     >
-      <div className="w-full max-w-xl bg-[#141824] border-2 border-cyan-500/45 rounded-lg shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl max-h-[calc(100vh-2rem)] overflow-y-auto">
         {/* Header with tabs & Combat Arena action */}
-        <div className="px-4 py-3 bg-[#1b2233] border-b border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-4 py-3 bg-white/[0.04] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              aria-pressed={mode === 'snake'}
               onClick={() => handleSwitchMode('snake')}
-              className={`px-3 py-1.5 rounded text-[11px] font-pixel font-bold border transition cursor-pointer ${
+              className={`px-3 py-1.5 rounded text-[11px] font-pixel font-bold border transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                 mode === 'snake'
                   ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200'
-                  : 'bg-[#11151f] border-slate-700 text-slate-400 hover:text-slate-200'
+                  : 'bg-[#070b13]/70 border-white/10 text-slate-400 hover:text-slate-200'
               }`}
             >
               PIXEL SNAKE
             </button>
             <button
               type="button"
+              aria-pressed={mode === 'breath'}
               onClick={() => handleSwitchMode('breath')}
-              className={`px-3 py-1.5 rounded text-[11px] font-pixel font-bold border transition cursor-pointer ${
+              className={`px-3 py-1.5 rounded text-[11px] font-pixel font-bold border transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                 mode === 'breath'
                   ? 'bg-violet-500/20 border-violet-400/70 text-violet-200'
-                  : 'bg-[#11151f] border-slate-700 text-slate-400 hover:text-slate-200'
+                  : 'bg-[#070b13]/70 border-white/10 text-slate-400 hover:text-slate-200'
               }`}
             >
               BREATH PACER
@@ -767,20 +776,20 @@ export const ArcadeGameModal: React.FC<ArcadeGameModalProps> = ({
             <button
               type="button"
               onClick={handleOpenArena}
-              className="px-3 py-1.5 rounded text-[11px] font-pixel font-bold border bg-rose-500/20 hover:bg-rose-500/30 border-rose-400/60 text-rose-200 transition cursor-pointer"
+              className="px-3 py-1.5 rounded text-[11px] font-pixel font-bold border bg-rose-500/20 hover:bg-rose-500/30 border-rose-400/60 text-rose-200 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               COMBAT ARENA
             </button>
-            <span className="h-4 w-px bg-slate-700/90" aria-hidden="true" />
+            <span className="h-4 w-px bg-white/15" aria-hidden="true" />
             <button
               type="button"
               onClick={handleToggleMute}
               title={muted ? 'Sound muted — click to unmute' : 'Sound on — click to mute'}
               aria-label={muted ? 'Unmute sound' : 'Mute sound'}
               aria-pressed={muted}
-              className={`px-2 py-1 rounded border text-[10px] font-pixel cursor-pointer transition shrink-0 ${
+              className={`px-2 py-1 rounded border text-[10px] font-pixel cursor-pointer transition shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                 muted
-                  ? 'bg-slate-800/80 border-slate-600 text-slate-400 hover:text-slate-200'
+                  ? 'bg-white/[0.06] border-white/15 text-slate-400 hover:text-slate-200'
                   : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
               }`}
             >
@@ -788,11 +797,12 @@ export const ArcadeGameModal: React.FC<ArcadeGameModalProps> = ({
             </button>
             <button
               type="button"
+              aria-label="Close Arcade & Rooftop Wellness"
               onClick={() => {
                 playSfxSafe('uiClick');
                 onClose();
               }}
-              className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer shrink-0"
+              className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer shrink-0 rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               CLOSE
             </button>
@@ -1041,7 +1051,7 @@ export const ArcadeGameModal: React.FC<ArcadeGameModalProps> = ({
                       {breathElapsed === 0 && !breathRunning ? '4' : phaseSecLeft}
                     </div>
                     <div className="text-[10px] text-slate-300 mt-1">
-                      CYCLE {cycleNumber} · 0:{String(remainingSec).padStart(2, '0')}
+                      CYCLE {cycleNumber} · {Math.floor(remainingSec / 60)}:{String(remainingSec % 60).padStart(2, '0')}
                     </div>
                   </>
                 )}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import { FURNITURE_SPECS, getRotatedFootprint } from '../data/defaultOffice';
 import {
@@ -45,7 +45,7 @@ import {
   type Particle,
   type SimPlayer,
 } from '../engine/simulation';
-import type { Direction, EmoteId } from '../types/avatar';
+import { EMOTE_META, type Direction, type EmoteId } from '../types/avatar';
 import {
   TILE_SIZE,
   type DeskAssignment,
@@ -132,6 +132,7 @@ const FOLLOW_STOP_DIST_PX = 2.0 * TILE_SIZE; // 64px
 const FOLLOW_REPATH_MS = 500;
 const FOLLOW_UNREACHABLE_BACKOFF_MS = 1500;
 const PROXIMITY_HALO_PX = 4.5 * TILE_SIZE; // 144px
+const ONBOARD_DISMISSED_KEY = 'vo:onboard_dismissed_v1';
 
 export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   layout,
@@ -314,6 +315,26 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const followBackoffUntilRef = useRef(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
+  const [onboardDismissed, setOnboardDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(ONBOARD_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const onboardDismissedRef = useRef(onboardDismissed);
+  onboardDismissedRef.current = onboardDismissed;
+
+  const dismissOnboardTip = useCallback(() => {
+    if (onboardDismissedRef.current) return;
+    onboardDismissedRef.current = true;
+    setOnboardDismissed(true);
+    try {
+      localStorage.setItem(ONBOARD_DISMISSED_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     if (adminEditMode || paused) setShortcutsOpen(false);
@@ -322,7 +343,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   useEffect(() => {
     if (!shortcutsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShortcutsOpen(false);
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setShortcutsOpen(false);
+      }
     };
     const onMouseDown = (e: MouseEvent) => {
       if (shortcutsRef.current && !shortcutsRef.current.contains(e.target as Node)) {
@@ -680,7 +706,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         const me = localSimRef.current;
         const now = performance.now();
         me.activeEmote = emote;
-        me.emoteExpiresAt = emote === 'dance' ? null : now + 2400;
+        const durationMs = EMOTE_META[emote].durationMs;
+        me.emoteExpiresAt = durationMs === null ? null : now + durationMs;
         if (emote === 'party') {
           spawnConfetti(me.x, me.y);
         }
@@ -774,8 +801,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
         const now = performance.now();
         r.activeEmote = payload.emote;
-        r.emoteExpiresAt =
-          payload.emote && payload.emote !== 'dance' ? now + 2400 : null;
+        const durationMs = payload.emote ? EMOTE_META[payload.emote].durationMs : null;
+        r.emoteExpiresAt = durationMs === null ? null : now + durationMs;
         if (payload.emote) {
           const petKind: 'hop' | 'cheer' =
             payload.emote === 'party' || payload.emote === 'dance' ? 'cheer' : 'hop';
@@ -1094,6 +1121,22 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       Digit5: 'sweat',
       Digit6: 'party',
       Digit7: 'focus',
+      Numpad1: 'wave',
+      Numpad2: 'dance',
+      Numpad3: 'coffee',
+      Numpad4: 'heart',
+      Numpad5: 'sweat',
+      Numpad6: 'party',
+      Numpad7: 'focus',
+    };
+    const emoteKeyFallback: Record<string, EmoteId> = {
+      '1': 'wave',
+      '2': 'dance',
+      '3': 'coffee',
+      '4': 'heart',
+      '5': 'sweat',
+      '6': 'party',
+      '7': 'focus',
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1156,6 +1199,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         e.code === 'ArrowLeft' ||
         e.code === 'ArrowRight'
       ) {
+        if (!propsRef.current.adminEditMode) {
+          dismissOnboardTip();
+        }
         if (propsRef.current.followTargetUserId) {
           lastFollowGoalRef.current = null;
           lastFollowPathAtRef.current = 0;
@@ -1192,8 +1238,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
-      const emote = emoteKeys[e.code];
+      const emote = emoteKeys[e.code] ?? emoteKeyFallback[e.key];
       if (emote) {
+        if (e.repeat) return;
         handleRef.current?.triggerLocalEmote(emote);
         callbacksRef.current.onLocalEmoteTriggered(emote);
       }
@@ -1242,7 +1289,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       window.removeEventListener('pagehide', persistSpot);
       window.removeEventListener('beforeunload', persistSpot);
     };
-  }, [cameraRef, handleRef]);
+  }, [cameraRef, handleRef, dismissOnboardTip]);
 
   const interactWithFurniture = (item: FurnitureItem) => {
     const me = localSimRef.current;
@@ -1305,6 +1352,58 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           color: sparkColors[i % sparkColors.length],
           life: 0.24 + Math.random() * 0.14,
           maxLife: 0.38,
+          kind: 'spark',
+        });
+      }
+    } else if (item.type === 'coffee_machine') {
+      const sx = (item.x + item.w / 2) * TILE_SIZE;
+      const sy = (item.y + item.h / 2) * TILE_SIZE - 8;
+      const steamColors = ['#fff7ed', '#fef3c7', '#fde68a', '#fbbf24', '#f59e0b'];
+      for (let i = 0; i < 6; i++) {
+        particlesRef.current.push({
+          x: sx + (Math.random() - 0.5) * 8,
+          y: sy + (Math.random() - 0.5) * 4,
+          vx: (Math.random() - 0.5) * 26,
+          vy: -24 - Math.random() * 22,
+          color: steamColors[i % steamColors.length],
+          life: 0.45 + Math.random() * 0.2,
+          maxLife: 0.65,
+          kind: 'steam',
+        });
+      }
+    } else if (item.type === 'water_cooler') {
+      const wx = (item.x + item.w / 2) * TILE_SIZE;
+      const wy = (item.y + item.h / 2) * TILE_SIZE - 6;
+      const splashColors = ['#ecfeff', '#a5f3fc', '#67e8f9', '#38bdf8', '#0ea5e9'];
+      for (let i = 0; i < 6; i++) {
+        const ang = -Math.PI / 2 + (i - 2.5) * 0.36 + (Math.random() - 0.5) * 0.22;
+        const spd = 34 + Math.random() * 28;
+        particlesRef.current.push({
+          x: wx + (Math.random() - 0.5) * 6,
+          y: wy + (Math.random() - 0.5) * 4,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 8,
+          color: splashColors[i % splashColors.length],
+          life: 0.38 + Math.random() * 0.16,
+          maxLife: 0.54,
+          kind: 'confetti',
+        });
+      }
+    } else if (item.type === 'vending_machine') {
+      const vx = (item.x + item.w / 2) * TILE_SIZE;
+      const vy = (item.y + item.h / 2) * TILE_SIZE - 6;
+      const fizzColors = ['#fff1f2', '#fda4af', '#fb7185', '#fde047', '#fbbf24'];
+      for (let i = 0; i < 6; i++) {
+        const ang = -Math.PI / 2 + (i - 2.5) * 0.38 + (Math.random() - 0.5) * 0.28;
+        const spd = 38 + Math.random() * 42;
+        particlesRef.current.push({
+          x: vx + (Math.random() - 0.5) * 10,
+          y: vy + (Math.random() - 0.5) * 6,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 10,
+          color: fizzColors[i % fizzColors.length],
+          life: 0.3 + Math.random() * 0.18,
+          maxLife: 0.48,
           kind: 'spark',
         });
       }
@@ -1692,6 +1791,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       const myTile = pxToTile(me.x, me.y);
       const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty);
       if (path.length > 0) {
+        dismissOnboardTip();
         pendingInteractRef.current = null;
         me.path = path;
         walkMarkerRef.current = { x: tx, y: ty, until: performance.now() + 1200 };
@@ -1731,7 +1831,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('wheel', onWheel);
     };
-  }, [cameraRef]);
+  }, [cameraRef, dismissOnboardTip]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -2446,6 +2546,25 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+      {!adminEditMode && !paused && !shortcutsOpen && !followTargetUserId && !onboardDismissed && (
+        <div
+          role="status"
+          className="absolute top-3 left-14 z-20 flex items-center gap-2 h-8 px-2.5 rounded-full bg-[#0b1220]/85 backdrop-blur-md border border-white/10 shadow-xl text-[11px] text-slate-200 max-w-[calc(100%-4.5rem)]"
+        >
+          <span className="truncate whitespace-nowrap">
+            WASD / Click walk · E interact · 1–7 emote · ? keys
+          </span>
+          <button
+            type="button"
+            onClick={dismissOnboardTip}
+            aria-label="Dismiss controls tip"
+            title="Dismiss tip"
+            className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-white/[0.08] cursor-pointer transition shrink-0 focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none"
+          >
+            ×
+          </button>
         </div>
       )}
       <MapControls

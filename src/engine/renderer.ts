@@ -4,6 +4,7 @@ import {
   EMOTE_META,
   STATUS_META,
   type Direction,
+  type HeldItem,
 } from '../types/avatar';
 import {
   DEFAULT_CHAIR_COLOR,
@@ -354,10 +355,64 @@ function projectDirToScreen(dir: Direction, yaw: number): Direction {
   return svx >= 0 ? 'right' : 'left';
 }
 
+function drawHeldDrinkFx(
+  ctx: CanvasRenderingContext2D,
+  heldItem: HeldItem,
+  hx: number,
+  hy: number,
+  scale: number,
+  seed: number,
+  now: number
+): void {
+  if (heldItem === 'none') return;
+  const cx = hx + 4 * scale;
+  const topY = hy + 1 * scale;
+  if (heldItem === 'coffee') {
+    for (let i = 0; i < 2; i++) {
+      const rawPhase = (now * 0.0007 + seed * 0.001 + i * 0.5) % 1;
+      const phase = rawPhase < 0 ? rawPhase + 1 : rawPhase;
+      const rise = phase * 9 * scale;
+      const sway = Math.sin(now * 0.004 + seed + i * 2.4) * (1.2 + phase * 1.4) * scale;
+      const alpha = Math.sin(phase * Math.PI) * 0.52;
+      if (alpha <= 0.06) continue;
+      const sz = Math.max(1, Math.round((phase < 0.5 ? 1.5 : 2) * scale));
+      ctx.fillStyle = `rgba(248, 250, 252, ${alpha})`;
+      ctx.fillRect(Math.round(cx + sway - sz * 0.5), Math.round(topY - rise), sz, sz);
+    }
+  } else if (heldItem === 'soda') {
+    for (let i = 0; i < 3; i++) {
+      const rawPhase = (now * 0.0013 + seed * 0.001 + i * 0.33) % 1;
+      const phase = rawPhase < 0 ? rawPhase + 1 : rawPhase;
+      const rise = phase * 8 * scale;
+      const spread = (i - 1) * 2 * scale + Math.sin(now * 0.006 + seed + i * 1.9) * 0.8 * scale;
+      const alpha = Math.sin(phase * Math.PI) * 0.78;
+      if (alpha <= 0.08) continue;
+      const sz = Math.max(1, Math.round((i === 1 ? 1.5 : 1) * scale));
+      ctx.fillStyle = i === 1 ? `rgba(254, 249, 195, ${alpha})` : `rgba(255, 255, 255, ${alpha})`;
+      ctx.fillRect(Math.round(cx + spread - sz * 0.5), Math.round(topY - rise), sz, sz);
+    }
+  } else if (heldItem === 'water') {
+    const wave = Math.sin(now * 0.0045 + seed * 1.7);
+    if (wave > 0.25) {
+      const alpha = ((wave - 0.25) / 0.75) * 0.85;
+      const sx = Math.round(cx + Math.sin(seed * 3.1) * 2.5 * scale);
+      const sy = Math.round(topY - 2 * scale);
+      const bar = Math.max(1, Math.round(scale));
+      ctx.fillStyle = `rgba(186, 230, 253, ${alpha})`;
+      ctx.fillRect(sx - bar, sy, bar * 3, bar);
+      ctx.fillRect(sx, sy - bar, bar, bar * 3);
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.fillRect(sx, sy, bar, bar);
+    }
+  }
+}
+
 function drawAvatarBillboard(
   ctx: CanvasRenderingContext2D,
   sprite: SpriteSurface,
   heldSpr: SpriteSurface | null,
+  heldItem: HeldItem,
+  fxSeed: number,
   screenDir: Direction,
   wx: number,
   wy: number,
@@ -407,6 +462,7 @@ function drawAvatarBillboard(
         : dx + Math.round(18 * spriteScale);
     const hy = dy + Math.round(17 * spriteScale);
     ctx.drawImage(heldSpr as CanvasImageSource, hx, hy, heldSz, heldSz);
+    drawHeldDrinkFx(ctx, heldItem, hx, hy, spriteScale, fxSeed, now);
   }
 }
 
@@ -848,7 +904,8 @@ function drawSkyBackdrop(
   width: number,
   height: number,
   lighting: LightingMode,
-  now: number
+  now: number,
+  showSkyLife = false
 ): void {
   const grad = ctx.createLinearGradient(0, 0, 0, height);
   if (lighting === 'day') {
@@ -882,6 +939,46 @@ function drawSkyBackdrop(
           : `rgba(248, 250, 252, ${twinkle * 0.85})`;
       ctx.fillRect(Math.round(sx), Math.round(sy), sz, sz);
     }
+
+    // Periodic shooting star streaking across the clear night sky every ~11.8s
+    if (showSkyLife) {
+      const cycleMs = 11800;
+      const streakMs = 950;
+      const cycleIdx = Math.floor(now / cycleMs);
+      const localMs = now - cycleIdx * cycleMs;
+      if (localMs >= 0 && localMs < streakMs) {
+        const t = localMs / streakMs;
+        const seedA = ((cycleIdx * 73 + 19) % 100) / 100;
+        const seedB = ((cycleIdx * 41 + 11) % 100) / 100;
+        const fromLeft = cycleIdx % 2 === 0;
+        const startX = fromLeft ? width * (0.08 + seedA * 0.42) : width * (0.5 + seedA * 0.42);
+        const startY = height * (0.05 + seedB * 0.18);
+        const travelX = (fromLeft ? 1 : -1) * Math.min(300, width * 0.32);
+        const travelY = Math.min(130, height * 0.22);
+        const headX = startX + travelX * t;
+        const headY = startY + travelY * t;
+        const env = Math.sin(t * Math.PI);
+        for (let s = 6; s >= 1; s--) {
+          const lag = s * 0.022;
+          const pt = Math.max(0, t - lag);
+          const tx = Math.round(startX + travelX * pt);
+          const ty = Math.round(startY + travelY * pt);
+          const segAlpha = env * (1 - s / 7) * 0.65;
+          const sz = s <= 2 ? 2 : 1;
+          ctx.fillStyle = `rgba(186, 230, 253, ${segAlpha})`;
+          ctx.fillRect(tx, ty, sz, sz);
+        }
+        const hx = Math.round(headX);
+        const hy = Math.round(headY);
+        ctx.fillStyle = `rgba(248, 250, 252, ${env * 0.95})`;
+        ctx.fillRect(hx - 1, hy - 1, 2, 2);
+        if (env > 0.65) {
+          ctx.fillStyle = `rgba(224, 242, 254, ${(env - 0.65) * 2.2})`;
+          ctx.fillRect(hx - 3, hy, 6, 1);
+          ctx.fillRect(hx, hy - 3, 1, 6);
+        }
+      }
+    }
   } else {
     // Soft drifting pixel-style cumulus clouds
     const cloudAlpha = lighting === 'day' ? 0.42 : 0.24;
@@ -905,6 +1002,29 @@ function drawSkyBackdrop(
       ctx.fillRect(Math.round(cx), cy, cl.w, cl.h);
       ctx.fillRect(Math.round(cx + cl.w * 0.16), cy - Math.round(cl.h * 0.48), Math.round(cl.w * 0.42), Math.round(cl.h * 0.52));
       ctx.fillRect(Math.round(cx + cl.w * 0.5), cy - Math.round(cl.h * 0.3), Math.round(cl.w * 0.32), Math.round(cl.h * 0.36));
+    }
+
+    // 5 gentle deterministic gliding pixel birds across day/evening sky
+    if (showSkyLife) {
+      ctx.fillStyle =
+        lighting === 'day' ? 'rgba(30, 58, 95, 0.70)' : 'rgba(46, 16, 62, 0.76)';
+      const birdSpan = width + 96;
+      for (let i = 0; i < 5; i++) {
+        const speed = 0.018 + (i % 3) * 0.007;
+        const phaseOffset = ((i * 211 + 57) % 100) / 100;
+        const rawX = (phaseOffset * birdSpan + now * speed) % birdSpan;
+        const bx = Math.round(i % 2 === 0 ? rawX - 48 : birdSpan - rawX - 48);
+        const baseY = height * (0.09 + (i * 0.065));
+        const by = Math.round(baseY + Math.sin(now * 0.0017 + i * 2.1) * 5);
+        const flap = Math.sin(now * (0.0052 + (i % 3) * 0.001) + i * 1.9);
+        const wy1 = flap > 0.25 ? -1 : flap < -0.25 ? 1 : 0;
+        const wy2 = flap > 0.25 ? -2 : flap < -0.25 ? 2 : -1;
+        ctx.fillRect(bx, by, 2, 1);
+        ctx.fillRect(bx - 2, by + wy1, 2, 1);
+        ctx.fillRect(bx + 2, by + wy1, 2, 1);
+        ctx.fillRect(bx - 4, by + wy2, 2, 1);
+        ctx.fillRect(bx + 4, by + wy2, 2, 1);
+      }
     }
   }
 
@@ -1230,6 +1350,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     players,
     localUserId,
     deskAssignments,
+    hoveredItem,
     nearestPrompt,
     showCombat = false,
     floatingTexts,
@@ -1274,8 +1395,10 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   const hasVoid = flat ? layoutHasFloorVoid(layout) : false;
   const floorEntry = flat ? null : getCachedFloorEntry(layout, input.deskCustomizations);
   const sceneHasVoid = floorEntry ? floorEntry.hasVoid : hasVoid;
+  const rain = input.rainIntensity ?? 0;
+  const showSkyLife = sceneHasVoid && !editorPreview?.active && rain < 0.2;
   if (sceneHasVoid) {
-    drawSkyBackdrop(ctx, width, height, input.lighting, now);
+    drawSkyBackdrop(ctx, width, height, input.lighting, now, showSkyLife);
   } else {
     ctx.fillStyle = '#070b13';
     ctx.fillRect(0, 0, width, height);
@@ -1311,12 +1434,15 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   // ============================================================================
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (!editorPreview?.active) {
-    const rain = input.rainIntensity ?? 0;
     if (rain > 0.01) {
       drawRainOverlay(ctx, width, height, sceneHasVoid, rain, now);
     }
-    if (sceneHasVoid && input.lighting === 'night' && rain < 0.2) {
-      drawNightFirefliesOverlay(ctx, width, height, now);
+    if (showSkyLife) {
+      if (input.lighting === 'night') {
+        drawNightFirefliesOverlay(ctx, width, height, now);
+      } else {
+        drawBreezeButterfliesOverlay(ctx, width, height, input.lighting, now);
+      }
     }
   }
   ctx.imageSmoothingEnabled = true;
@@ -1797,6 +1923,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   }
 
   // [E] Interact prompt (lifted clear of avatar nametag & separated from placed nameplates)
+  let promptRect: { x: number; y: number; w: number; h: number } | null = null;
   if (nearestPrompt && !editorPreview?.active) {
     const { item, label } = nearestPrompt;
     const promptPos =
@@ -1827,6 +1954,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       }
       if (!moved) break;
     }
+    promptRect = { x: px, y: py, w, h: pillH };
     ctx.fillStyle = 'rgba(13, 20, 34, 0.94)';
     ctx.fillRect(px, py, w, pillH);
     ctx.strokeStyle = '#f5c84c';
@@ -1835,6 +1963,75 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fde68a';
     ctx.fillText(text, px + w / 2, py + pillH / 2);
+  }
+
+  // Hoverable / nearby desk sticky note bubble (shared 2D & 2.5D native-DPR overlay)
+  if (layers.furniture && !editorPreview?.active) {
+    const hoveredSticky =
+      hoveredItem?.type === 'desk_slot' && input.deskCustomizations[hoveredItem.id]?.stickyText?.trim()
+        ? hoveredItem
+        : null;
+    const promptSticky =
+      nearestPrompt?.item?.type === 'desk_slot' &&
+      input.deskCustomizations[nearestPrompt.item.id]?.stickyText?.trim()
+        ? nearestPrompt.item
+        : null;
+    const stickyDesk = hoveredSticky ?? promptSticky;
+    if (stickyDesk) {
+      const stickyCustom = input.deskCustomizations[stickyDesk.id];
+      const noteText = stickyCustom?.stickyText?.trim().slice(0, 28) ?? '';
+      if (noteText) {
+        const bg = stickyCustom?.stickyColor || '#fef08a';
+        const { ink, border, pin } = getStickyNotePalette(bg);
+        const dir = stickyDesk.dir ?? 'down';
+        let px = (stickyDesk.x + stickyDesk.w / 2) * TILE_SIZE;
+        let py = stickyDesk.y * TILE_SIZE + (flat ? -2 : 4);
+        if (dir === 'up') {
+          py = (stickyDesk.y + stickyDesk.h) * TILE_SIZE + (flat ? 2 : -4);
+        } else if (dir === 'left') {
+          px = (stickyDesk.x + stickyDesk.w) * TILE_SIZE + (flat ? 2 : -4);
+          py = (stickyDesk.y + stickyDesk.h / 2) * TILE_SIZE;
+        } else if (dir === 'right') {
+          px = stickyDesk.x * TILE_SIZE + (flat ? -2 : 4);
+          py = (stickyDesk.y + stickyDesk.h / 2) * TILE_SIZE;
+        }
+        const plaquePos = toScreen(px, py, flat ? 0 : 12);
+        ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+        const cardW = Math.max(52, Math.min(200, Math.ceil(ctx.measureText(noteText).width + 18)));
+        const cardH = 22;
+        const cardX = Math.max(8, Math.min(width - cardW - 8, Math.round(plaquePos.sx - cardW / 2)));
+        let cardY = Math.max(8, Math.min(height - cardH - 8, Math.round(plaquePos.sy - 7 - cardH - 6)));
+        if (
+          promptRect &&
+          cardX < promptRect.x + promptRect.w + 4 &&
+          cardX + cardW + 4 > promptRect.x &&
+          cardY < promptRect.y + promptRect.h + 4 &&
+          cardY + cardH + 4 > promptRect.y
+        ) {
+          cardY = Math.max(8, Math.min(height - cardH - 8, Math.round(promptRect.y - cardH - 5)));
+        }
+
+        // Crisp zero-alloc offset shadow + tinted note body
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+        ctx.fillRect(cardX + 2, cardY + 2, cardW, cardH);
+        ctx.fillStyle = bg;
+        ctx.fillRect(cardX, cardY, cardW, cardH);
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1);
+
+        // Pin dot centered near top edge
+        ctx.fillStyle = pin;
+        ctx.beginPath();
+        ctx.arc(cardX + cardW / 2, cardY + 3.5, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = ink;
+        ctx.fillText(noteText, cardX + cardW / 2, cardY + cardH / 2 + 2, cardW - 14);
+      }
+    }
   }
 
   ctx.restore();
@@ -2240,6 +2437,44 @@ function drawCoffeeSteam25D(
   }
 }
 
+function drawDeskMugSteam25D(
+  ctx: CanvasRenderingContext2D,
+  furniture: FurnitureItem[],
+  deskCustomizations: Record<string, DeskCustomization>,
+  deskOccupied: Map<string, boolean>,
+  now: number,
+  camera: CameraState,
+  width: number,
+  height: number,
+  zoom: number
+): void {
+  for (let fi = 0; fi < furniture.length; fi++) {
+    const item = furniture[fi];
+    if (item.type !== 'desk_slot') continue;
+    if (!deskOccupied.get(item.id)) continue;
+    const mug = deskCustomizations[item.id]?.mugStyle;
+    if (!mug || mug === 'none') continue;
+    const seed = hashItemId(item.id) % 1000;
+    const rawPhase = (now * 0.00048 + seed * 0.001) % 1;
+    const phase = rawPhase < 0 ? rawPhase + 1 : rawPhase;
+    const alpha = Math.sin(phase * Math.PI) * 0.42;
+    if (alpha <= 0.04) continue;
+    const turn = dirToTurnRad(item.dir ?? 'down');
+    const cos = Math.cos(turn);
+    const sin = Math.sin(turn);
+    // Voxel mug sits at (47, 18, 22) inside 60x30 desk stack -> local offset (+17, +3)
+    const wx = (item.x + item.w / 2) * TILE_SIZE + 17 * cos - 3 * sin;
+    const wy = (item.y + item.h / 2) * TILE_SIZE + 17 * sin + 3 * cos;
+    const rise = phase * 11;
+    const sway = Math.sin(now * 0.0028 + seed) * (1.2 + phase * 1.4) * zoom;
+    const pos = projectWorld(wx, wy, 23 + rise, camera, width, height);
+    if (pos.sx < -20 || pos.sx > width + 20 || pos.sy < -20 || pos.sy > height + 20) continue;
+    const sz = Math.max(1, Math.round((phase < 0.5 ? 1.5 : 2) * zoom));
+    ctx.fillStyle = `rgba(248, 250, 252, ${alpha})`;
+    ctx.fillRect(Math.round(pos.sx + sway - sz * 0.5), Math.round(pos.sy), sz, sz);
+  }
+}
+
 function drawRailingStringLights2D(
   ctx: CanvasRenderingContext2D,
   layout: OfficeLayout,
@@ -2479,6 +2714,107 @@ function drawNightFirefliesOverlay(
     ctx.globalAlpha = pulse * 0.95;
     ctx.fillStyle = isLime ? '#bef264' : '#fde68a';
     ctx.fillRect(fx, fy, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+const STICKY_LIGHT_PALETTE = {
+  ink: '#1e293b',
+  border: 'rgba(15, 23, 42, 0.28)',
+  pin: '#e11d48',
+};
+const STICKY_DARK_PALETTE = {
+  ink: '#f8fafc',
+  border: 'rgba(255, 255, 255, 0.34)',
+  pin: '#fde047',
+};
+
+function getStickyNotePalette(hex: string): { ink: string; border: string; pin: string } {
+  const raw = hex.trim();
+  let r = 254;
+  let g = 240;
+  let b = 138;
+  if (raw.startsWith('#')) {
+    const body = raw.slice(1);
+    if (body.length === 3) {
+      r = parseInt(body[0] + body[0], 16);
+      g = parseInt(body[1] + body[1], 16);
+      b = parseInt(body[2] + body[2], 16);
+    } else if (body.length >= 6) {
+      r = parseInt(body.slice(0, 2), 16);
+      g = parseInt(body.slice(2, 4), 16);
+      b = parseInt(body.slice(4, 6), 16);
+    }
+  }
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    return STICKY_LIGHT_PALETTE;
+  }
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.58 ? STICKY_LIGHT_PALETTE : STICKY_DARK_PALETTE;
+}
+
+function drawBreezeButterfliesOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  lighting: LightingMode,
+  now: number
+): void {
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  const isEvening = lighting === 'evening';
+  for (let i = 0; i < 6; i++) {
+    const h1 = ((i * 101 + 37) * 2654435761) >>> 0;
+    const h2 = ((i * 67 + 19) * 2246822519) >>> 0;
+    let bx = (h1 % 1000) / 1000;
+    let by = (h2 % 1000) / 1000;
+
+    // Bias butterflies around the open rooftop void/skyline perimeter
+    const band = i % 4;
+    if (band === 0) {
+      by = 0.08 + by * 0.18;
+    } else if (band === 1) {
+      bx = 0.04 + bx * 0.16;
+    } else if (band === 2) {
+      bx = 0.80 + bx * 0.16;
+    } else {
+      by = 0.74 + by * 0.18;
+    }
+
+    const driftX =
+      Math.sin(now * (0.00055 + (i % 3) * 0.00014) + i * 2.4) * (24 + (i % 3) * 8);
+    const driftY =
+      Math.cos(now * (0.00085 + (i % 4) * 0.00012) + i * 1.9) * (12 + (i % 2) * 6) +
+      Math.sin(now * 0.0028 + i * 1.3) * 3;
+    const fx = Math.round(bx * width + driftX);
+    const fy = Math.round(by * height + driftY);
+    if (fx < -12 || fx > width + 12 || fy < -12 || fy > height + 12) continue;
+
+    const wingOpen = Math.abs(Math.sin(now * (0.0095 + (i % 3) * 0.0018) + i * 1.7)) > 0.36;
+    const wingCol = isEvening
+      ? i % 3 === 0
+        ? '#fde68a'
+        : i % 3 === 1
+        ? '#e9d5ff'
+        : '#fecaca'
+      : i % 3 === 0
+      ? '#fef3c7'
+      : i % 3 === 1
+      ? '#bae6fd'
+      : '#fed7aa';
+
+    ctx.globalAlpha = isEvening ? 0.82 : 0.9;
+    ctx.fillStyle = wingCol;
+    if (wingOpen) {
+      ctx.fillRect(fx - 2, fy - 1, 2, 2);
+      ctx.fillRect(fx + 1, fy - 1, 2, 2);
+    } else {
+      ctx.fillRect(fx - 1, fy - 2, 1, 2);
+      ctx.fillRect(fx + 1, fy - 2, 1, 2);
+    }
+    ctx.fillStyle = isEvening ? '#4c1d95' : '#334155';
+    ctx.fillRect(fx, fy - 1, 1, 3);
   }
   ctx.globalAlpha = 1;
   ctx.restore();
@@ -3232,12 +3568,30 @@ function renderClassic2D(
           if (custom?.mugStyle && custom.mugStyle !== 'none') {
             const mugSpr = atlas.mugs[custom.mugStyle];
             if (mugSpr) c.drawImage(mugSpr as CanvasImageSource, drawOriginX + 44, drawOriginY + 11);
+            if (isOccupied) {
+              const seed = hashItemId(item.id) % 1000;
+              const rawPhase = (now * 0.00048 + seed * 0.001) % 1;
+              const phase = rawPhase < 0 ? rawPhase + 1 : rawPhase;
+              const alpha = Math.sin(phase * Math.PI) * 0.38;
+              if (alpha > 0.04) {
+                const rise = phase * 10;
+                const sway = Math.sin(now * 0.0028 + seed) * (1.2 + phase * 1.4);
+                const sz = phase < 0.5 ? 1.5 : 2;
+                c.fillStyle = `rgba(248, 250, 252, ${alpha})`;
+                c.fillRect(
+                  Math.round(drawOriginX + 47.5 + sway - sz * 0.5),
+                  Math.round(drawOriginY + 10 - rise),
+                  sz,
+                  sz
+                );
+              }
+            }
           }
           if (custom?.plushieStyle && custom.plushieStyle !== 'none') {
             const plushSpr = atlas.plushies[custom.plushieStyle];
             if (plushSpr) c.drawImage(plushSpr as CanvasImageSource, drawOriginX + 5, drawOriginY + 12);
           }
-          if (custom?.stickyText) {
+          if (custom?.stickyText?.trim()) {
             c.fillStyle = custom.stickyColor || '#fef08a';
             c.fillRect(drawOriginX + 50, drawOriginY + 14, 7, 6);
           }
@@ -3329,6 +3683,7 @@ function renderClassic2D(
           if (heldSpr) {
             const hx = p.dir === 'left' ? drawX + 1 : drawX + 18;
             c.drawImage(heldSpr as CanvasImageSource, hx, drawY + 17);
+            drawHeldDrinkFx(c, p.heldItem, hx, drawY + 17, 1, hashItemId(p.userId), now);
           }
         }
       },
@@ -3639,11 +3994,12 @@ function renderClassic2D(
             : v === 'emerald'
             ? '74, 222, 128'
             : '232, 121, 249';
+        const pulse = 1 + 0.12 * Math.sin(now * 0.0042 + hashItemId(item.id) * 0.73);
         drawGlow(
           item.x * TILE_SIZE + 16,
           item.y * TILE_SIZE + 12,
           56,
-          `rgba(${rgb}, ${intensity * 1.35})`
+          `rgba(${rgb}, ${intensity * 1.35 * pulse})`
         );
       } else if (item.type === 'elevator') {
         drawGlow(
@@ -3675,8 +4031,30 @@ function renderClassic2D(
         );
       } else if (item.type === 'vending_machine') {
         drawGlow(item.x * TILE_SIZE + 16, item.y * TILE_SIZE + 14, 44, `rgba(186, 230, 253, ${intensity * 0.9})`);
+        const cx = (item.x + 0.5) * TILE_SIZE;
+        const cy = (item.y + 0.5) * TILE_SIZE;
+        const turn = dirToTurnRad(item.dir ?? 'down');
+        const cos = Math.cos(turn);
+        const sin = Math.sin(turn);
+        const blink = 0.25 + 0.75 * (Math.sin(now * 0.0042 + hashItemId(item.id) * 0.9) > -0.15 ? 1 : 0);
+        // Keypad LED sits at local (+7, -6) and status pixel at (+7, -2)
+        ctx.fillStyle = `rgba(74, 222, 128, ${blink})`;
+        ctx.fillRect(Math.round(cx + 7 * cos - -6 * sin), Math.round(cy + 7 * sin + -6 * cos), 2, 2);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.fillRect(Math.round(cx + 7 * cos - -2 * sin), Math.round(cy + 7 * sin + -2 * cos), 2, 1);
       } else if (item.type === 'coffee_machine') {
         drawGlow(item.x * TILE_SIZE + 16, item.y * TILE_SIZE + 14, 30, `rgba(251, 191, 36, ${intensity * 0.7})`);
+        const cx = (item.x + 0.5) * TILE_SIZE;
+        const cy = (item.y + 0.5) * TILE_SIZE;
+        const turn = dirToTurnRad(item.dir ?? 'down');
+        const cos = Math.cos(turn);
+        const sin = Math.sin(turn);
+        const blink = 0.25 + 0.75 * (Math.sin(now * 0.0038 + hashItemId(item.id) * 1.1) > -0.2 ? 1 : 0);
+        // Red power LED at local (-10, +2), green ready LED at local (+8, +2)
+        ctx.fillStyle = `rgba(248, 113, 113, ${blink})`;
+        ctx.fillRect(Math.round(cx + -10 * cos - 2 * sin), Math.round(cy + -10 * sin + 2 * cos), 2, 2);
+        ctx.fillStyle = `rgba(74, 222, 128, ${blink * 0.95})`;
+        ctx.fillRect(Math.round(cx + 8 * cos - 2 * sin), Math.round(cy + 8 * sin + 2 * cos), 2, 2);
       } else if (item.type === 'atrium_tree') {
         drawGlow(
           (item.x + item.w / 2) * TILE_SIZE,
@@ -4071,7 +4449,8 @@ function renderDiorama25D(
     if (item.type === 'desk_slot') {
       const custom = deskCustomizations[item.id];
       const lit = Boolean(deskOccupied.get(item.id) || assignmentByDesk.has(item.id));
-      const stack = getDeskStack(custom, lit);
+      const stickyCol = custom?.stickyText?.trim() ? custom.stickyColor || '#fef08a' : undefined;
+      const stack = getDeskStack(custom, lit, stickyCol);
       const turn = dirToTurnRad(item.dir ?? 'down');
       stackItems.push({
         depth: floorDepth(wx, wy),
@@ -4182,6 +4561,8 @@ function renderDiorama25D(
               ctx,
               sprite,
               heldSpr,
+              p.heldItem,
+              hashItemId(p.userId),
               screenDir,
               anchor.x + lx,
               anchor.y + ly,
@@ -4208,6 +4589,8 @@ function renderDiorama25D(
           ctx,
           sprite,
           heldSpr,
+          p.heldItem,
+          hashItemId(p.userId),
           screenDir,
           p.x + lx,
           p.y + ly,
@@ -4377,6 +4760,7 @@ function renderDiorama25D(
 
   if (layers.furniture) {
     drawCoffeeSteam25D(ctx, layout.furniture, now, camera, width, height, zoom);
+    drawDeskMugSteam25D(ctx, layout.furniture, deskCustomizations, deskOccupied, now, camera, width, height, zoom);
   }
 
   if (lighting === 'day') {
@@ -4496,12 +4880,13 @@ function renderDiorama25D(
             : v === 'emerald'
             ? '74, 222, 128'
             : '232, 121, 249';
+        const pulse = 1 + 0.12 * Math.sin(now * 0.0042 + hashItemId(item.id) * 0.73);
         drawGlow3D(
           item.x * TILE_SIZE + 16,
           item.y * TILE_SIZE + 16,
           26,
           58,
-          `rgba(${rgb}, ${intensity * 1.35})`
+          `rgba(${rgb}, ${intensity * 1.35 * pulse})`
         );
       } else if (item.type === 'elevator') {
         drawGlow3D(
@@ -4536,13 +4921,32 @@ function renderDiorama25D(
           `rgba(251, 191, 36, ${intensity * 0.55})`
         );
       } else if (item.type === 'vending_machine') {
-        drawGlow3D(
-          item.x * TILE_SIZE + 16,
-          item.y * TILE_SIZE + 16,
-          24,
-          44,
-          `rgba(186, 230, 253, ${intensity * 0.9})`
-        );
+        const cx = item.x * TILE_SIZE + 16;
+        const cy = item.y * TILE_SIZE + 16;
+        drawGlow3D(cx, cy, 24, 44, `rgba(186, 230, 253, ${intensity * 0.9})`);
+        const turn = dirToTurnRad(item.dir ?? 'down');
+        const cos = Math.cos(turn);
+        const sin = Math.sin(turn);
+        const ledPos = projectWorld(cx + 7 * cos - 13 * sin, cy + 7 * sin + 13 * cos, 30, camera, width, height);
+        const sz = Math.max(2, Math.round(2 * zoom));
+        const blink = 0.25 + 0.75 * (Math.sin(now * 0.0042 + hashItemId(item.id) * 0.9) > -0.15 ? 1 : 0);
+        ctx.fillStyle = `rgba(74, 222, 128, ${blink})`;
+        ctx.fillRect(Math.round(ledPos.sx - sz * 0.5), Math.round(ledPos.sy - sz * 0.5), sz, sz);
+      } else if (item.type === 'coffee_machine') {
+        const cx = item.x * TILE_SIZE + 16;
+        const cy = item.y * TILE_SIZE + 16;
+        drawGlow3D(cx, cy, 20, 30, `rgba(251, 191, 36, ${intensity * 0.7})`);
+        const turn = dirToTurnRad(item.dir ?? 'down');
+        const cos = Math.cos(turn);
+        const sin = Math.sin(turn);
+        const sz = Math.max(2, Math.round(2 * zoom));
+        const blink = 0.25 + 0.75 * (Math.sin(now * 0.0038 + hashItemId(item.id) * 1.1) > -0.2 ? 1 : 0);
+        const redPos = projectWorld(cx + -6 * cos - 10 * sin, cy + -6 * sin + 10 * cos, 22, camera, width, height);
+        const greenPos = projectWorld(cx + 6 * cos - 10 * sin, cy + 6 * sin + 10 * cos, 22, camera, width, height);
+        ctx.fillStyle = `rgba(248, 113, 113, ${blink})`;
+        ctx.fillRect(Math.round(redPos.sx - sz * 0.5), Math.round(redPos.sy - sz * 0.5), sz, sz);
+        ctx.fillStyle = `rgba(74, 222, 128, ${blink * 0.95})`;
+        ctx.fillRect(Math.round(greenPos.sx - sz * 0.5), Math.round(greenPos.sy - sz * 0.5), sz, sz);
       } else if (item.type === 'atrium_tree') {
         drawGlow3D(
           (item.x + item.w / 2) * TILE_SIZE,

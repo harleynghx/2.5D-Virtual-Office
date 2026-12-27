@@ -61,13 +61,14 @@ import {
   type UserProfile,
   type UserRole,
 } from './types/backend';
-import type {
-  DeskAssignment,
-  DeskCustomization,
-  FurnitureItem,
-  LightingMode,
-  OfficeFloor,
-  OfficeLayout,
+import {
+  TILE_SIZE,
+  type DeskAssignment,
+  type DeskCustomization,
+  type FurnitureItem,
+  type LightingMode,
+  type OfficeFloor,
+  type OfficeLayout,
 } from './types/office';
 import type {
   ChatMessage,
@@ -272,6 +273,13 @@ export const App: React.FC = () => {
   const floorBannerTimerRef = useRef<number | null>(null);
 
   const floors = useMemo(() => getLayoutFloors(layout), [layout]);
+  const defaultFloorId = useMemo(
+    () =>
+      (layout.defaultFloorId && floors.some((f) => f.id === layout.defaultFloorId)
+        ? layout.defaultFloorId
+        : floors[0]?.id) ?? DEFAULT_FLOOR_ID,
+    [floors, layout.defaultFloorId]
+  );
   const activeFloor = useMemo(
     () => floors.find((f) => f.id === activeFloorId) ?? floors[0],
     [floors, activeFloorId]
@@ -632,6 +640,7 @@ export const App: React.FC = () => {
       const currentFloorId = activeFloorIdRef.current;
       const targetFloor =
         nextFloors.find((f) => f.id === currentFloorId) ??
+        nextFloors.find((f) => f.id === nextLayout.defaultFloorId) ??
         nextFloors.find((f) => f.id === DEFAULT_FLOOR_ID) ??
         nextFloors[0];
       const floorSwitched = targetFloor.id !== currentFloorId;
@@ -702,7 +711,8 @@ export const App: React.FC = () => {
     const defaultLayout = createDefaultOfficeLayout();
     const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
     const savedSpot = loadSavedLocalSpot(activeProfile.id, 96, 64);
-    const initialFloorId = savedSpot?.floorId ?? DEFAULT_FLOOR_ID;
+    const initialFloorId =
+      savedSpot?.floorId ?? defaultLayout.defaultFloorId ?? DEFAULT_FLOOR_ID;
     activeFloorIdRef.current = initialFloorId;
     setActiveFloorId(initialFloorId);
 
@@ -948,7 +958,7 @@ export const App: React.FC = () => {
           if (cancelled) return;
           setChatMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
-            return [...prev, msg].slice(-120);
+            return [...prev, msg].slice(-80);
           });
           if (msg.userId === activeProfile.id) {
             canvasHandleRef.current?.showLocalSpeech(msg.text);
@@ -970,7 +980,7 @@ export const App: React.FC = () => {
             msgs
               .slice()
               .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-              .slice(-120)
+              .slice(-80)
           );
         },
         onConnectionStatusChange: (st) => {
@@ -1048,6 +1058,8 @@ export const App: React.FC = () => {
         const snapFloors = getLayoutFloors(snap.layout);
         const restoredFloor =
           (savedSpot?.floorId && snapFloors.find((f) => f.id === savedSpot.floorId)) ||
+          (snap.layout.defaultFloorId &&
+            snapFloors.find((f) => f.id === snap.layout.defaultFloorId)) ||
           snapFloors.find((f) => f.id === DEFAULT_FLOOR_ID) ||
           snapFloors[0];
         const resolvedFloorId = restoredFloor.id;
@@ -1509,12 +1521,12 @@ export const App: React.FC = () => {
   const peersOnActiveFloor = useMemo(() => {
     const filtered: Record<string, PresenceState> = {};
     for (const [uid, peer] of Object.entries(peers)) {
-      if ((peer.floorId ?? DEFAULT_FLOOR_ID) === activeFloor.id) {
+      if ((peer.floorId ?? defaultFloorId) === activeFloor.id) {
         filtered[uid] = peer;
       }
     }
     return filtered;
-  }, [peers, activeFloor.id]);
+  }, [peers, activeFloor.id, defaultFloorId]);
 
   const floorCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1525,11 +1537,11 @@ export const App: React.FC = () => {
     }
     for (const peer of Object.values(peers)) {
       if (peer.userId === localId) continue;
-      const fid = peer.floorId ?? DEFAULT_FLOOR_ID;
+      const fid = peer.floorId ?? defaultFloorId;
       counts[fid] = (counts[fid] ?? 0) + 1;
     }
     return counts;
-  }, [floors, localPresence, peers, activeFloor.id]);
+  }, [floors, localPresence, peers, activeFloor.id, defaultFloorId]);
 
   const activeDeskItem = useMemo(() => {
     if (!deskModalId) return undefined;
@@ -1665,6 +1677,39 @@ export const App: React.FC = () => {
     ambientEngine.setPlayInBackground(next);
   }, []);
 
+  const syncDailyState = useCallback(() => {
+    const freshCount = loadTodayPomodoroSessions();
+    setPomodoroCompletedSessions((prev) => (prev === freshCount ? prev : freshCount));
+    const freshRituals = loadDailyRituals();
+    setDailyRituals((prev) =>
+      prev.date === freshRituals.date &&
+      prev.focusSessions === freshRituals.focusSessions &&
+      prev.hydrations === freshRituals.hydrations &&
+      prev.socialPings === freshRituals.socialPings &&
+      prev.streakDays === freshRituals.streakDays &&
+      prev.lastCompletedDate === freshRituals.lastCompletedDate &&
+      prev.gym.totalReps === freshRituals.gym.totalReps &&
+      prev.gym.treadmill === freshRituals.gym.treadmill &&
+      prev.gym.bench_press === freshRituals.gym.bench_press &&
+      prev.gym.dumbbell_rack === freshRituals.gym.dumbbell_rack &&
+      prev.gym.punching_bag === freshRituals.gym.punching_bag &&
+      prev.gym.pullup_rig === freshRituals.gym.pullup_rig &&
+      prev.gym.yoga_mat === freshRituals.gym.yoga_mat
+        ? prev
+        : freshRituals
+    );
+  }, []);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncDailyState();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [syncDailyState]);
+
   const advancePomodoroPhase = useCallback(
     (completed: boolean) => {
       const curPhase = pomodoroPhaseRef.current;
@@ -1684,12 +1729,14 @@ export const App: React.FC = () => {
         ambientEngine.playFocusBell(nextPhase);
         if (curPhase === 'focus') {
           canvasHandleRef.current?.celebratePomodoro?.();
-          setPomodoroCompletedSessions((c) => {
-            const nextCount = c + 1;
-            saveTodayPomodoroSessions(nextCount);
-            return nextCount;
-          });
-          setDailyRituals(recordFocusSession());
+          const nextRituals = recordFocusSession();
+          setDailyRituals(nextRituals);
+          const nextCount = Math.max(
+            loadTodayPomodoroSessions() + 1,
+            nextRituals.focusSessions
+          );
+          saveTodayPomodoroSessions(nextCount);
+          setPomodoroCompletedSessions(nextCount);
           showToast(`Focus complete! Time for a ${preset.breakMin}m break.`);
         } else {
           showToast('Break complete! Ready for the next focus sprint.');
@@ -1802,7 +1849,7 @@ export const App: React.FC = () => {
         showToast(`Stopped following ${peer.displayName}`);
         return;
       }
-      const peerFloorId = peer.floorId ?? DEFAULT_FLOOR_ID;
+      const peerFloorId = peer.floorId ?? defaultFloorId;
       const targetFloor = floors.find((f) => f.id === peerFloorId);
       if (peerFloorId !== activeFloorIdRef.current && !targetFloor) {
         showToast(`${peer.displayName}'s floor is no longer available`);
@@ -1819,7 +1866,7 @@ export const App: React.FC = () => {
         showToast(`Following ${peer.displayName}`);
       }
     },
-    [floors, followTargetUserId, layout, profile, showToast, switchFloor]
+    [defaultFloorId, floors, followTargetUserId, layout, profile, showToast, switchFloor]
   );
 
   // Auto-follow across floors & clean up if the followed peer leaves or their floor is deleted
@@ -1843,7 +1890,7 @@ export const App: React.FC = () => {
       return;
     }
     followTargetNameRef.current = peer.displayName;
-    const peerFloorId = peer.floorId ?? DEFAULT_FLOOR_ID;
+    const peerFloorId = peer.floorId ?? defaultFloorId;
     if (peerFloorId !== activeFloor.id) {
       const targetFloor = floors.find((f) => f.id === peerFloorId);
       if (!targetFloor) {
@@ -1862,6 +1909,7 @@ export const App: React.FC = () => {
     activeFloor.id,
     adminEditMode,
     blockingModalOpen,
+    defaultFloorId,
     floors,
     followTargetUserId,
     layout,
@@ -2030,6 +2078,7 @@ export const App: React.FC = () => {
                 emote,
                 sentAt: Date.now(),
               });
+              setDailyRituals(recordSocialPing());
             }}
             adminEditMode={false}
             adminTool={{ kind: 'move' }}
@@ -2305,7 +2354,7 @@ export const App: React.FC = () => {
           }}
           onFocusPlayer={(p) => {
             handleCancelFollow();
-            const peerFloorId = p.floorId ?? DEFAULT_FLOOR_ID;
+            const peerFloorId = p.floorId ?? defaultFloorId;
             if (peerFloorId !== activeFloor.id) {
               const targetFloor = floors.find((f) => f.id === peerFloorId);
               if (!targetFloor) {
@@ -2463,11 +2512,11 @@ export const App: React.FC = () => {
                 setLayout(nextFullLayout);
                 const nextFloors = getLayoutFloors(nextFullLayout);
                 const existing = nextFloors.find((f) => f.id === activeFloorIdRef.current);
-                const targetFloor = existing ?? nextFloors[0];
-                if (!existing && targetFloor) {
-                  activeFloorIdRef.current = targetFloor.id;
-                  setActiveFloorId(targetFloor.id);
-                }
+                const targetFloor =
+                  existing ??
+                  nextFloors.find((f) => f.id === nextFullLayout.defaultFloorId) ??
+                  nextFloors.find((f) => f.id === DEFAULT_FLOOR_ID) ??
+                  nextFloors[0];
                 clampLocalPlayerToLayout(nextFullLayout, true);
                 setAdminEditMode(false);
                 showToast(
@@ -2509,8 +2558,11 @@ export const App: React.FC = () => {
         pomodoroPhase={pomodoroPhase}
         onTogglePomodoro={() => {
           const next = !showPomodoro;
+          if (next) {
+            syncDailyState();
+            setShowAmbient(false);
+          }
           setShowPomodoro(next);
-          if (next) setShowAmbient(false);
           soundEngine.playSfx('uiClick');
         }}
         ambientActive={ambientActive}
@@ -2816,10 +2868,18 @@ export const App: React.FC = () => {
           onSelectZone={(floorId, zone) => {
             const target = floors.find((f) => f.id === floorId);
             if (!target) return;
+            const reachableFrom =
+              floorId === activeFloor.id && localPresenceRef.current
+                ? {
+                    x: Math.floor(localPresenceRef.current.x / TILE_SIZE),
+                    y: Math.floor(localPresenceRef.current.y / TILE_SIZE),
+                  }
+                : undefined;
             const spot = findNearestWalkableWorldSpot(
               getFloorAsLayout(layout, floorId),
               zone.x,
-              zone.y
+              zone.y,
+              reachableFrom
             );
             if (floorId === activeFloor.id) {
               setShowElevatorModal(false);

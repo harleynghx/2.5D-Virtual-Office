@@ -248,6 +248,38 @@ export default defineConfig({
           if (normalized.endsWith('/src/engine/avatarSprites.ts')) {
             return 'engine-avatars';
           }
+          if (normalized.endsWith('/src/data/defaultOffice.ts')) {
+            return 'data-office';
+          }
+          if (normalized.endsWith('/src/data/changelog.ts')) {
+            return 'data-changelog';
+          }
+          if (
+            normalized.endsWith('/src/audio/soundEngine.ts') ||
+            normalized.endsWith('/src/audio/ambientEngine.ts')
+          ) {
+            return 'audio-engine';
+          }
+          if (
+            normalized.endsWith('/src/engine/officeSprites.ts') ||
+            normalized.endsWith('/src/engine/companionPetSprites.ts') ||
+            normalized.endsWith('/src/engine/officePetSprite.ts')
+          ) {
+            return 'engine-sprites';
+          }
+          if (
+            normalized.endsWith('/src/engine/combat.ts') ||
+            normalized.endsWith('/src/engine/combatVfx.ts') ||
+            normalized.endsWith('/src/engine/weaponSprites.ts')
+          ) {
+            return 'engine-combat';
+          }
+          if (normalized.endsWith('/src/backend/supabaseBackend.ts')) {
+            return 'backend-supabase';
+          }
+          if (normalized.endsWith('/src/backend/localDemoBackend.ts')) {
+            return 'backend-demo';
+          }
         },
       },
     },

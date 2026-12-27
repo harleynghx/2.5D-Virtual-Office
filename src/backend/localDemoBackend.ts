@@ -55,7 +55,7 @@ const SCORES_KEY = 'scores:v1';
 const DEMO_INVITE_KEY = 'vo:invite_code:v1';
 
 const MAX_WB_STROKES = 500;
-const MAX_CHAT_MESSAGES = 120;
+const MAX_CHAT_MESSAGES = 80;
 
 type BroadcastBody =
   | { kind: 'presence_ping'; senderId: string; state: PresenceState }
@@ -474,9 +474,11 @@ export class LocalDemoBackend implements OfficeBackend {
       }
     }
 
-    const chatMessages = Array.isArray(lanState?.chatMessages)
-      ? lanState.chatMessages
-      : readJson<ChatMessage[]>(CHAT_KEY, []);
+    const chatMessages = (
+      Array.isArray(lanState?.chatMessages)
+        ? lanState.chatMessages
+        : readJson<ChatMessage[]>(CHAT_KEY, [])
+    ).slice(-MAX_CHAT_MESSAGES);
     const whiteboardStrokes = Array.isArray(lanState?.whiteboardStrokes)
       ? lanState.whiteboardStrokes
       : readJson<WhiteboardStroke[]>(WB_STROKES_KEY, []);
@@ -982,13 +984,16 @@ export class LocalDemoBackend implements OfficeBackend {
   }
 
   async unclaimDesk(deskId: string): Promise<DeskAssignment[]> {
+    if (!this.profile) throw new Error('Not signed in');
     const existing = readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
+    const target = existing.find((a) => a.deskId === deskId);
+    if (target && target.userId !== this.profile.id && !isAdminRole(this.profile.role)) {
+      throw new Error('Only the desk owner or an admin can unclaim this desk');
+    }
     const next = existing.filter((a) => a.deskId !== deskId);
     writeJson(DESK_ASSIGN_KEY, next);
     this.removeDeskCustomizationLocal(deskId);
-    if (this.profile) {
-      this.post({ kind: 'desk_assign', senderId: this.profile.id, assignments: next });
-    }
+    this.post({ kind: 'desk_assign', senderId: this.profile.id, assignments: next });
     this.handlers.onDeskAssignmentsUpdated?.(next);
     return next;
   }

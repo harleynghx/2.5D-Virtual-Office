@@ -276,22 +276,109 @@ export function findDeskFloorId(
   return null;
 }
 
+function computeReachableTiles(
+  view: OfficeLayout,
+  originTx: number,
+  originTy: number
+): Uint8Array | null {
+  const w = view.width;
+  const h = view.height;
+  if (w <= 0 || h <= 0) return null;
+  const ox = Math.max(0, Math.min(w - 1, Math.floor(originTx)));
+  const oy = Math.max(0, Math.min(h - 1, Math.floor(originTy)));
+  if (!Number.isFinite(ox) || !Number.isFinite(oy)) return null;
+
+  const dirs: [number, number][] = [
+    [0, 1],
+    [1, 0],
+    [-1, 0],
+    [0, -1],
+  ];
+
+  let seedX = ox;
+  let seedY = oy;
+  if (isTileSolid(view, seedX, seedY, { allowChairTiles: false })) {
+    // Anchor itself sits on a solid tile; find nearest walkable seed first.
+    const seedVisited = new Uint8Array(w * h);
+    const seedQueue: number[] = [seedY * w + seedX];
+    seedVisited[seedY * w + seedX] = 1;
+    let found = false;
+    let sh = 0;
+    while (sh < seedQueue.length && !found) {
+      const idx = seedQueue[sh++];
+      const cx = idx % w;
+      const cy = (idx - cx) / w;
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const nIdx = ny * w + nx;
+        if (seedVisited[nIdx]) continue;
+        seedVisited[nIdx] = 1;
+        if (!isTileSolid(view, nx, ny, { allowChairTiles: false })) {
+          seedX = nx;
+          seedY = ny;
+          found = true;
+          break;
+        }
+        seedQueue.push(nIdx);
+      }
+    }
+    if (!found) return null;
+  }
+
+  const reachable = new Uint8Array(w * h);
+  const startIdx = seedY * w + seedX;
+  reachable[startIdx] = 1;
+  const queue: number[] = [startIdx];
+  let head = 0;
+  while (head < queue.length) {
+    const idx = queue[head++];
+    const cx = idx % w;
+    const cy = (idx - cx) / w;
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const nIdx = ny * w + nx;
+      if (reachable[nIdx]) continue;
+      if (isTileSolid(view, nx, ny, { allowChairTiles: false })) continue;
+      reachable[nIdx] = 1;
+      queue.push(nIdx);
+    }
+  }
+  return reachable;
+}
+
 export function findNearestWalkableWorldSpot(
   view: OfficeLayout,
   startTx: number,
-  startTy: number
+  startTy: number,
+  reachableFrom?: { x: number; y: number }
 ): { x: number; y: number } | null {
   const w = view.width;
   const h = view.height;
+  if (w <= 0 || h <= 0) return null;
   const sx = Math.max(0, Math.min(w - 1, Math.floor(startTx)));
   const sy = Math.max(0, Math.min(h - 1, Math.floor(startTy)));
 
-  if (!isTileSolid(view, sx, sy, { allowChairTiles: false })) {
+  const anchor = reachableFrom ?? view.spawn;
+  const reachable =
+    anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)
+      ? computeReachableTiles(view, anchor.x, anchor.y)
+      : null;
+
+  const isValidTile = (tx: number, ty: number): boolean => {
+    if (isTileSolid(view, tx, ty, { allowChairTiles: false })) return false;
+    return reachable ? reachable[ty * w + tx] === 1 : true;
+  };
+
+  if (isValidTile(sx, sy)) {
     return { x: (sx + 0.5) * TILE_SIZE, y: (sy + 0.5) * TILE_SIZE };
   }
 
   const visited = new Uint8Array(w * h);
-  const queue: [number, number][] = [[sx, sy]];
+  const queue: number[] = [sy * w + sx];
   visited[sy * w + sx] = 1;
   const dirs: [number, number][] = [
     [0, 1],
@@ -302,18 +389,20 @@ export function findNearestWalkableWorldSpot(
 
   let head = 0;
   while (head < queue.length) {
-    const [cx, cy] = queue[head++];
+    const idx = queue[head++];
+    const cx = idx % w;
+    const cy = (idx - cx) / w;
     for (const [dx, dy] of dirs) {
       const nx = cx + dx;
       const ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const idx = ny * w + nx;
-      if (visited[idx]) continue;
-      visited[idx] = 1;
-      if (!isTileSolid(view, nx, ny, { allowChairTiles: false })) {
+      const nIdx = ny * w + nx;
+      if (visited[nIdx]) continue;
+      visited[nIdx] = 1;
+      if (isValidTile(nx, ny)) {
         return { x: (nx + 0.5) * TILE_SIZE, y: (ny + 0.5) * TILE_SIZE };
       }
-      queue.push([nx, ny]);
+      queue.push(nIdx);
     }
   }
 
