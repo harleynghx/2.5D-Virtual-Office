@@ -26,7 +26,8 @@ export type SfxName =
   | 'bowShot'
   | 'plasmaHammer'
   | 'dashWhoosh'
-  | 'elevatorDing';
+  | 'elevatorDing'
+  | 'petChirp';
 
 export interface JukeboxTrack {
   id: number;
@@ -157,7 +158,7 @@ class SoundEngine {
     }
   }
 
-  playSfx(name: SfxName): void {
+  playSfx(name: SfxName, species?: string): void {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
@@ -349,6 +350,78 @@ class SoundEngine {
         this.tone(ctx, now + 0.16, 1318.5, 1318.5, 0.6, 'sine', 0.078);
         this.tone(ctx, now + 0.16, 1318.5, 1318.5, 0.5, 'triangle', 0.03);
         this.tone(ctx, now + 0.16, 2637, 2637, 0.28, 'sine', 0.012);
+        break;
+      }
+      case 'petChirp': {
+        if (ctx.state !== 'running') break;
+        switch (species) {
+          case 'volt_mouse': {
+            // Electric zip
+            this.tone(ctx, now, 880, 1480, 0.06, 'sawtooth', 0.036);
+            this.tone(ctx, now + 0.045, 1174.66, 1760, 0.065, 'triangle', 0.055);
+            this.playNoiseBurst(ctx, ctx.destination, now + 0.02, 0.03, 0.022, 4200);
+            break;
+          }
+          case 'ember_lizard': {
+            // Warm crackle-purr
+            this.tone(ctx, now, 340, 440, 0.085, 'triangle', 0.075);
+            this.tone(ctx, now + 0.055, 420, 520, 0.095, 'triangle', 0.065);
+            this.playNoiseBurst(ctx, ctx.destination, now + 0.015, 0.04, 0.024, 2400);
+            this.playNoiseBurst(ctx, ctx.destination, now + 0.08, 0.032, 0.02, 3100);
+            break;
+          }
+          case 'aqua_turtle': {
+            // Watery bloop
+            this.tone(ctx, now, 420, 680, 0.085, 'sine', 0.08);
+            this.tone(ctx, now + 0.065, 520, 880, 0.09, 'sine', 0.065);
+            break;
+          }
+          case 'sprout_frog': {
+            // Low double ribbit
+            this.tone(ctx, now, 185, 265, 0.075, 'triangle', 0.09);
+            this.tone(ctx, now + 0.075, 210, 315, 0.085, 'square', 0.028);
+            break;
+          }
+          case 'fluff_fox': {
+            // Soft cheerful yip
+            this.tone(ctx, now, 740, 1120, 0.06, 'sine', 0.07);
+            this.tone(ctx, now + 0.05, 1120, 840, 0.08, 'triangle', 0.06);
+            break;
+          }
+          case 'ghost_imp': {
+            // Eerie wispy vibrato
+            const osc = ctx.createOscillator();
+            const lfo = ctx.createOscillator();
+            const lfoGain = ctx.createGain();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(520, now);
+            osc.frequency.exponentialRampToValueAtTime(640, now + 0.09);
+            osc.frequency.exponentialRampToValueAtTime(480, now + 0.22);
+            lfo.type = 'sine';
+            lfo.frequency.setValueAtTime(22, now);
+            lfoGain.gain.setValueAtTime(24, now);
+            lfo.connect(lfoGain);
+            lfoGain.connect(osc.frequency);
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.linearRampToValueAtTime(0.068, now + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.23);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            lfo.start(now);
+            osc.start(now);
+            lfo.stop(now + 0.24);
+            osc.stop(now + 0.24);
+            break;
+          }
+          default: {
+            // Playful ascending triangle chirp (660 -> 880 -> 1046Hz)
+            this.tone(ctx, now, 660, 880, 0.075, 'triangle', 0.07);
+            this.tone(ctx, now + 0.06, 880, 1046, 0.095, 'triangle', 0.075);
+            this.tone(ctx, now + 0.12, 1046, 1174.66, 0.065, 'triangle', 0.045);
+            break;
+          }
+        }
         break;
       }
     }

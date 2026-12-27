@@ -1,5 +1,12 @@
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
-import type { AvatarConfig, AvatarSkin } from '../types/avatar';
+import {
+  COMPANION_PET_META,
+  DEFAULT_AVATAR_CONFIG,
+  type AvatarConfig,
+  type AvatarSkin,
+  type CompanionPetConfig,
+  type CompanionPetSpecies,
+} from '../types/avatar';
 import {
   isAdminRole,
   isOwnerRole,
@@ -116,6 +123,46 @@ function normalizeFloorId(floorId: string | undefined | null): string {
   return typeof floorId === 'string' && floorId ? floorId : 'floor-1';
 }
 
+const VALID_PET_SPECIES = new Set<string>(Object.keys(COMPANION_PET_META));
+
+function sanitizeCompanionPet(raw: unknown): CompanionPetConfig {
+  if (!raw || typeof raw !== 'object') return { species: 'none' };
+  const obj = raw as Record<string, unknown>;
+  const species: CompanionPetSpecies =
+    typeof obj.species === 'string' && VALID_PET_SPECIES.has(obj.species)
+      ? (obj.species as CompanionPetSpecies)
+      : 'none';
+  if (species === 'none') return { species: 'none' };
+  const trimmedName = typeof obj.name === 'string' ? obj.name.trim().slice(0, 16) : '';
+  return trimmedName ? { species, name: trimmedName } : { species };
+}
+
+function sanitizeAvatarConfig(raw: unknown): AvatarConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<AvatarConfig>) : {};
+  return {
+    ...DEFAULT_AVATAR_CONFIG,
+    ...obj,
+    pet: sanitizeCompanionPet(obj.pet),
+  };
+}
+
+function encodeAvatarForWire(avatar: AvatarConfig): AvatarConfig {
+  const { pet, ...rest } = avatar;
+  const cleanPet = sanitizeCompanionPet(pet);
+  if (cleanPet.species === 'none') {
+    return rest;
+  }
+  return { ...rest, pet: cleanPet };
+}
+
+function encodePresenceForWire(state: PresenceState): PresenceState {
+  return {
+    ...state,
+    floorId: normalizeFloorId(state.floorId),
+    avatar: encodeAvatarForWire(state.avatar),
+  };
+}
+
 type LanStateSnapshot = {
   layout?: OfficeLayout | null;
   deskAssignments?: DeskAssignment[] | null;
@@ -158,7 +205,8 @@ export class LocalDemoBackend implements OfficeBackend {
       }
       const raw = sessionStorage.getItem(TAB_PROFILE_KEY);
       if (!raw) return null;
-      this.profile = JSON.parse(raw) as UserProfile;
+      const parsed = JSON.parse(raw) as UserProfile;
+      this.profile = { ...parsed, avatar: sanitizeAvatarConfig(parsed.avatar) };
       return this.profile;
     } catch {
       return null;
@@ -176,7 +224,7 @@ export class LocalDemoBackend implements OfficeBackend {
       displayName: displayName.trim().slice(0, 32) || 'Guest',
       roleTitle: roleTitle.trim().slice(0, 40) || 'Team Member',
       role: 'owner',
-      avatar,
+      avatar: sanitizeAvatarConfig(avatar),
     };
     this.profile = profile;
     sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(profile));
@@ -209,7 +257,14 @@ export class LocalDemoBackend implements OfficeBackend {
     patch: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'avatar'>>
   ): Promise<UserProfile> {
     if (!this.profile) throw new Error('Not signed in');
-    this.profile = { ...this.profile, ...patch };
+    this.profile = {
+      ...this.profile,
+      ...patch,
+      avatar:
+        patch.avatar !== undefined
+          ? sanitizeAvatarConfig(patch.avatar)
+          : sanitizeAvatarConfig(this.profile.avatar),
+    };
     sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
     if (this.localPresence) {
       this.localPresence = {
@@ -243,15 +298,20 @@ export class LocalDemoBackend implements OfficeBackend {
     this.disconnectSync();
     const myToken = ++this.connectionToken;
 
-    this.profile = profile;
+    const cleanProfile: UserProfile = {
+      ...profile,
+      avatar: sanitizeAvatarConfig(profile.avatar),
+    };
+    this.profile = cleanProfile;
     this.localPresence = {
       ...initialPresence,
+      avatar: sanitizeAvatarConfig(initialPresence.avatar),
       floorId: normalizeFloorId(initialPresence.floorId),
       lastSeen: Date.now(),
     };
     this.handlers = handlers;
     this.peers.clear();
-    this.peers.set(profile.id, this.localPresence);
+    this.peers.set(cleanProfile.id, this.localPresence);
 
     // 1. Same-browser multi-tab BroadcastChannel
     this.channel = new BroadcastChannel(CHANNEL_NAME);
@@ -324,6 +384,7 @@ export class LocalDemoBackend implements OfficeBackend {
         if (uid !== profile.id && st) {
           this.peers.set(uid, {
             ...st,
+            avatar: sanitizeAvatarConfig(st.avatar),
             floorId: normalizeFloorId(st.floorId),
             lastSeen: Date.now(),
           });
@@ -485,8 +546,12 @@ export class LocalDemoBackend implements OfficeBackend {
   }
 
   private post(body: BroadcastBody): void {
+    const wireBody: BroadcastBody =
+      body.kind === 'presence_ping'
+        ? { ...body, state: encodePresenceForWire(body.state) }
+        : body;
     const envelope: BroadcastEnvelope = {
-      ...body,
+      ...wireBody,
       tabId: this.tabId,
       msgId: makeId('m'),
     };
@@ -527,6 +592,7 @@ export class LocalDemoBackend implements OfficeBackend {
         const isNew = !this.peers.has(msg.senderId);
         this.peers.set(msg.senderId, {
           ...msg.state,
+          avatar: sanitizeAvatarConfig(msg.state.avatar),
           floorId: normalizeFloorId(msg.state.floorId),
           lastSeen: Date.now(),
         });
@@ -704,6 +770,7 @@ export class LocalDemoBackend implements OfficeBackend {
   async updatePresence(state: PresenceState): Promise<void> {
     this.localPresence = {
       ...state,
+      avatar: sanitizeAvatarConfig(state.avatar),
       floorId: normalizeFloorId(state.floorId),
       lastSeen: Date.now(),
     };

@@ -2,9 +2,12 @@ import { createClient, type RealtimeChannel, type SupabaseClient } from '@supaba
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
 import { MAX_FLOORS, MAX_TOTAL_TILES } from '../engine/floorUtils';
 import {
+  COMPANION_PET_META,
   DEFAULT_AVATAR_CONFIG,
   type AvatarConfig,
   type AvatarSkin,
+  type CompanionPetConfig,
+  type CompanionPetSpecies,
   type Direction,
   type EmoteId,
   type HeldItem,
@@ -44,6 +47,38 @@ import type {
   WhiteboardStroke,
 } from '../types/realtime';
 
+const VALID_PET_SPECIES = new Set<string>(Object.keys(COMPANION_PET_META));
+
+function sanitizeCompanionPet(raw: unknown): CompanionPetConfig {
+  if (!raw || typeof raw !== 'object') return { species: 'none' };
+  const obj = raw as Record<string, unknown>;
+  const species: CompanionPetSpecies =
+    typeof obj.species === 'string' && VALID_PET_SPECIES.has(obj.species)
+      ? (obj.species as CompanionPetSpecies)
+      : 'none';
+  if (species === 'none') return { species: 'none' };
+  const trimmedName = typeof obj.name === 'string' ? obj.name.trim().slice(0, 16) : '';
+  return trimmedName ? { species, name: trimmedName } : { species };
+}
+
+function sanitizeAvatarConfig(raw: unknown): AvatarConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<AvatarConfig>) : {};
+  return {
+    ...DEFAULT_AVATAR_CONFIG,
+    ...obj,
+    pet: sanitizeCompanionPet(obj.pet),
+  };
+}
+
+function encodeAvatarForWire(avatar: AvatarConfig): AvatarConfig {
+  const { pet, ...rest } = avatar;
+  const cleanPet = sanitizeCompanionPet(pet);
+  if (cleanPet.species === 'none') {
+    return rest;
+  }
+  return { ...rest, pet: cleanPet };
+}
+
 interface DbProfileRow {
   id: string;
   display_name: string;
@@ -58,10 +93,11 @@ function mapProfileRow(row: DbProfileRow): UserProfile {
     displayName: row.display_name,
     roleTitle: row.role_title,
     role: row.role,
-    avatar: { ...DEFAULT_AVATAR_CONFIG, ...(row.avatar ?? {}) },
+    avatar: sanitizeAvatarConfig(row.avatar),
   };
 }
 
+// Strictly 8 top-level keys (Supabase Presence limit is 10): u, n, rt, r, av, st, p, t
 interface CompactPresenceWire {
   u: string;
   n: string;
@@ -92,7 +128,7 @@ function encodePresenceWire(state: PresenceState): CompactPresenceWire {
     n: state.displayName,
     rt: state.roleTitle,
     r: state.role,
-    av: state.avatar,
+    av: encodeAvatarForWire(state.avatar),
     st: {
       s: state.status,
       c: state.customStatus,
@@ -119,13 +155,12 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
   if (typeof obj.u === 'string') {
     const st = (obj.st && typeof obj.st === 'object' ? obj.st : {}) as Record<string, unknown>;
     const p = (obj.p && typeof obj.p === 'object' ? obj.p : {}) as Record<string, unknown>;
-    const av = obj.av && typeof obj.av === 'object' ? (obj.av as Partial<AvatarConfig>) : {};
     return {
       userId: obj.u,
       displayName: typeof obj.n === 'string' ? obj.n : 'Teammate',
       roleTitle: typeof obj.rt === 'string' ? obj.rt : 'Team Member',
       role: (obj.r as UserRole) ?? 'member',
-      avatar: { ...DEFAULT_AVATAR_CONFIG, ...av },
+      avatar: sanitizeAvatarConfig(obj.av),
       status: (st.s as UserStatus) ?? 'working',
       customStatus: typeof st.c === 'string' ? st.c : '',
       heldItem: (st.h as HeldItem) ?? 'none',
@@ -143,13 +178,12 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
   }
 
   if (typeof obj.userId === 'string') {
-    const av = obj.avatar && typeof obj.avatar === 'object' ? (obj.avatar as Partial<AvatarConfig>) : {};
     return {
       userId: obj.userId,
       displayName: typeof obj.displayName === 'string' ? obj.displayName : 'Teammate',
       roleTitle: typeof obj.roleTitle === 'string' ? obj.roleTitle : 'Team Member',
       role: (obj.role as UserRole) ?? 'member',
-      avatar: { ...DEFAULT_AVATAR_CONFIG, ...av },
+      avatar: sanitizeAvatarConfig(obj.avatar),
       status: (obj.status as UserStatus) ?? 'working',
       customStatus: typeof obj.customStatus === 'string' ? obj.customStatus : '',
       heldItem: (obj.heldItem as HeldItem) ?? 'none',
@@ -627,7 +661,7 @@ export class SupabaseBackend implements OfficeBackend {
     const updateBody: Record<string, unknown> = {};
     if (patch.displayName !== undefined) updateBody.display_name = patch.displayName;
     if (patch.roleTitle !== undefined) updateBody.role_title = patch.roleTitle;
-    if (patch.avatar !== undefined) updateBody.avatar = patch.avatar;
+    if (patch.avatar !== undefined) updateBody.avatar = sanitizeAvatarConfig(patch.avatar);
 
     const { data, error } = await this.client
       .from('profiles')

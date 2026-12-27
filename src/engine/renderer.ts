@@ -1,5 +1,6 @@
 import { FURNITURE_SPECS } from '../data/defaultOffice';
 import {
+  COMPANION_PET_META,
   EMOTE_META,
   STATUS_META,
   type Direction,
@@ -27,6 +28,8 @@ import {
   type CameraState,
   type ViewMode,
 } from './camera';
+import type { CompanionPetRenderItem } from './companionPet';
+import { getCompanionPetSpriteSet } from './companionPetSprites';
 import {
   getAutoWallFamily,
   getAutoWallMask,
@@ -113,6 +116,8 @@ export interface RenderSceneInput {
   shakeOffset?: { x: number; y: number };
   editorPreview?: EditorPreview;
   editorLayers?: EditorLayerVisibility;
+  companionPets?: CompanionPetRenderItem[];
+  hoveredPetUserId?: string | null;
 }
 
 interface RenderableEntity {
@@ -420,6 +425,121 @@ function drawPetBillboard(
   ctx.imageSmoothingEnabled = false;
   const size = Math.round(30 * scale);
   ctx.drawImage(sprite as CanvasImageSource, -Math.floor(size / 2), -size - Math.round(bob * scale), size, size);
+  ctx.restore();
+}
+
+function drawCompanionPetBillboard(
+  ctx: CanvasRenderingContext2D,
+  pet: CompanionPetRenderItem,
+  sprite: SpriteSurface,
+  footX: number,
+  footY: number,
+  scale: number,
+  now: number
+): void {
+  const fx = Math.round(footX);
+  const fy = Math.round(footY);
+  const size = Math.round(24 * scale);
+  // companionPet.ts encodes upward lift (hop, cheer, ghost_imp hover) as negative bob.
+  const liftPx = Math.round(pet.bob * scale);
+
+  ctx.save();
+  ctx.translate(fx, fy);
+
+  // Soft ground shadow anchored to floor; subtly shrinks as the pet lifts/hovers.
+  const liftRatio = Math.min(0.35, Math.max(0, -pet.bob / 24));
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(
+    0,
+    0,
+    Math.max(4, (9.5 - liftRatio * 8) * scale),
+    Math.max(2, (3.4 - liftRatio * 2.5) * scale),
+    0,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+
+  // Warm subtle glow right around ember_lizard even before the night light pass.
+  if (pet.species === 'ember_lizard') {
+    const flicker = 0.85 + 0.15 * Math.sin(now * 0.011 + pet.x * 0.1);
+    ctx.fillStyle = `rgba(251, 146, 60, ${0.14 * flicker})`;
+    ctx.beginPath();
+    ctx.ellipse(0, -Math.round(4 * scale) + liftPx * 0.4, 10 * scale, 5 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(
+    sprite as CanvasImageSource,
+    -Math.floor(size / 2),
+    -size + liftPx,
+    size,
+    size
+  );
+
+  // Floating pixel Zzz when sleeping
+  if (pet.isSleeping) {
+    const drawPixelZ = (ox: number, oy: number, sz: number, alpha: number) => {
+      if (alpha <= 0.06) return;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(ox + 1, oy + 1, sz, sz);
+      ctx.fillStyle = '#e0f2fe';
+      const u = Math.max(1, Math.round(sz / 4));
+      ctx.fillRect(ox, oy, sz, u);
+      ctx.fillRect(ox + Math.max(0, sz - u * 2), oy + u, u, u);
+      ctx.fillRect(ox + u, oy + u * 2, u, u);
+      ctx.fillRect(ox, oy + sz - u, sz, u);
+      ctx.restore();
+    };
+    const p1 = pet.sleepPhase % 1;
+    const p2 = (pet.sleepPhase + 0.4) % 1;
+    const s1 = Math.max(4, Math.round(5 * scale));
+    const s2 = Math.max(3, Math.round(4 * scale));
+    drawPixelZ(
+      Math.round(5 * scale + Math.sin(p1 * Math.PI * 2) * 2 * scale),
+      Math.round(-size - 3 * scale - p1 * 12 * scale + liftPx),
+      s1,
+      Math.sin(p1 * Math.PI)
+    );
+    drawPixelZ(
+      Math.round(10 * scale + Math.cos(p2 * Math.PI * 2) * 2 * scale),
+      Math.round(-size - 8 * scale - p2 * 10 * scale + liftPx),
+      s2,
+      Math.sin(p2 * Math.PI) * 0.85
+    );
+  }
+
+  // Tiny pixel heart when hopping (emote or petted reaction)
+  if (pet.isHopping) {
+    const hs = Math.max(1, Math.round(1.4 * scale));
+    const hx = Math.round(-2.5 * hs);
+    const hy = Math.round(-size - 7 * scale + liftPx - Math.abs(Math.sin(now * 0.014)) * 2.5 * scale);
+    ctx.fillStyle = '#fb7185';
+    ctx.fillRect(hx + hs, hy, hs, hs);
+    ctx.fillRect(hx + hs * 3, hy, hs, hs);
+    ctx.fillRect(hx, hy + hs, hs * 5, hs);
+    ctx.fillRect(hx + hs, hy + hs * 2, hs * 3, hs);
+    ctx.fillRect(hx + hs * 2, hy + hs * 3, hs, hs);
+  }
+
+  // Tiny pixel sparkles when cheering
+  if (pet.isCheering) {
+    const accent = COMPANION_PET_META[pet.species].accentColor;
+    const ps = Math.max(1, Math.round(2 * scale));
+    const t = now * 0.014;
+    for (let i = 0; i < 3; i++) {
+      const ang = t + i * 2.1;
+      const rx = Math.round(Math.cos(ang) * 11 * scale);
+      const ry = Math.round(-size * 0.7 + liftPx + Math.sin(ang * 1.4) * 5 * scale);
+      ctx.fillStyle = i % 2 === 0 ? accent : '#fef08a';
+      ctx.fillRect(rx - Math.floor(ps / 2), ry - Math.floor(ps / 2), ps, ps);
+    }
+  }
+
   ctx.restore();
 }
 
@@ -1410,6 +1530,40 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     }
   }
 
+  // Hovered companion pet nickname pill (shared 2D & 2.5D native-DPR overlay)
+  if (input.hoveredPetUserId && input.companionPets && input.companionPets.length > 0) {
+    const hoveredPet = input.companionPets.find((pt) => pt.userId === input.hoveredPetUserId);
+    if (hoveredPet) {
+      const meta = COMPANION_PET_META[hoveredPet.species];
+      const petPos = toScreen(
+        hoveredPet.x,
+        flat ? hoveredPet.y - 28 + hoveredPet.bob : hoveredPet.y,
+        flat ? 0 : Math.max(24, 28 - hoveredPet.bob)
+      );
+      const label = hoveredPet.name || meta.defaultName || meta.label;
+      ctx.save();
+      ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
+      const tw = ctx.measureText(label).width + 16;
+      const ph = 16;
+      const bx = Math.max(8, Math.min(width - tw - 8, Math.round(petPos.sx - tw / 2)));
+      const by = Math.max(8, Math.min(height - ph - 8, Math.round(petPos.sy - 14)));
+      ctx.fillStyle = 'rgba(13, 20, 34, 0.92)';
+      ctx.fillRect(bx, by, tw, ph);
+      ctx.strokeStyle = meta.accentColor;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 0.5, by + 0.5, tw - 1, ph - 1);
+      ctx.fillStyle = meta.accentColor;
+      ctx.beginPath();
+      ctx.arc(bx + 7, by + ph / 2, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(label, bx + 12, by + ph / 2 + 0.5);
+      ctx.restore();
+    }
+  }
+
   // Floating combat damage & heal numbers
   if (showCombat && floatingTexts && floatingTexts.length > 0) {
     ctx.save();
@@ -2054,6 +2208,18 @@ function renderClassic2D(
     });
   }
 
+  if (input.companionPets && input.companionPets.length > 0) {
+    for (const pet of input.companionPets) {
+      const sprite = getCompanionPetSpriteSet(pet.species).frames[`${pet.dir}_${pet.pose}`];
+      if (!sprite) continue;
+      entities.push({
+        sortY: pet.y,
+        subLayer: 2,
+        draw: (c) => drawCompanionPetBillboard(c, pet, sprite, pet.x, pet.y, 1, now),
+      });
+    }
+  }
+
   entities.sort((a, b) => a.sortY - b.sortY || a.subLayer - b.subLayer);
   for (let i = 0; i < entities.length; i++) {
     entities[i].draw(ctx);
@@ -2383,6 +2549,25 @@ function renderClassic2D(
           (item.y + item.h * 0.25) * TILE_SIZE,
           76,
           `rgba(235, 245, 255, ${intensity * 0.95})`
+        );
+      }
+    }
+
+    if (input.companionPets && input.companionPets.length > 0) {
+      for (const pet of input.companionPets) {
+        if (pet.species !== 'ember_lizard') continue;
+        const flicker = 0.88 + 0.12 * Math.sin(now * 0.011 + pet.x * 0.1);
+        drawGlow(
+          pet.x,
+          pet.y - 8 + pet.bob,
+          38,
+          `rgba(251, 146, 60, ${intensity * 1.15 * flicker})`
+        );
+        drawGlow(
+          pet.x,
+          pet.y - 10 + pet.bob,
+          18,
+          `rgba(253, 224, 71, ${intensity * 0.9 * flicker})`
         );
       }
     }
@@ -2826,6 +3011,29 @@ function renderDiorama25D(
     });
   }
 
+  if (input.companionPets && input.companionPets.length > 0) {
+    for (const pet of input.companionPets) {
+      const screenDir = projectDirToScreen(pet.dir, camera.yaw);
+      const sprite = getCompanionPetSpriteSet(pet.species).frames[`${screenDir}_${pet.pose}`];
+      if (!sprite) continue;
+      const screen = projectWorld(pet.x, pet.y, 0, camera, width, height);
+      stackItems.push({
+        depth: floorDepth(pet.x, pet.y) + 1,
+        subLayer: 2,
+        draw: () =>
+          drawCompanionPetBillboard(
+            ctx,
+            pet,
+            sprite,
+            screen.sx,
+            screen.sy,
+            zoom * 1.05,
+            now
+          ),
+      });
+    }
+  }
+
   stackItems.sort((a, b) => a.depth - b.depth || a.subLayer - b.subLayer);
   for (let i = 0; i < stackItems.length; i++) {
     stackItems[i].draw();
@@ -3106,6 +3314,27 @@ function renderDiorama25D(
           48,
           76,
           `rgba(235, 245, 255, ${intensity * 0.95})`
+        );
+      }
+    }
+
+    if (input.companionPets && input.companionPets.length > 0) {
+      for (const pet of input.companionPets) {
+        if (pet.species !== 'ember_lizard') continue;
+        const flicker = 0.88 + 0.12 * Math.sin(now * 0.011 + pet.x * 0.1);
+        drawGlow3D(
+          pet.x,
+          pet.y,
+          Math.max(4, 10 - pet.bob * 0.6),
+          40,
+          `rgba(251, 146, 60, ${intensity * 1.15 * flicker})`
+        );
+        drawGlow3D(
+          pet.x,
+          pet.y,
+          Math.max(5, 11 - pet.bob * 0.6),
+          18,
+          `rgba(253, 224, 71, ${intensity * 0.9 * flicker})`
         );
       }
     }

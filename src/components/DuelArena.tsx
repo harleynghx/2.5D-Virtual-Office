@@ -33,15 +33,18 @@ import {
   type ArenaDecalKind,
   type GroundImpactRing,
 } from '../engine/combatVfx';
+import { getCompanionPetSpriteSet } from '../engine/companionPetSprites';
 import type { SimPlayer } from '../engine/simulation';
 import type { SpriteSurface } from '../engine/spriteCompiler';
 import { drawHeldWeapon } from '../engine/weaponSprites';
 import {
   AVATAR_SKIN_META,
   CHARACTER_CLASS_META,
+  COMPANION_PET_META,
   type AvatarConfig,
   type AvatarSkin,
   type CharacterClass,
+  type CompanionPetSpecies,
   type Direction,
 } from '../types/avatar';
 import type {
@@ -92,6 +95,16 @@ const PRACTICE_SKINS: Exclude<AvatarSkin, 'none'>[] = [
   'stormtrooper',
   'spongebob',
   'patrick_star',
+];
+
+const PRACTICE_PETS: CompanionPetSpecies[] = [
+  'none',
+  'volt_mouse',
+  'ember_lizard',
+  'aqua_turtle',
+  'sprout_frog',
+  'fluff_fox',
+  'ghost_imp',
 ];
 
 interface Pillar {
@@ -570,6 +583,16 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   const [practiceClass, setPracticeClass] = useState<CharacterClass>(
     localPlayer.avatar.characterClass ?? 'office'
   );
+  const [practicePet, setPracticePet] = useState<CompanionPetSpecies>(
+    localPlayer.avatar.pet?.species ?? 'none'
+  );
+  const petReactRef = useRef<{
+    me: { until: number; intensity: 'normal' | 'big' | 'victory' | 'defeat' };
+    opp: { until: number; intensity: 'normal' | 'big' | 'victory' | 'defeat' };
+  }>({
+    me: { until: 0, intensity: 'normal' },
+    opp: { until: 0, intensity: 'normal' },
+  });
 
   const [hud, setHud] = useState(() => ({
     myHp: MAX_HP,
@@ -728,6 +751,65 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     });
   };
 
+  const triggerPetCheer = (
+    side: 'me' | 'opp',
+    intensity: 'normal' | 'big' | 'victory' | 'defeat',
+    durationMs = 700,
+    tintOverride?: string
+  ) => {
+    const fighter = side === 'me' ? meRef.current : oppRef.current;
+    const species = fighter?.avatar.pet?.species;
+    if (!species || species === 'none') return;
+    const now = performance.now();
+    petReactRef.current[side] = {
+      until: now + durationMs,
+      intensity,
+    };
+
+    const meta = COMPANION_PET_META[species];
+    const originX = side === 'me' ? 18 : ARENA_W - 18;
+    const originY = ARENA_H / 2 - 4;
+    const inward = side === 'me' ? 1 : -1;
+    const count =
+      intensity === 'victory'
+        ? 18
+        : intensity === 'big'
+        ? 11
+        : intensity === 'defeat'
+        ? 5
+        : 7;
+
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.random() - 0.5) * 1.65;
+      const spd =
+        intensity === 'victory'
+          ? 52 + Math.random() * 88
+          : intensity === 'big'
+          ? 36 + Math.random() * 62
+          : intensity === 'defeat'
+          ? 18 + Math.random() * 24
+          : 26 + Math.random() * 44;
+      const color =
+        intensity === 'defeat'
+          ? '#94a3b8'
+          : i % 3 === 0
+          ? tintOverride ?? '#fef08a'
+          : i % 2 === 0
+          ? meta.accentColor
+          : tintOverride ?? meta.textColor;
+      particlesRef.current.push({
+        x: originX + (Math.random() - 0.5) * 8,
+        y: originY + (Math.random() - 0.5) * 10,
+        vx: Math.cos(ang) * spd * inward,
+        vy: Math.sin(ang) * spd - (intensity === 'defeat' ? 10 : 28),
+        color,
+        life: intensity === 'victory' ? 0.95 + Math.random() * 0.4 : 0.48 + Math.random() * 0.25,
+        maxLife: intensity === 'victory' ? 1.35 : 0.73,
+        size: intensity === 'victory' || intensity === 'big' ? 4 : 3,
+      });
+    }
+  };
+
   const finishDuel = (
     winnerId: string | null,
     reason: 'ko' | 'forfeit' | 'disconnect',
@@ -737,6 +819,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     endedRef.current = true;
     const won = winnerId === localPlayer.userId;
     setDuelResult({ won, reason });
+    triggerPetCheer(won ? 'me' : 'opp', 'victory', Number.POSITIVE_INFINITY, '#fde047');
+    triggerPetCheer(won ? 'opp' : 'me', 'defeat', Number.POSITIVE_INFINITY);
     soundEngine.playSfx(won ? 'respawn' : 'ko');
     if (broadcast && !callbacksRef.current.practiceMode) {
       callbacksRef.current.onBroadcastDuelEnd({
@@ -789,6 +873,10 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     hitstopUntilRef.current = 0;
     shakeRef.current = 0;
     endedRef.current = false;
+    petReactRef.current = {
+      me: { until: 0, intensity: 'normal' },
+      opp: { until: 0, intensity: 'normal' },
+    };
     botStateRef.current = {
       strafeSign: Math.random() < 0.5 ? 1 : -1,
       strafeSwitchAt: now + 1500,
@@ -832,6 +920,27 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     soundEngine.playSfx('uiClick');
     pushText(me.x, me.y, weapon.label.toUpperCase(), weapon.glow || '#fde047', false);
     setHud((prev) => ({ ...prev, myWeapon: weapon.label, cdPct: 1 }));
+  };
+
+  const cyclePracticePet = () => {
+    const me = meRef.current;
+    if (!me) return;
+    const curIdx = PRACTICE_PETS.indexOf(practicePet);
+    const nextSpecies = PRACTICE_PETS[(curIdx + 1) % PRACTICE_PETS.length];
+    me.avatar = {
+      ...me.avatar,
+      pet: nextSpecies === 'none' ? { species: 'none' } : { species: nextSpecies },
+    };
+    setPracticePet(nextSpecies);
+    if (nextSpecies === 'none') {
+      soundEngine.playSfx('uiClick');
+      pushText(me.x, me.y, 'PET: NONE', '#94a3b8', false);
+    } else {
+      const meta = COMPANION_PET_META[nextSpecies];
+      soundEngine.playSfx('petChirp', nextSpecies);
+      triggerPetCheer('me', 'big', 950);
+      pushText(me.x, me.y, `PET: ${meta.label.toUpperCase()}`, meta.accentColor, false);
+    }
   };
 
   const triggerDash = (f: SimPlayer, combat: FighterCombatState, dx: number, dy: number, now: number): boolean => {
@@ -996,6 +1105,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     if (weapon.kind !== 'melee_aoe') {
       pushDecal(opp.x, opp.y + 3, weapon, weapon.id === 'arcane_staff' ? 22 : 16, angle);
     }
+    triggerPetCheer('me', isCrit ? 'big' : 'normal', isCrit ? 900 : 650, isCrit ? '#fde047' : undefined);
     soundEngine.playSfx('hitImpact');
 
     if (!callbacksRef.current.practiceMode) {
@@ -1067,6 +1177,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     if (weapon.kind !== 'melee_aoe') {
       pushDecal(me.x, me.y + 3, weapon, 16, angle);
     }
+    triggerPetCheer('opp', isCrit ? 'big' : 'normal', isCrit ? 900 : 650, isCrit ? '#fde047' : undefined);
     soundEngine.playSfx('hitImpact');
 
     if (killed) {
@@ -1256,6 +1367,12 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
           if (weapon.kind !== 'melee_aoe') {
             pushDecal(me.x, me.y + 3, weapon, weapon.id === 'arcane_staff' ? 22 : 16, hitAngle);
           }
+          triggerPetCheer(
+            'opp',
+            payload.isCrit ? 'big' : 'normal',
+            payload.isCrit ? 900 : 650,
+            payload.isCrit ? '#fde047' : undefined
+          );
           soundEngine.playSfx('hitImpact');
 
           if (me.hp <= 0) {
@@ -1298,6 +1415,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
           opp.hp = Math.min(opp.maxHp, opp.hp + heal);
           pushText(opp.x, opp.y, `+${heal}`, '#4ade80', false);
           spawnSparks(pack?.x ?? opp.x, pack?.y ?? opp.y, '#4ade80', 10);
+          triggerPetCheer('opp', 'big', 850, '#4ade80');
         }
       },
     }),
@@ -1933,6 +2051,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
             soundEngine.playSfx('emoteChime');
             spawnSparks(pack.x, pack.y, '#4ade80', 12);
             pushText(me.x, me.y, `+${pack.healAmount}`, '#4ade80', false);
+            triggerPetCheer('me', 'big', 850, '#4ade80');
             if (!isPractice) {
               callbacksRef.current.onBroadcastHealthPackPickup({
                 duelId,
@@ -1957,6 +2076,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
             soundEngine.playSfx('emoteChime');
             spawnSparks(pack.x, pack.y, '#4ade80', 10);
             pushText(opp.x, opp.y, `+${pack.healAmount}`, '#4ade80', false);
+            triggerPetCheer('opp', 'big', 850, '#4ade80');
             break;
           }
         }
@@ -2185,6 +2305,102 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 3;
       ctx.strokeRect(ARENA_PAD, ARENA_PAD, ARENA_W - ARENA_PAD * 2, ARENA_H - ARENA_PAD * 2);
+
+      // Sideline companion pet spectator pads (left = local player, right = opponent)
+      const drawSidelinePet = (side: 'me' | 'opp', fighter: SimPlayer) => {
+        const species = fighter.avatar.pet?.species;
+        if (!species || species === 'none') return;
+        const meta = COMPANION_PET_META[species];
+        const react = petReactRef.current[side];
+        const activeReact = now < react.until;
+        const isDefeated = activeReact && react.intensity === 'defeat';
+        const isVictory = activeReact && react.intensity === 'victory';
+        const isBigCheer = activeReact && (react.intensity === 'big' || isVictory);
+
+        const padX = side === 'me' ? 14 : ARENA_W - 14;
+        const padY = ARENA_H / 2 + 8;
+        const faceDir: Direction = side === 'me' ? 'right' : 'left';
+        const pose = isDefeated
+          ? 'sleep'
+          : isBigCheer && Math.floor(now / 160) % 2 === 0
+          ? 'hop'
+          : 'cheer';
+
+        const bobFreq = isVictory ? 0.015 : isBigCheer ? 0.013 : isDefeated ? 0.0024 : 0.0085;
+        const bobAmp = isVictory ? 8.5 : isBigCheer ? 6.5 : isDefeated ? 0.8 : 3.2;
+        const ghostFloat = species === 'ghost_imp' ? Math.sin(now * 0.005) * 2.2 - 3 : 0;
+        const bob = isDefeated
+          ? Math.sin(now * bobFreq) * bobAmp
+          : -Math.abs(Math.sin(now * bobFreq + (side === 'opp' ? 1.2 : 0))) * bobAmp + ghostFloat;
+
+        const padBorder = side === 'me' ? '#38bdf8' : '#fb7185';
+        ctx.save();
+
+        // Warm ember glow behind ember_lizard on sideline
+        if (species === 'ember_lizard') {
+          const glowR = 18;
+          const grad = ctx.createRadialGradient(padX, padY - 10 + bob * 0.5, 2, padX, padY - 10 + bob * 0.5, glowR);
+          grad.addColorStop(0, 'rgba(251, 146, 60, 0.42)');
+          grad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(padX - glowR, padY - 10 - glowR, glowR * 2, glowR * 2);
+        }
+
+        // Spectator mat glow ring
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.beginPath();
+        ctx.ellipse(padX, padY, 11, 5.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isVictory ? '#fde047' : padBorder;
+        ctx.lineWidth = isBigCheer ? 2 : 1.25;
+        ctx.stroke();
+
+        // Crisp companion pet sprite (24×24 fits neatly inside the 28px sideline rail)
+        const sprite = getCompanionPetSpriteSet(species).frames[`${faceDir}_${pose}`];
+        if (sprite) {
+          ctx.imageSmoothingEnabled = false;
+          const sz = 24;
+          ctx.drawImage(
+            sprite as CanvasImageSource,
+            Math.round(padX - sz / 2),
+            Math.round(padY - sz + 3 + bob),
+            sz,
+            sz
+          );
+        }
+
+        // Orbiting pixel sparkles on big cheer / victory
+        if (isBigCheer) {
+          for (let i = 0; i < 3; i++) {
+            const ang = now * 0.012 + i * 2.1;
+            const sx = Math.round(padX + Math.cos(ang) * 11);
+            const sy = Math.round(padY - 14 + bob + Math.sin(ang * 1.4) * 6);
+            ctx.fillStyle = i % 2 === 0 ? '#fef08a' : meta.accentColor;
+            ctx.fillRect(sx - 1, sy - 1, 3, 3);
+          }
+        }
+
+        // Compact Zzz indicator if defeated
+        if (isDefeated) {
+          ctx.font = 'bold 8px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#cbd5e1';
+          const drift = ((now * 0.001) % 1) * 6;
+          ctx.fillText('z', padX + (side === 'me' ? 5 : -5), padY - 18 - drift);
+        }
+
+        // Tiny sideline name badge below mat, anchored inward so it never clips off canvas edges
+        const petLabel = (fighter.avatar.pet?.name?.trim() || meta.shortLabel).slice(0, 8);
+        ctx.font = 'bold 8px ui-monospace, monospace';
+        ctx.textAlign = side === 'me' ? 'left' : 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isVictory ? '#fde047' : meta.textColor;
+        ctx.fillText(petLabel, side === 'me' ? 4 : ARENA_W - 4, padY + 13);
+        ctx.restore();
+      };
+      drawSidelinePet('me', me);
+      drawSidelinePet('opp', opp);
 
       // Fading ground weapon decals (scorches, cracks, starfish splash, arcane runes)
       for (const decal of decalsRef.current) {
@@ -2569,9 +2785,36 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                 </button>
               );
             })}
-            <span className="ml-auto shrink-0 font-mono text-[9px] text-emerald-400">
-              0 net msgs
-            </span>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  cyclePracticePet();
+                  e.currentTarget.blur();
+                }}
+                title="Cycle sideline cheering companion pet (0 net msgs)"
+                className="shrink-0 rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors"
+                style={{
+                  borderColor:
+                    practicePet === 'none'
+                      ? 'rgba(71, 85, 105, 0.85)'
+                      : COMPANION_PET_META[practicePet].accentColor,
+                  backgroundColor:
+                    practicePet === 'none'
+                      ? 'rgba(30, 41, 59, 0.7)'
+                      : COMPANION_PET_META[practicePet].badgeBg,
+                  color:
+                    practicePet === 'none'
+                      ? '#cbd5e1'
+                      : COMPANION_PET_META[practicePet].textColor,
+                }}
+              >
+                PET: {COMPANION_PET_META[practicePet].shortLabel} ↻
+              </button>
+              <span className="shrink-0 font-mono text-[9px] text-emerald-400">
+                0 net msgs
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-1.5 overflow-x-auto">
             <span className="shrink-0 font-pixel text-[9px] text-amber-300 w-12">SKINS</span>

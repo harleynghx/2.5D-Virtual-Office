@@ -59,6 +59,8 @@ function fillCircleHead(
   ctx.fillRect(x, y + 3, w, Math.max(0, h - 6));
 }
 
+// Invariant: cfg.pet is intentionally excluded from avatar hashing so switching
+// or renaming companion pets never invalidates or re-bakes the 32 avatar frames.
 function hashAvatar(cfg: AvatarConfig): string {
   return JSON.stringify([
     cfg.skinColor,

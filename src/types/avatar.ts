@@ -59,6 +59,20 @@ export type AvatarSkin =
   | 'spongebob'
   | 'patrick_star';
 
+export type CompanionPetSpecies =
+  | 'none'
+  | 'volt_mouse'
+  | 'ember_lizard'
+  | 'aqua_turtle'
+  | 'sprout_frog'
+  | 'fluff_fox'
+  | 'ghost_imp';
+
+export interface CompanionPetConfig {
+  species: CompanionPetSpecies;
+  name?: string;
+}
+
 export interface AvatarConfig {
   skinColor: string;
   hairStyle: HairStyle;
@@ -70,6 +84,7 @@ export interface AvatarConfig {
   nameplateColor: string;
   skin?: AvatarSkin;
   characterClass?: CharacterClass;
+  pet?: CompanionPetConfig;
 }
 
 export type UserStatus = 'working' | 'idle' | 'meeting' | 'break' | 'dnd';
@@ -96,6 +111,7 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   nameplateColor: '#38bdf8',
   skin: 'none',
   characterClass: 'office',
+  pet: { species: 'none' },
 };
 
 export const CHARACTER_CLASS_META: Record<
@@ -221,6 +237,91 @@ export const AVATAR_SKIN_META: Record<
     shortLabel: 'Patrick',
     badgeBg: 'rgba(236,72,153,0.22)',
     textColor: '#fbcfe8',
+  },
+};
+
+export const COMPANION_PET_META: Record<
+  CompanionPetSpecies,
+  {
+    label: string;
+    shortLabel: string;
+    element: string;
+    description: string;
+    defaultName: string;
+    badgeBg: string;
+    textColor: string;
+    accentColor: string;
+  }
+> = {
+  none: {
+    label: 'No Pet',
+    shortLabel: 'None',
+    element: '—',
+    description: 'Walk solo around the office.',
+    defaultName: '',
+    badgeBg: 'rgba(100,116,139,0.2)',
+    textColor: '#cbd5e1',
+    accentColor: '#94a3b8',
+  },
+  volt_mouse: {
+    label: 'Volt Mouse',
+    shortLabel: 'Volt',
+    element: 'Electric',
+    description: 'Perky yellow mouse with a lightning tail.',
+    defaultName: 'Sparky',
+    badgeBg: 'rgba(250,204,21,0.22)',
+    textColor: '#fde047',
+    accentColor: '#facc15',
+  },
+  ember_lizard: {
+    label: 'Ember Lizard',
+    shortLabel: 'Ember',
+    element: 'Fire',
+    description: 'Warm orange lizard with a flickering tail flame.',
+    defaultName: 'Cinder',
+    badgeBg: 'rgba(249,115,22,0.24)',
+    textColor: '#fdba74',
+    accentColor: '#fb923c',
+  },
+  aqua_turtle: {
+    label: 'Aqua Turtle',
+    shortLabel: 'Aqua',
+    element: 'Water',
+    description: 'Plucky sky-blue turtle with a cozy brown shell.',
+    defaultName: 'Splash',
+    badgeBg: 'rgba(56,189,248,0.22)',
+    textColor: '#7dd3fc',
+    accentColor: '#38bdf8',
+  },
+  sprout_frog: {
+    label: 'Sprout Frog',
+    shortLabel: 'Sprout',
+    element: 'Grass',
+    description: 'Gentle mint buddy carrying a fresh leaf bulb.',
+    defaultName: 'Leafy',
+    badgeBg: 'rgba(74,222,128,0.22)',
+    textColor: '#86efac',
+    accentColor: '#4ade80',
+  },
+  fluff_fox: {
+    label: 'Fluff Fox',
+    shortLabel: 'Fluff',
+    element: 'Normal',
+    description: 'Snuggly brown fox with a creamy collar and tail.',
+    defaultName: 'Mochi',
+    badgeBg: 'rgba(217,165,114,0.24)',
+    textColor: '#f5d0a9',
+    accentColor: '#d99b5e',
+  },
+  ghost_imp: {
+    label: 'Ghost Imp',
+    shortLabel: 'Ghost',
+    element: 'Ghost',
+    description: 'Floating violet shade with a cheeky grin.',
+    defaultName: 'Wisp',
+    badgeBg: 'rgba(168,85,247,0.24)',
+    textColor: '#d8b4fe',
+    accentColor: '#c084fc',
   },
 };
 

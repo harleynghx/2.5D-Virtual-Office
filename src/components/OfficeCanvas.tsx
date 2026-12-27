@@ -16,6 +16,12 @@ import {
   type CameraState,
   type ViewMode,
 } from '../engine/camera';
+import {
+  stepCompanionPets,
+  triggerPetReaction,
+  type CompanionPetRenderItem,
+  type CompanionPetSim,
+} from '../engine/companionPet';
 import { ensureDeskChairs } from '../engine/mapEditorUtils';
 import {
   findAdjacentWalkableTile,
@@ -250,6 +256,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const loopControlRef = useRef<{ start: () => void; stop: () => void } | null>(null);
   const remoteSimsRef = useRef<Map<string, SimPlayer>>(new Map());
   const lastKnownRemoteRef = useRef<Map<string, SimPlayer>>(new Map());
+  const companionPetsRef = useRef<Map<string, CompanionPetSim>>(new Map());
+  const companionPetRenderRef = useRef<CompanionPetRenderItem[]>([]);
+  const hoveredPetUserIdRef = useRef<string | null>(null);
+  const petStreakRef = useRef<Map<string, { count: number; lastAt: number }>>(new Map());
   const particlesRef = useRef<Particle[]>([]);
   const walkMarkerRef = useRef<{ x: number; y: number; until: number } | null>(null);
   const pendingInteractRef = useRef<FurnitureItem | null>(null);
@@ -289,12 +299,41 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     }
   };
 
+  const spawnPetHearts = (
+    wx: number,
+    wy: number,
+    label: '♥' | '♪' = '♥',
+    count = 4
+  ) => {
+    const colors =
+      label === '♪'
+        ? ['#fde047', '#38bdf8', '#f472b6']
+        : ['#f472b6', '#fb7185', '#fda4af'];
+    for (let i = 0; i < count; i++) {
+      particlesRef.current.push({
+        x: wx + (Math.random() - 0.5) * 14,
+        y: wy - 14 - Math.random() * 6,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -24 - Math.random() * 14,
+        color: colors[i % colors.length],
+        life: 0.95 + Math.random() * 0.25,
+        maxLife: 1.2,
+        kind: 'note',
+        label,
+      });
+    }
+  };
+
   useEffect(() => {
     if (prevFloorIdRef.current === activeFloorId) return;
     prevFloorIdRef.current = activeFloorId;
 
     remoteSimsRef.current.clear();
     lastKnownRemoteRef.current.clear();
+    companionPetsRef.current.clear();
+    companionPetRenderRef.current = [];
+    hoveredPetUserIdRef.current = null;
+    petStreakRef.current.clear();
     pendingInteractRef.current = null;
     walkMarkerRef.current = null;
     hoveredItemRef.current = null;
@@ -533,11 +572,21 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       toggleView: runToggleView,
       triggerLocalEmote: (emote: EmoteId) => {
         const me = localSimRef.current;
+        const now = performance.now();
         me.activeEmote = emote;
-        me.emoteExpiresAt = emote === 'dance' ? null : performance.now() + 2400;
+        me.emoteExpiresAt = emote === 'dance' ? null : now + 2400;
         if (emote === 'party') {
           spawnConfetti(me.x, me.y);
         }
+        const petKind: 'hop' | 'cheer' =
+          emote === 'party' || emote === 'dance' ? 'cheer' : 'hop';
+        triggerPetReaction(
+          companionPetsRef.current,
+          me.userId,
+          petKind,
+          now,
+          emote === 'dance' ? 1200 : 650
+        );
         soundEngine.playSfx('emoteChime');
       },
       showLocalSpeech: (text: string) => {
@@ -611,9 +660,21 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           remoteSimsRef.current.set(payload.userId, cached);
           r = cached;
         }
+        const now = performance.now();
         r.activeEmote = payload.emote;
         r.emoteExpiresAt =
-          payload.emote && payload.emote !== 'dance' ? performance.now() + 2400 : null;
+          payload.emote && payload.emote !== 'dance' ? now + 2400 : null;
+        if (payload.emote) {
+          const petKind: 'hop' | 'cheer' =
+            payload.emote === 'party' || payload.emote === 'dance' ? 'cheer' : 'hop';
+          triggerPetReaction(
+            companionPetsRef.current,
+            payload.userId,
+            petKind,
+            now,
+            payload.emote === 'dance' ? 1200 : 650
+          );
+        }
         if (payload.emote === 'party') {
           spawnConfetti(r.x, r.y);
         }
@@ -1073,6 +1134,45 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       };
     };
 
+    const findCompanionPetAtScreen = (
+      sx: number,
+      sy: number,
+      rectW: number,
+      rectH: number
+    ): CompanionPetRenderItem | null => {
+      const pets = companionPetRenderRef.current;
+      if (pets.length === 0) return null;
+      const cam = cameraRef.current;
+      const flat = isCameraFlat(cam);
+      const zoom = getZoomScale(cam);
+      const scale = flat ? zoom : zoom * 1.05;
+      const size = Math.round(24 * scale);
+
+      let hit: CompanionPetRenderItem | null = null;
+      let bestDist = Infinity;
+      for (const pet of pets) {
+        const pos = projectWorld(pet.x, pet.y, 0, cam, rectW, rectH);
+        // companionPet.ts encodes upward lift (hop, cheer, ghost hover) as negative bob.
+        const drawBottom = pos.sy + pet.bob * scale;
+        const left = pos.sx - size * 0.5;
+        const top = drawBottom - size;
+        const pad = Math.max(2, 2 * scale);
+        if (
+          sx >= left - pad &&
+          sx <= left + size + pad &&
+          sy >= top - pad &&
+          sy <= drawBottom + pad
+        ) {
+          const d = Math.hypot(sx - pos.sx, sy - (top + size * 0.5));
+          if (d < bestDist) {
+            bestDist = d;
+            hit = pet;
+          }
+        }
+      }
+      return hit;
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       if (propsRef.current.paused) return;
       lastInputTimeRef.current = Date.now();
@@ -1104,12 +1204,18 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
     const onPointerMove = (e: PointerEvent) => {
       if (propsRef.current.paused) return;
-      const { fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
+      const { rect, sx, sy, fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
       hoverTileRef.current = { tx, ty };
       hoverWorldRef.current = { fx, fy };
 
       const layoutNow = propsRef.current.layout;
       hoveredItemRef.current = findTopFurnitureAt(layoutNow, fx, fy);
+      if (propsRef.current.adminEditMode) {
+        hoveredPetUserIdRef.current = null;
+      } else {
+        const hoveredPet = findCompanionPetAtScreen(sx, sy, rect.width, rect.height);
+        hoveredPetUserIdRef.current = hoveredPet ? hoveredPet.userId : null;
+      }
 
       if (draggedFurnitureRef.current) {
         const df = draggedFurnitureRef.current;
@@ -1281,6 +1387,32 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
             floorId: propsRef.current.activeFloorId,
             sentAt: Date.now(),
           });
+        }
+        return;
+      }
+
+      // Left-click any companion pet to pet it locally (0 Supabase network traffic)
+      // Checked AFTER players & chairs so pets never steal duel or seating clicks.
+      const clickedPet = findCompanionPetAtScreen(clickSx, clickSy, rect.width, rect.height);
+      if (clickedPet) {
+        const nowPet = performance.now();
+        const prevStreak = petStreakRef.current.get(clickedPet.userId);
+        const streakCount =
+          prevStreak && nowPet - prevStreak.lastAt < 2500 ? prevStreak.count + 1 : 1;
+        soundEngine.playSfx('petChirp', clickedPet.species);
+        if (streakCount >= 3) {
+          petStreakRef.current.set(clickedPet.userId, { count: 0, lastAt: nowPet });
+          spawnPetHearts(clickedPet.x, clickedPet.y, '♪', 4);
+          spawnPetHearts(clickedPet.x, clickedPet.y, '♥', 4);
+          triggerPetReaction(companionPetsRef.current, clickedPet.userId, 'cheer', nowPet, 1100);
+        } else if (streakCount === 2) {
+          petStreakRef.current.set(clickedPet.userId, { count: streakCount, lastAt: nowPet });
+          spawnPetHearts(clickedPet.x, clickedPet.y, '♪', 5);
+          triggerPetReaction(companionPetsRef.current, clickedPet.userId, 'hop', nowPet, 800);
+        } else {
+          petStreakRef.current.set(clickedPet.userId, { count: streakCount, lastAt: nowPet });
+          spawnPetHearts(clickedPet.x, clickedPet.y, '♥', 4);
+          triggerPetReaction(companionPetsRef.current, clickedPet.userId, 'hop', nowPet, 700);
         }
         return;
       }
@@ -1660,6 +1792,44 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           }
         : undefined;
 
+      const allPlayers = [me, ...Array.from(remoteSimsRef.current.values())];
+      const petOwners = [];
+      for (let i = 0; i < allPlayers.length; i++) {
+        const pl = allPlayers[i];
+        if (pl.isDead) continue;
+        petOwners.push({
+          userId: pl.userId,
+          x: pl.x,
+          y: pl.y,
+          dir: pl.dir,
+          sittingChairId: pl.sittingChairId,
+          status: pl.status,
+          activeEmote: pl.activeEmote,
+          pet: pl.avatar.pet,
+        });
+      }
+      const companionPets = stepCompanionPets(
+        companionPetsRef.current,
+        petOwners,
+        dt,
+        now,
+        curLayout
+      );
+      companionPetRenderRef.current = companionPets;
+      if (petStreakRef.current.size > 0) {
+        for (const id of petStreakRef.current.keys()) {
+          if (!companionPetsRef.current.has(id)) {
+            petStreakRef.current.delete(id);
+          }
+        }
+      }
+      if (
+        hoveredPetUserIdRef.current &&
+        !companionPets.some((pt) => pt.userId === hoveredPetUserIdRef.current)
+      ) {
+        hoveredPetUserIdRef.current = null;
+      }
+
       renderOfficeScene({
         ctx,
         width: viewW,
@@ -1669,7 +1839,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         layout: curLayout,
         camera: cameraRef.current,
         lighting: curLighting,
-        players: [me, ...Array.from(remoteSimsRef.current.values())],
+        players: allPlayers,
         localUserId: uid,
         deskAssignments: assigns,
         deskCustomizations: customs,
@@ -1680,6 +1850,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         jukeboxPlaying: jbPlaying,
         particles: pts,
         editorPreview,
+        companionPets,
+        hoveredPetUserId: hoveredPetUserIdRef.current,
       });
 
       if (!propsRef.current.paused && !document.hidden) {

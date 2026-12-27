@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Add companion pet system with 6 pixel species, following, and arena cheer
+2026-12-27 13:13 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added six procedural 20×20 pixel-art companion pets (Volt Mouse, Ember Lizard, Aqua Turtle, Sprout Frog, Fluff Fox, and Ghost Imp) with 8 poses (`idle`, `walk1–4`, `sleep`, `hop`, `cheer`), custom nicknames, and unique Web Audio chirps stored in `avatar.pet` with zero SQL migrations.
+  - Built client-only companion pet following (`0` extra Supabase traffic): pets trace your actual path using breadcrumbs, slide around walls and furniture, sit beside you at desks, nap with floating `Zzz` when idle, groove to `dance`/`party` emotes, teleport cleanly across floors, and react with hearts, notes, and a 3-pet streak when clicked.
+  - Added cheering pet sideline pads in Duel Arena (with a live `PET: ... ↻` switcher inside Solo Practice Mode), a new Companion Pet picker and animated dual preview in Avatar Studio, and omitted unequipped pets on the wire to stay within Supabase's 8/10 top-level Presence keys.
+  - Polished issues from the post-sprint audit and QA: kept Avatar Studio's left preview sticky when scrolling, stopped `SpongeBob` from truncating, fixed sideline pet label clipping, ensured pet clicks never steal duel or chair clicks, aligned 2.5D heart bursts and 2D hover pills, and eliminated the 4px preview overlap.
+- **Supabase SQL touched:** None
+
 ### Upgrade Map Editor Studio with multi-floor manager, prefabs, and layers
 2026-12-27 12:47 · `aryan-dev` · **Aryan**
 
