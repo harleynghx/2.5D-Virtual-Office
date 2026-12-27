@@ -1,3 +1,5 @@
+import { soundEngine } from './soundEngine';
+
 export type AmbientChannel = 'rain' | 'cafe' | 'fireplace' | 'keyboard';
 
 export type AmbientLevels = Record<AmbientChannel, number>;
@@ -177,6 +179,41 @@ class AmbientEngine {
   private visibilityBound = false;
 
   private channels: Partial<Record<AmbientChannel, ChannelGraph>> = {};
+  private pendingSuspendTimer: number | null = null;
+  private pendingTeardown = false;
+
+  private cancelPendingSuspend(): void {
+    if (this.pendingSuspendTimer !== null) {
+      window.clearTimeout(this.pendingSuspendTimer);
+      this.pendingSuspendTimer = null;
+    }
+    this.pendingTeardown = false;
+  }
+
+  private scheduleSuspend(fadeTimeConstSec: number, delayMs: number, teardown: boolean): void {
+    if (teardown) {
+      this.pendingTeardown = true;
+    }
+    if (this.pendingSuspendTimer !== null) {
+      window.clearTimeout(this.pendingSuspendTimer);
+      this.pendingSuspendTimer = null;
+    }
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, fadeTimeConstSec);
+    }
+    if (!this.ctx && !this.pendingTeardown) return;
+    this.pendingSuspendTimer = window.setTimeout(() => {
+      this.pendingSuspendTimer = null;
+      const shouldTeardown = this.pendingTeardown;
+      this.pendingTeardown = false;
+      if (shouldTeardown) {
+        this.teardownChannels();
+      }
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    }, delayMs);
+  }
 
   private readonly handleVisibilityChange = (): void => {
     if (typeof document === 'undefined') return;
@@ -184,15 +221,11 @@ class AmbientEngine {
       if (this.playInBackground) return;
       this.pausedForHidden = true;
       this.clearAllTimers();
-      if (this.masterGain && this.ctx) {
-        this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
-      }
-      if (this.ctx && this.ctx.state === 'running') {
-        this.ctx.suspend().catch(() => {});
-      }
+      this.scheduleSuspend(0.06, 140, false);
     } else {
       this.pausedForHidden = false;
       if (!this.getActive()) return;
+      this.cancelPendingSuspend();
       const ctx = this.ensureContext();
       if (!ctx) return;
       this.ensureMasterGain(ctx);
@@ -250,6 +283,7 @@ class AmbientEngine {
     if (enabled && this.pausedForHidden) {
       this.pausedForHidden = false;
       if (!this.getActive()) return;
+      this.cancelPendingSuspend();
       const ctx = this.ensureContext();
       if (!ctx) return;
       this.ensureMasterGain(ctx);
@@ -261,12 +295,7 @@ class AmbientEngine {
     } else if (!enabled && document.hidden && !this.pausedForHidden) {
       this.pausedForHidden = true;
       this.clearAllTimers();
-      if (this.masterGain && this.ctx) {
-        this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
-      }
-      if (this.ctx && this.ctx.state === 'running') {
-        this.ctx.suspend().catch(() => {});
-      }
+      this.scheduleSuspend(0.06, 140, false);
     }
   }
 
@@ -275,13 +304,8 @@ class AmbientEngine {
 
     if (!hasAnyLevel(this.levels)) {
       this.unbindVisibility();
-      this.teardownChannels();
-      if (this.masterGain && this.ctx) {
-        this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
-      }
-      if (this.ctx && this.ctx.state === 'running') {
-        this.ctx.suspend().catch(() => {});
-      }
+      this.clearAllTimers();
+      this.scheduleSuspend(0.05, 140, true);
       return;
     }
 
@@ -303,6 +327,7 @@ class AmbientEngine {
     this.bindVisibility();
     if (this.pausedForHidden) return;
 
+    this.cancelPendingSuspend();
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -319,12 +344,7 @@ class AmbientEngine {
 
     if (muted) {
       this.clearAllTimers();
-      if (this.masterGain && this.ctx) {
-        this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
-      }
-      if (this.ctx && this.ctx.state === 'running') {
-        this.ctx.suspend().catch(() => {});
-      }
+      this.scheduleSuspend(0.05, 140, false);
       return;
     }
 
@@ -335,6 +355,7 @@ class AmbientEngine {
     this.bindVisibility();
     if (this.pausedForHidden) return;
 
+    this.cancelPendingSuspend();
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -347,6 +368,7 @@ class AmbientEngine {
   }
 
   stopAll(): void {
+    this.cancelPendingSuspend();
     this.levels = { ...DEFAULT_AMBIENT_LEVELS };
     this.pausedForHidden = false;
     this.unbindVisibility();
@@ -374,12 +396,19 @@ class AmbientEngine {
 
   playFocusBell(phase: 'focus' | 'break'): void {
     if (this.muted || typeof window === 'undefined') return;
+    const sharedCtx = soundEngine.getContext();
+    let ctx: AudioContext | null =
+      this.ctx && this.ctx.state === 'running'
+        ? this.ctx
+        : sharedCtx && sharedCtx.state === 'running'
+        ? sharedCtx
+        : this.ctx ?? sharedCtx;
+
     if (typeof document !== 'undefined' && document.hidden) {
-      // Still allow bell only if context is already running; otherwise skip quietly
-      if (!this.ctx || this.ctx.state !== 'running') return;
+      // Still allow bell only if a context is already running; otherwise skip quietly
+      if (!ctx || ctx.state !== 'running') return;
     }
 
-    let ctx = this.ctx;
     if (!ctx) {
       const AudioCtx =
         window.AudioContext ||

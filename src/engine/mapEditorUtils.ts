@@ -145,6 +145,12 @@ export function resizeOfficeLayout(
       y: Math.max(minY, Math.min(Math.max(minY, maxY), f.y)),
     });
   }
+  const finalIds = new Set(furniture.map((f) => f.id));
+  for (const f of furniture) {
+    if (f.meta?.pairedDeskId && !finalIds.has(f.meta.pairedDeskId)) {
+      delete f.meta.pairedDeskId;
+    }
+  }
 
   const zones = layout.zones.map((z) => ({
     ...z,
@@ -748,7 +754,7 @@ export function mergeSideBySideLayout(
 
   const wingFurniture: FurnitureItem[] = [];
   for (const f of newWing.furniture) {
-    if (f.x + seamX >= totalW || f.w > totalW) continue;
+    if (seamX + 1 + f.w > totalW || f.h > totalH || f.x + seamX >= totalW) continue;
     const nextId = idMap.get(f.id) ?? f.id;
     const nextMeta = f.meta ? { ...f.meta } : undefined;
     if (nextMeta?.pairedDeskId) {
@@ -761,6 +767,14 @@ export function mergeSideBySideLayout(
       y: Math.max(0, Math.min(totalH - f.h, f.y)),
       meta: nextMeta,
     });
+  }
+
+  const mergedFurniture = [...oldFurniture, ...wingFurniture];
+  const mergedIds = new Set(mergedFurniture.map((f) => f.id));
+  for (const f of mergedFurniture) {
+    if (f.meta?.pairedDeskId && !mergedIds.has(f.meta.pairedDeskId)) {
+      delete f.meta.pairedDeskId;
+    }
   }
 
   const usedZoneIds = new Set<string>(existingIds ? Array.from(existingIds) : []);
@@ -803,7 +817,7 @@ export function mergeSideBySideLayout(
     width: totalW,
     height: totalH,
     tiles,
-    furniture: [...oldFurniture, ...wingFurniture],
+    furniture: mergedFurniture,
     zones: [...oldZones, ...wingZones],
     spawn: { x: oldOffice.spawn.x, y: oldOffice.spawn.y },
   };

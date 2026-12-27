@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Dark-glass modal parity, rain/fireflies, interactive props, and engine fixes
+2026-12-27 19:02 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Extended the minimalist dark-glass theme, accessibility labels, and focus states across all remaining modals (`AuthScreen`, `AvatarEditorModal`, `DeskEditorModal`, `RoleManagerModal`, `WhiteboardModal`, `JukeboxModal`, `ChangelogModal`, `FocusPomodoroModal`, and `AmbientMixerPopover`), widened `RoleManagerModal` so hero skins wrap cleanly below names/badges, added capture-safe `Escape`/backdrop closing (including slider-drag guards and `RgbColorWheel` capture-phase `Escape`), and fixed toast/popover stacking so toasts clear `OfficeMinimap`, `FocusPomodoroModal`, and `AmbientMixerPopover`.
+  - Added procedural atmosphere and interactive prop juice: Ambient-synced diagonal rain streaks with rooftop splashes, pulsing night rooftop fireflies, a 5-bar animated Jukebox equalizer in both 2D and 2.5D, damped pendulum swings and sparks on the 4F punching bag, subtle pet head-turns while sitting, a cheerful pet hop on desk sit, and confetti + pet cheer when a Pomodoro focus sprint completes.
+  - Fixed global mute sync across `JukeboxModal`, `DartboardModal`, and `PingPongModal` (with a `GLOBAL MUTE ACTIVE · UNMUTE` banner inside Jukebox) and auto-closed open toolbar/Pomodoro/Ambient popovers whenever the office pauses behind duels or Map Editor.
+  - Fixed confirmed engine & audio bugs: double-rotated `up` sofas in 2.5D, overlapping jukebox chord oscillators on track switch/stop, local players getting stuck on tight A* corners, opaque 2D auto-wall backdrops erasing floor tiles, adjacent-tile false chair matches, `mergeSideBySideLayout` bounds/dangling `pairedDeskId`, ambient audio fade-out pops, shared `AudioContext` for Pomodoro bells, plus `drawSpriteStack`, `findPath`, and `playNoiseBurst` performance optimizations.
+- **Supabase SQL touched:** None
+
 ### Minimalist dark-glass UI overhaul and deep codebase bug sweep
 2026-12-27 15:48 · `aryan-dev` · **Aryan**
 

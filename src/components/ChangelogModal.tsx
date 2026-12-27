@@ -14,10 +14,13 @@ const TAG_STYLE: Record<ChangeTag, string> = {
 export const ChangelogModal: React.FC<ChangelogModalProps> = ({ onClose }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
   return (
@@ -25,13 +28,21 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ onClose }) => {
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-2xl bg-[#161b26] border-2 border-slate-700 rounded-lg shadow-2xl overflow-hidden flex flex-col max-h-[86vh]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="changelog-modal-title"
+        className="w-full max-w-2xl bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)]"
+      >
         {/* Header */}
-        <div className="px-5 py-3.5 bg-[#1e2536] border-b border-slate-700 flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
-            <h2 className="font-pixel text-sm font-bold text-amber-300 tracking-wide">
+            <h2
+              id="changelog-modal-title"
+              className="font-pixel text-sm font-bold text-amber-300 tracking-wide"
+            >
               PATCH NOTES
             </h2>
             <span className="text-[10px] font-pixel px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40">
@@ -41,21 +52,21 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ onClose }) => {
           <button
             type="button"
             onClick={onClose}
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
+            className="px-1.5 py-0.5 rounded text-xs font-pixel text-slate-400 hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
           >
             CLOSE
           </button>
         </div>
 
         {/* Releases */}
-        <div className="p-5 space-y-3.5 overflow-y-auto">
+        <div className="p-5 space-y-3.5 overflow-y-auto min-h-0 flex-1">
           {CHANGELOG.map((rel, idx) => (
             <section
               key={rel.version}
-              className={`rounded-md border p-4 space-y-2.5 ${
+              className={`rounded-lg border p-4 space-y-2.5 ${
                 idx === 0
-                  ? 'bg-[#121826] border-amber-500/45'
-                  : 'bg-[#11151f] border-slate-800'
+                  ? 'bg-amber-500/[0.06] border-amber-400/35'
+                  : 'bg-white/[0.03] border-white/10'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">

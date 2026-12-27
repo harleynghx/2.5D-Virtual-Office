@@ -68,12 +68,12 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
 
   return (
     <div
-      className="fixed bottom-[118px] left-3 z-40 w-72 bg-[#0d1422]/95 border border-[#5b6f8c] rounded-lg shadow-2xl overflow-hidden backdrop-blur-sm"
+      className="fixed bottom-[118px] left-3 z-40 w-72 bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden"
       role="dialog"
       aria-label="Focus Pomodoro Timer"
     >
       {/* Header */}
-      <div className="px-3 py-2 bg-[#131c2c] border-b border-[#243247] flex items-center justify-between gap-2">
+      <div className="px-3 py-2 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`px-1.5 py-0.5 rounded text-[10px] font-pixel font-bold border ${
@@ -94,7 +94,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="text-xs font-pixel text-slate-400 hover:text-white px-1 cursor-pointer"
+          className="text-xs font-pixel text-slate-400 hover:text-white px-1 rounded transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
           aria-label="Close Pomodoro timer"
         >
           ×
@@ -115,7 +115,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
                 cy="56"
                 r={ringRadius}
                 fill="none"
-                stroke="#1b2638"
+                stroke="rgba(255,255,255,0.08)"
                 strokeWidth="7"
               />
               <circle
@@ -131,7 +131,12 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
                 className="transition-[stroke-dashoffset] duration-300 ease-linear"
               />
             </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <div
+              role="timer"
+              aria-live="off"
+              aria-label={`${isFocus ? 'Focus' : 'Break'} timer ${formatMMSS(clampedRemaining)} remaining, ${running ? 'running' : 'paused'}`}
+              className="absolute inset-0 flex flex-col items-center justify-center"
+            >
               <div
                 className={`font-pixel text-2xl font-bold tabular-nums leading-none ${
                   isFocus ? 'text-slate-50' : 'text-emerald-200'
@@ -146,7 +151,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
           </div>
 
           {/* Subtle linear progress strip */}
-          <div className="w-full h-1 bg-[#1b2638] rounded-full overflow-hidden mt-1.5">
+          <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden mt-1.5">
             <div
               className={`h-full transition-[width] duration-300 ease-linear ${
                 isFocus ? 'bg-[#f5c84c]' : 'bg-emerald-400'
@@ -161,9 +166,9 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
           <button
             type="button"
             onClick={onToggleRun}
-            className={`flex-1 py-1.5 rounded text-xs font-pixel font-bold cursor-pointer transition-colors ${
+            className={`flex-1 py-1.5 rounded-md text-xs font-pixel font-bold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
               running
-                ? 'bg-[#1b2638] hover:bg-[#243247] border border-[#5b6f8c] text-slate-100'
+                ? 'bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-100'
                 : isFocus
                 ? 'bg-[#f5c84c] hover:bg-amber-300 text-[#1a1405]'
                 : 'bg-emerald-400 hover:bg-emerald-300 text-[#052e16]'
@@ -174,7 +179,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
           <button
             type="button"
             onClick={onReset}
-            className="px-2.5 py-1.5 rounded text-[10px] font-pixel bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] text-slate-300 cursor-pointer"
+            className="px-2.5 py-1.5 rounded-md text-[10px] font-pixel bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-slate-300 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
             title="Reset current phase"
           >
             RESET
@@ -182,7 +187,7 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
           <button
             type="button"
             onClick={onSkipPhase}
-            className="px-2.5 py-1.5 rounded text-[10px] font-pixel bg-[#131c2c] hover:bg-[#1b2638] border border-[#243247] text-slate-300 cursor-pointer"
+            className="px-2.5 py-1.5 rounded-md text-[10px] font-pixel bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-slate-300 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
             title={isFocus ? 'Skip to break' : 'Skip to focus'}
           >
             SKIP
@@ -197,13 +202,14 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
               <button
                 key={preset.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onSelectPreset(preset)}
-                className={`py-1 rounded border text-[10px] font-pixel cursor-pointer ${
+                className={`py-1 rounded-md border text-[10px] font-pixel transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                   active
                     ? isFocus
                       ? 'bg-amber-500/15 border-amber-400/70 text-[#f5c84c] font-bold'
                       : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-300 font-bold'
-                    : 'bg-[#131c2c] hover:bg-[#1b2638] border-[#243247] text-slate-400'
+                    : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-slate-400 hover:text-slate-200'
                 }`}
                 title={`${preset.focusMin}m focus / ${preset.breakMin}m break`}
               >
@@ -214,14 +220,14 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
         </div>
 
         {/* Optional Auto-Status */}
-        <div className="pt-2 border-t border-[#243247] space-y-1.5">
+        <div className="pt-2 border-t border-white/10 space-y-1.5">
           <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
             <span className="text-[10px] font-pixel text-slate-300">AUTO-STATUS</span>
             <input
               type="checkbox"
               checked={autoStatus}
               onChange={(e) => onToggleAutoStatus(e.target.checked)}
-              className="accent-[#f5c84c] cursor-pointer"
+              className="accent-[#f5c84c] cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
             />
           </label>
           <div className="flex items-center justify-between gap-2">
@@ -234,22 +240,24 @@ export const FocusPomodoroModal: React.FC<FocusPomodoroModalProps> = ({
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
+                  aria-pressed={focusStatus === 'working'}
                   onClick={() => onChangeFocusStatus('working')}
-                  className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                     focusStatus === 'working'
                       ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
-                      : 'bg-[#131c2c] border-[#243247] text-slate-400 hover:text-slate-200'
+                      : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200 hover:bg-white/[0.08]'
                   }`}
                 >
                   WRK
                 </button>
                 <button
                   type="button"
+                  aria-pressed={focusStatus === 'dnd'}
                   onClick={() => onChangeFocusStatus('dnd')}
-                  className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                     focusStatus === 'dnd'
                       ? 'bg-rose-500/20 border-rose-400/60 text-rose-300'
-                      : 'bg-[#131c2c] border-[#243247] text-slate-400 hover:text-slate-200'
+                      : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200 hover:bg-white/[0.08]'
                   }`}
                 >
                   DND

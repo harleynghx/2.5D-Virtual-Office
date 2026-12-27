@@ -118,6 +118,8 @@ export interface RenderSceneInput {
   editorLayers?: EditorLayerVisibility;
   companionPets?: CompanionPetRenderItem[];
   hoveredPetUserId?: string | null;
+  rainIntensity?: number;
+  propImpulses?: Record<string, { startedAt: number; power: number }>;
 }
 
 interface RenderableEntity {
@@ -1308,6 +1310,15 @@ export function renderOfficeScene(input: RenderSceneInput): void {
   // PASS 5: NATIVE-DPR OVERLAY (SHARED BY 2D & 2.5D — PROJECTED & CLAMPED)
   // ============================================================================
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!editorPreview?.active) {
+    const rain = input.rainIntensity ?? 0;
+    if (rain > 0.01) {
+      drawRainOverlay(ctx, width, height, sceneHasVoid, rain, now);
+    }
+    if (sceneHasVoid && input.lighting === 'night' && rain < 0.2) {
+      drawNightFirefliesOverlay(ctx, width, height, now);
+    }
+  }
   ctx.imageSmoothingEnabled = true;
 
   const toScreen = (wx: number, wy: number, wz = 0) => {
@@ -2325,6 +2336,348 @@ function drawRailingStringLights25D(
   }
 }
 
+function getPropSwingAngle(
+  propImpulses: Record<string, { startedAt: number; power: number }> | undefined,
+  itemId: string,
+  now: number
+): number {
+  const impulse = propImpulses?.[itemId];
+  if (!impulse) return 0;
+  const t = now - impulse.startedAt;
+  if (t < 0 || t >= 1800) return 0;
+  return Math.sin(t * 0.015) * Math.exp(-t * 0.0028) * 0.24 * impulse.power;
+}
+
+function drawRainOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  hasVoid: boolean,
+  rainIntensity: number,
+  now: number
+): void {
+  const intensity = rainIntensity > 1 ? 1 : rainIntensity < 0 ? 0 : rainIntensity;
+  if (intensity <= 0.01) return;
+
+  const maxCount = hasVoid ? 90 : 60;
+  const count = Math.max(1, Math.round(maxCount * intensity));
+  const spanW = width + 120;
+  const spanH = height + 80;
+
+  ctx.save();
+  ctx.lineCap = 'square';
+
+  // Far subtle rain layer
+  ctx.strokeStyle = hasVoid
+    ? `rgba(186, 230, 253, ${0.14 + intensity * 0.22})`
+    : `rgba(186, 230, 253, ${0.10 + intensity * 0.16})`;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < count; i += 2) {
+    const h1 = ((i * 73 + 19) * 2654435761) >>> 0;
+    const h2 = ((i * 41 + 97) * 2246822519) >>> 0;
+    const speed = hasVoid ? 0.34 + (h1 % 100) * 0.0012 : 0.24 + (h1 % 100) * 0.0009;
+    const len = hasVoid ? 12 + (h2 % 8) : 9 + (h2 % 6);
+    const slant = len * 0.32;
+    const baseX = (h1 % spanW) - 60;
+    const baseY = h2 % spanH;
+    const travel = (now * speed) % spanH;
+    const y = ((baseY + travel) % spanH) - 40;
+    const x = (((baseX + (now * speed * 0.32) % spanW) % spanW) + spanW) % spanW - 60;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + slant, y + len);
+  }
+  ctx.stroke();
+
+  // Near crisp rain layer
+  ctx.strokeStyle = hasVoid
+    ? `rgba(224, 242, 254, ${0.22 + intensity * 0.32})`
+    : `rgba(224, 242, 254, ${0.15 + intensity * 0.20})`;
+  ctx.lineWidth = hasVoid ? 1.25 : 1;
+  ctx.beginPath();
+  for (let i = 1; i < count; i += 2) {
+    const h1 = ((i * 113 + 31) * 2654435761) >>> 0;
+    const h2 = ((i * 59 + 17) * 2246822519) >>> 0;
+    const speed = hasVoid ? 0.46 + (h1 % 100) * 0.0016 : 0.31 + (h1 % 100) * 0.0011;
+    const len = hasVoid ? 16 + (h2 % 10) : 11 + (h2 % 7);
+    const slant = len * 0.34;
+    const baseX = (h1 % spanW) - 60;
+    const baseY = h2 % spanH;
+    const travel = (now * speed) % spanH;
+    const y = ((baseY + travel) % spanH) - 40;
+    const x = (((baseX + (now * speed * 0.34) % spanW) % spanW) + spanW) % spanW - 60;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + slant, y + len);
+  }
+  ctx.stroke();
+
+  // Subtle splash ticks on open-air rooftop floors
+  if (hasVoid) {
+    const splashCount = Math.max(4, Math.round(14 * intensity));
+    ctx.fillStyle = `rgba(224, 242, 254, ${0.26 + intensity * 0.28})`;
+    for (let i = 0; i < splashCount; i++) {
+      const cycle = ((now * 0.0018 + i * 0.37) % 1 + 1) % 1;
+      if (cycle > 0.34) continue;
+      const life = 1 - cycle / 0.34;
+      const seed = Math.floor(now * 0.0018 + i * 0.37);
+      const sx = Math.abs((seed * 197 + i * 313 + 71) * 2654435761) % Math.max(1, width - 40) + 20;
+      const sy = Math.abs((seed * 251 + i * 167 + 43) * 2246822519) % Math.max(1, height - 40) + 20;
+      const spread = (1 - life) * 5 + 1;
+      ctx.globalAlpha = life * 0.65;
+      ctx.fillRect(Math.round(sx - spread), Math.round(sy), 2, 1);
+      ctx.fillRect(Math.round(sx + spread - 1), Math.round(sy), 2, 1);
+      ctx.fillRect(Math.round(sx), Math.round(sy - spread * 0.6), 1, 1);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.restore();
+}
+
+function drawNightFirefliesOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  now: number
+): void {
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  for (let i = 0; i < 18; i++) {
+    const h1 = ((i * 89 + 23) * 2654435761) >>> 0;
+    const h2 = ((i * 53 + 71) * 2246822519) >>> 0;
+    let bx = (h1 % 1000) / 1000;
+    let by = (h2 % 1000) / 1000;
+
+    // Bias ~12 fireflies toward the rooftop void/skyline perimeter
+    if (i < 12) {
+      const band = i % 4;
+      if (band === 0) {
+        by = 0.08 + by * 0.22;
+      } else if (band === 1) {
+        bx = 0.03 + bx * 0.21;
+      } else if (band === 2) {
+        bx = 0.76 + bx * 0.21;
+      } else {
+        by = 0.74 + by * 0.2;
+      }
+    }
+
+    const driftX = Math.sin(now * (0.00045 + (i % 5) * 0.00009) + i * 2.13) * (18 + (i % 4) * 6);
+    const driftY = Math.cos(now * (0.00062 + (i % 4) * 0.00011) + i * 1.71) * (12 + (i % 3) * 5);
+    const fx = Math.round(bx * width + driftX);
+    const fy = Math.round(by * height + driftY);
+    if (fx < -12 || fx > width + 12 || fy < -12 || fy > height + 12) continue;
+
+    const wave = 0.5 + 0.5 * Math.sin(now * (0.0016 + (i % 6) * 0.0003) + i * 2.7);
+    const pulse = 0.18 + 0.82 * wave * wave;
+    const isLime = i % 2 === 1;
+
+    ctx.globalAlpha = pulse * 0.28;
+    ctx.fillStyle = isLime ? '#bef264' : '#fde68a';
+    ctx.fillRect(fx - 3, fy - 3, 8, 8);
+
+    ctx.globalAlpha = pulse * 0.95;
+    ctx.fillStyle = isLime ? '#bef264' : '#fde68a';
+    ctx.fillRect(fx, fy, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function drawJukeboxEq2D(
+  ctx: CanvasRenderingContext2D,
+  drawOriginX: number,
+  drawOriginY: number,
+  itemSeed: number,
+  playing: boolean,
+  now: number
+): void {
+  // Inner dark screen recess inside jukebox sprite (x: 10..22, y: 8..16)
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(drawOriginX + 10, drawOriginY + 8, 12, 8);
+
+  for (let b = 0; b < 5; b++) {
+    const bx = drawOriginX + 11 + b * 2;
+    if (!playing) {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(bx, drawOriginY + 14, 1, 1);
+      continue;
+    }
+    const hNorm =
+      0.22 +
+      0.78 *
+        (0.5 +
+          0.5 *
+            Math.sin(now * (0.0085 + b * 0.0018) + b * 1.45 + itemSeed * 0.7) *
+            (0.65 + 0.35 * Math.cos(now * 0.0052 + b * 0.9)));
+    const rows = Math.max(1, Math.min(7, Math.round(hNorm * 7)));
+    for (let r = 0; r < rows; r++) {
+      ctx.fillStyle = r < 2 ? '#38bdf8' : r < 5 ? '#f472b6' : '#facc15';
+      ctx.fillRect(bx, drawOriginY + 14 - r, 1, 1);
+    }
+  }
+}
+
+function drawJukeboxEq25D(
+  ctx: CanvasRenderingContext2D,
+  wx: number,
+  wy: number,
+  furnTurn: number,
+  itemSeed: number,
+  playing: boolean,
+  now: number,
+  camera: CameraState,
+  width: number,
+  height: number,
+  zoom: number
+): void {
+  // Front panel faces local +Y; cull when edge-on or rotated away from camera
+  if (Math.cos(camera.yaw + furnTurn) <= 0.1) return;
+
+  const cosT = Math.cos(furnTurn);
+  const sinT = Math.sin(furnTurn);
+  const toPanelWorld = (lx: number, ly: number) => ({
+    x: wx + lx * cosT - ly * sinT,
+    y: wy + lx * sinT + ly * cosT,
+  });
+
+  const pL = toPanelWorld(-6, 12.6);
+  const pR = toPanelWorld(6, 12.6);
+  const bl = projectWorld(pL.x, pL.y, 19, camera, width, height);
+  const br = projectWorld(pR.x, pR.y, 19, camera, width, height);
+  const tr = projectWorld(pR.x, pR.y, 27, camera, width, height);
+  const tl = projectWorld(pL.x, pL.y, 27, camera, width, height);
+
+  ctx.save();
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.moveTo(bl.sx, bl.sy);
+  ctx.lineTo(br.sx, br.sy);
+  ctx.lineTo(tr.sx, tr.sy);
+  ctx.lineTo(tl.sx, tl.sy);
+  ctx.closePath();
+  ctx.fill();
+
+  const barW = Math.max(1.5, Math.round(1.45 * zoom));
+  for (let b = 0; b < 5; b++) {
+    const lx = -4.2 + b * 2.1;
+    const bp = toPanelWorld(lx, 12.8);
+    if (!playing) {
+      const dot = projectWorld(bp.x, bp.y, 20.5, camera, width, height);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(Math.round(dot.sx - barW / 2), Math.round(dot.sy), barW, Math.max(1.5, Math.round(zoom)));
+      continue;
+    }
+    const hNorm =
+      0.22 +
+      0.78 *
+        (0.5 +
+          0.5 *
+            Math.sin(now * (0.0085 + b * 0.0018) + b * 1.45 + itemSeed * 0.7) *
+            (0.65 + 0.35 * Math.cos(now * 0.0052 + b * 0.9)));
+    const segs = Math.max(1, Math.min(5, Math.round(hNorm * 5)));
+    for (let s = 0; s < segs; s++) {
+      const pt = projectWorld(bp.x, bp.y, 20.1 + s * 1.45, camera, width, height);
+      ctx.fillStyle = s < 2 ? '#38bdf8' : s < 4 ? '#f472b6' : '#facc15';
+      ctx.fillRect(
+        Math.round(pt.sx - barW / 2),
+        Math.round(pt.sy - Math.max(1, Math.round(zoom))),
+        barW,
+        Math.max(1.5, Math.round(1.15 * zoom))
+      );
+    }
+  }
+  ctx.restore();
+}
+
+function drawSwingingPunchingBag25D(
+  ctx: CanvasRenderingContext2D,
+  stack: SpriteStack,
+  wx: number,
+  wy: number,
+  turnRad: number,
+  swingAngle: number,
+  cam: CameraState,
+  viewW: number,
+  viewH: number
+): void {
+  const scale = getZoomScale(cam);
+  const basePos = projectWorld(wx, wy, 0, cam, viewW, viewH);
+  const angle = cam.yaw + turnRad;
+  const hw = stack.w / 2;
+  const hd = stack.d / 2;
+  const mastSplitX = 19; // Bag & chain occupy x: 0..18, rear mast occupies x: 19..25
+
+  // Soft grounded shadow ellipse
+  ctx.save();
+  ctx.translate(basePos.sx, basePos.sy);
+  ctx.scale(1, cam.squash);
+  ctx.rotate(angle);
+  ctx.fillStyle = 'rgba(10, 15, 28, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, stack.w * 0.52 * scale, stack.d * 0.52 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const cosT = Math.cos(turnRad);
+  const sinT = Math.sin(turnRad);
+  const maxSlice = stack.slices.length;
+  const pivotZ = 38;
+  const bagSin = Math.sin(swingAngle);
+  const bagCos = Math.cos(swingAngle);
+
+  for (let iz = 0; iz < maxSlice; iz++) {
+    const slice = stack.slices[iz] as CanvasImageSource;
+    if (iz < 10 || iz >= pivotZ) {
+      // Stationary base, lower mast, and overhead hanger arm
+      const liftPx = Math.round(iz * cam.spacing * scale);
+      ctx.save();
+      ctx.translate(Math.round(basePos.sx), Math.round(basePos.sy - liftPx));
+      ctx.scale(scale, scale * cam.squash);
+      ctx.rotate(angle);
+      ctx.drawImage(slice, -hw, -hd);
+      ctx.restore();
+      continue;
+    }
+
+    const arm = pivotZ - iz;
+    const swayLocalX = bagSin * arm * 0.95;
+    const liftZ = (1 - bagCos) * arm;
+    const bagWx = wx + swayLocalX * cosT;
+    const bagWy = wy + swayLocalX * sinT;
+    const mastWx = wx + 8 * cosT;
+    const mastWy = wy + 8 * sinT;
+    const bagPos = projectWorld(bagWx, bagWy, iz + liftZ, cam, viewW, viewH);
+    const mastDepth = projectWorld(mastWx, mastWy, iz, cam, viewW, viewH).depth;
+    const mastLiftPx = Math.round(iz * cam.spacing * scale);
+
+    const drawMastSlice = () => {
+      ctx.save();
+      ctx.translate(Math.round(basePos.sx), Math.round(basePos.sy - mastLiftPx));
+      ctx.scale(scale, scale * cam.squash);
+      ctx.rotate(angle);
+      ctx.drawImage(slice, mastSplitX, 0, stack.w - mastSplitX, stack.d, mastSplitX - hw, -hd, stack.w - mastSplitX, stack.d);
+      ctx.restore();
+    };
+    const drawBagSlice = () => {
+      ctx.save();
+      ctx.translate(Math.round(bagPos.sx), Math.round(bagPos.sy));
+      ctx.scale(scale, scale * cam.squash);
+      ctx.rotate(angle);
+      ctx.drawImage(slice, 0, 0, mastSplitX, stack.d, -hw, -hd, mastSplitX, stack.d);
+      ctx.restore();
+    };
+
+    if (mastDepth <= bagPos.depth) {
+      drawMastSlice();
+      drawBagSlice();
+    } else {
+      drawBagSlice();
+      drawMastSlice();
+    }
+  }
+}
+
 function renderClassic2D(
   input: RenderSceneInput & {
     zoom: number;
@@ -2813,7 +3166,25 @@ function renderClassic2D(
           drawOriginY = Math.round(-canonH / 2 + getCanonicalTopOffset(item.type));
         }
 
-        c.drawImage(sprite as CanvasImageSource, drawOriginX, drawOriginY);
+        const bagSwing =
+          item.type === 'punching_bag'
+            ? getPropSwingAngle(input.propImpulses, item.id, now)
+            : 0;
+        if (item.type === 'punching_bag' && Math.abs(bagSwing) > 0.001) {
+          const bagImg = sprite as CanvasImageSource;
+          // Stationary overhead arm, rear mast, and floor base stand
+          c.drawImage(bagImg, 0, 0, 32, 6, drawOriginX, drawOriginY, 32, 6);
+          c.drawImage(bagImg, 22, 6, 10, 30, drawOriginX + 22, drawOriginY + 6, 10, 30);
+          c.drawImage(bagImg, 0, 35, 32, 9, drawOriginX, drawOriginY + 35, 32, 9);
+          // Pendulum-swung chain & leather heavy bag pivoted from top hanger bracket
+          c.save();
+          c.translate(drawOriginX + 15, drawOriginY + 6);
+          c.rotate(bagSwing);
+          c.drawImage(bagImg, 0, 6, 22, 29, -15, 0, 22, 29);
+          c.restore();
+        } else {
+          c.drawImage(sprite as CanvasImageSource, drawOriginX, drawOriginY);
+        }
 
         if (item.type === 'stairs_up' || item.type === 'stairs_down') {
           drawStairsChevronPulse(
@@ -2872,10 +3243,15 @@ function renderClassic2D(
           }
         }
 
-        if (item.type === 'jukebox' && jukeboxPlaying) {
-          const phase = Math.floor(now / 180) % 3;
-          c.fillStyle = phase === 0 ? '#38bdf8' : phase === 1 ? '#f472b6' : '#facc15';
-          c.fillRect(drawOriginX + 10, drawOriginY + 12, 12, 4);
+        if (item.type === 'jukebox') {
+          drawJukeboxEq2D(
+            c,
+            drawOriginX,
+            drawOriginY,
+            hashItemId(item.id) % 100,
+            jukeboxPlaying,
+            now
+          );
         }
 
         if (item.type === 'treadmill') {
@@ -3713,7 +4089,30 @@ function renderDiorama25D(
       depth: floorDepth(wx, wy),
       subLayer: 2,
       draw: () => {
-        drawSpriteStack(ctx, stack, wx, wy, 0, furnTurn, camera, width, height);
+        const bagSwing =
+          item.type === 'punching_bag'
+            ? getPropSwingAngle(input.propImpulses, item.id, now)
+            : 0;
+        if (item.type === 'punching_bag' && Math.abs(bagSwing) > 0.001) {
+          drawSwingingPunchingBag25D(ctx, stack, wx, wy, furnTurn, bagSwing, camera, width, height);
+        } else {
+          drawSpriteStack(ctx, stack, wx, wy, 0, furnTurn, camera, width, height);
+        }
+        if (item.type === 'jukebox') {
+          drawJukeboxEq25D(
+            ctx,
+            wx,
+            wy,
+            furnTurn,
+            hashItemId(item.id) % 100,
+            jukeboxPlaying,
+            now,
+            camera,
+            width,
+            height,
+            zoom
+          );
+        }
         if (item.type === 'treadmill') {
           const pos = projectWorld(wx, wy, 0, camera, width, height);
           const beltScroll = (now * 0.022) % 8;

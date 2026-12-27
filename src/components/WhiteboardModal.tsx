@@ -70,10 +70,22 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
 
   // Active local stroke tracking + 110ms batch broadcast timer
   const drawingRef = useRef(false);
+  const backdropPointerDownRef = useRef(false);
   const currentStrokeIdRef = useRef<string>('');
   const allPointsRef = useRef<WhiteboardPoint[]>([]);
   const batchQueueRef = useRef<WhiteboardPoint[]>([]);
   const lastFlushRef = useRef<number>(0);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   // Redraw canvas whenever strokes or live strokes change
   useEffect(() => {
@@ -262,11 +274,29 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl bg-[#161b26] border-2 border-slate-700 rounded-lg shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        <div className="px-5 py-3 bg-[#1d2434] border-b border-slate-700 flex items-center justify-between">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="whiteboard-modal-title"
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (
+          backdropPointerDownRef.current &&
+          !drawingRef.current &&
+          e.target === e.currentTarget
+        ) {
+          onClose();
+        }
+        backdropPointerDownRef.current = false;
+      }}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
+      <div className="w-full max-w-4xl bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)]">
+        <div className="shrink-0 px-5 py-3 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3">
           <div>
-            <h2 className="font-pixel text-sm font-bold text-amber-300">
+            <h2 id="whiteboard-modal-title" className="font-pixel text-sm font-bold text-amber-300">
               SHARED MEETING WHITEBOARD
             </h2>
             <p className="text-[11px] text-slate-400">
@@ -276,27 +306,34 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Close Shared Meeting Whiteboard"
+            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 shrink-0"
           >
-            CLOSE
+            [ESC] CLOSE
           </button>
         </div>
 
         {/* Drawing Toolbar */}
-        <div className="px-4 py-2 bg-[#121620] border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            {COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setColor(c)}
-                className={`w-6 h-6 rounded border-2 cursor-pointer ${
-                  color === c ? 'border-amber-400 scale-110' : 'border-slate-600'
-                }`}
-                style={{ backgroundColor: c }}
-                title={c === CANVAS_BG ? 'Eraser' : c}
-              />
-            ))}
+        <div className="shrink-0 px-4 py-2 bg-[#070b13]/60 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {COLORS.map((c) => {
+              const active = color === c;
+              const label = c === CANVAS_BG ? 'Eraser' : `Marker color ${c}`;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={active}
+                  onClick={() => setColor(c)}
+                  className={`w-6 h-6 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                    active ? 'border-amber-400 scale-110' : 'border-white/20 hover:border-white/50'
+                  }`}
+                  style={{ backgroundColor: c }}
+                  title={c === CANVAS_BG ? 'Eraser' : c}
+                />
+              );
+            })}
             <RgbColorWheel
               size="md"
               label="Marker"
@@ -304,45 +341,54 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
               isCustomActive={!COLORS.includes(color)}
               onChange={(c) => setColor(c)}
             />
-            <div className="h-5 w-px bg-slate-700 mx-1" />
-            {[2, 4, 8, 16].map((sz) => (
-              <button
-                key={sz}
-                type="button"
-                onClick={() => setWidth(sz)}
-                className={`px-2 py-1 rounded text-[10px] font-pixel border cursor-pointer ${
-                  width === sz
-                    ? 'bg-sky-500 text-slate-950 border-sky-400 font-bold'
-                    : 'bg-[#1a2030] border-slate-700 text-slate-300'
-                }`}
-              >
-                {sz}px
-              </button>
-            ))}
+            <div className="h-5 w-px bg-white/15 mx-1" />
+            {[2, 4, 8, 16].map((sz) => {
+              const active = width === sz;
+              return (
+                <button
+                  key={sz}
+                  type="button"
+                  aria-label={`Stroke width ${sz}px`}
+                  aria-pressed={active}
+                  onClick={() => setWidth(sz)}
+                  className={`px-2 py-1 rounded-md text-[10px] font-pixel border cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                    active
+                      ? 'bg-sky-500 text-slate-950 border-sky-400 font-bold'
+                      : 'bg-[#070b13]/80 border-white/10 text-slate-300 hover:border-white/30'
+                  }`}
+                >
+                  {sz}px
+                </button>
+              );
+            })}
           </div>
 
           {canClear ? (
             <button
               type="button"
               onClick={() => void handleClearBoard()}
-              className="px-3 py-1 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-pixel cursor-pointer"
+              className="px-3 py-1 rounded-md bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-pixel cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
             >
               CLEAR BOARD
             </button>
           ) : (
-            <span className="text-[10px] font-pixel text-slate-500">
+            <span className="text-[10px] font-pixel text-slate-400">
               CLEAR: ADMIN ONLY
             </span>
           )}
         </div>
 
         {errorMsg && (
-          <div className="px-4 py-1.5 bg-red-950/80 border-b border-red-500/40 text-red-200 text-xs flex items-center justify-between">
+          <div
+            role="alert"
+            className="shrink-0 px-4 py-1.5 bg-red-950/80 border-b border-red-500/40 text-red-200 text-xs flex items-center justify-between"
+          >
             <span>{errorMsg}</span>
             <button
               type="button"
+              aria-label="Dismiss error"
               onClick={() => setErrorMsg(null)}
-              className="text-red-300 hover:text-white text-xs cursor-pointer"
+              className="text-red-300 hover:text-white text-xs cursor-pointer rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
             >
               ×
             </button>
@@ -350,8 +396,8 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
         )}
 
         {/* Canvas + Stickies Overlay */}
-        <div className="relative bg-slate-900 p-3 flex-1 overflow-auto flex justify-center">
-          <div className="relative inline-block border-2 border-slate-700 rounded overflow-hidden">
+        <div className="relative bg-[#070b13]/90 p-3 flex-1 min-h-0 overflow-auto flex justify-center">
+          <div className="relative inline-block border border-white/15 rounded-lg overflow-hidden shadow-inner self-start">
             <canvas
               ref={canvasRef}
               width={820}
@@ -377,8 +423,9 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
                   <span className="truncate">{st.authorName}</span>
                   <button
                     type="button"
+                    aria-label={`Delete sticky note by ${st.authorName}`}
                     onClick={() => void handleDeleteSticky(st.id)}
-                    className="text-slate-600 hover:text-red-700 font-bold cursor-pointer"
+                    className="text-slate-600 hover:text-red-700 font-bold cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
                   >
                     ×
                   </button>
@@ -392,21 +439,27 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
         {/* Add Sticky Note */}
         <form
           onSubmit={handleAddSticky}
-          className="px-4 py-2.5 bg-[#121620] border-t border-slate-800 flex flex-wrap items-center gap-2"
+          className="shrink-0 px-4 py-2.5 bg-white/[0.04] border-t border-white/10 flex flex-wrap items-center gap-2"
         >
           <span className="text-[10px] font-pixel text-slate-400">ADD STICKY:</span>
           <div className="flex items-center gap-1">
-            {STICKY_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setStickyColor(c)}
-                className={`w-5 h-5 rounded border cursor-pointer ${
-                  stickyColor === c ? 'border-white scale-110' : 'border-slate-600'
-                }`}
-                style={{ backgroundColor: c }}
-              />
-            ))}
+            {STICKY_COLORS.map((c) => {
+              const active = stickyColor === c;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`Sticky note color ${c}`}
+                  aria-pressed={active}
+                  title={c}
+                  onClick={() => setStickyColor(c)}
+                  className={`w-5 h-5 rounded border cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                    active ? 'border-white scale-110' : 'border-white/25 hover:border-white/60'
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              );
+            })}
             <RgbColorWheel
               size="sm"
               label="Sticky"
@@ -417,15 +470,16 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
           </div>
           <input
             type="text"
+            aria-label="Sticky note text"
             maxLength={120}
             value={stickyDraft}
             onChange={(e) => setStickyDraft(e.target.value)}
             placeholder="Pin a team note..."
-            className="flex-1 min-w-[180px] bg-[#1a2030] border border-slate-700 rounded px-2.5 py-1 text-xs text-white"
+            className="flex-1 min-w-[180px] bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
           />
           <button
             type="submit"
-            className="px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
+            className="px-3 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1220]"
           >
             PIN NOTE
           </button>

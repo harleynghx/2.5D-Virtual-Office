@@ -76,21 +76,20 @@ export function getChairAtTile(
 ): FurnitureItem | null {
   const cx = tx + 0.5;
   const cy = ty + 0.5;
-  let roundMatch: FurnitureItem | null = null;
-  let floorMatch: FurnitureItem | null = null;
+  let closest: FurnitureItem | null = null;
+  let closestDist = 0.5;
   for (const item of layout.furniture) {
     if (item.type !== 'chair') continue;
     if (cx >= item.x && cx < item.x + item.w && cy >= item.y && cy < item.y + item.h) {
       return item;
     }
-    if (!roundMatch && Math.round(item.x) === tx && Math.round(item.y) === ty) {
-      roundMatch = item;
-    }
-    if (!floorMatch && Math.floor(item.x) === tx && Math.floor(item.y) === ty) {
-      floorMatch = item;
+    const dist = Math.hypot(item.x + item.w / 2 - cx, item.y + item.h / 2 - cy);
+    if (dist < closestDist) {
+      closestDist = dist;
+      closest = item;
     }
   }
-  return roundMatch ?? floorMatch;
+  return closest;
 }
 
 export interface TilePoint {
@@ -121,8 +120,45 @@ export function findPath(
     return [];
   }
 
-  const key = (x: number, y: number) => y * layout.width + x;
-  const total = layout.width * layout.height;
+  const w = layout.width;
+  const h = layout.height;
+  const key = (x: number, y: number) => y * w + x;
+  const total = w * h;
+
+  const blocked = new Uint8Array(total);
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      if (isBaseTileBlocking(layout, x, y)) {
+        blocked[rowOff + x] = 1;
+      }
+    }
+  }
+  for (let i = 0; i < layout.furniture.length; i++) {
+    const item = layout.furniture[i];
+    const spec = FURNITURE_SPECS[item.type];
+    if (!spec || spec.walkable) continue;
+    const minX = Math.max(0, Math.floor(item.x));
+    const maxX = Math.min(w - 1, Math.ceil(item.x + item.w) - 1);
+    const minY = Math.max(0, Math.floor(item.y));
+    const maxY = Math.min(h - 1, Math.ceil(item.y + item.h) - 1);
+    for (let y = minY; y <= maxY; y++) {
+      const cy = y + 0.5;
+      if (cy < item.y || cy >= item.y + item.h) continue;
+      const rowOff = y * w;
+      for (let x = minX; x <= maxX; x++) {
+        const cx = x + 0.5;
+        if (cx >= item.x && cx < item.x + item.w) {
+          blocked[rowOff + x] = 1;
+        }
+      }
+    }
+  }
+
+  const startKey = key(sx, sy);
+  const goalKey = key(gx, gy);
+  // Goal tile was already validated above with allowChairTiles: Boolean(targetChair)
+  blocked[goalKey] = 0;
 
   const gScore = new Float64Array(total).fill(Infinity);
   const fScore = new Float64Array(total).fill(Infinity);
@@ -130,8 +166,6 @@ export function findPath(
   const closed = new Uint8Array(total);
   const inOpen = new Uint8Array(total);
 
-  const startKey = key(sx, sy);
-  const goalKey = key(gx, gy);
   gScore[startKey] = 0;
   fScore[startKey] = Math.abs(gx - sx) + Math.abs(gy - sy);
 
@@ -168,8 +202,8 @@ export function findPath(
       const path: TilePoint[] = [];
       let cur = goalKey;
       while (cur !== -1 && cur !== startKey) {
-        const cx = cur % layout.width;
-        const cy = Math.floor(cur / layout.width);
+        const cx = cur % w;
+        const cy = Math.floor(cur / w);
         path.push({ x: cx, y: cy });
         cur = cameFrom[cur];
       }
@@ -181,25 +215,16 @@ export function findPath(
     inOpen[bestKey] = 0;
     closed[bestKey] = 1;
 
-    const cx = bestKey % layout.width;
-    const cy = Math.floor(bestKey / layout.width);
+    const cx = bestKey % w;
+    const cy = Math.floor(bestKey / w);
 
     for (let d = 0; d < dirs.length; d++) {
       const nx = cx + dirs[d][0];
       const ny = cy + dirs[d][1];
-      if (nx < 0 || ny < 0 || nx >= layout.width || ny >= layout.height) continue;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
 
       const nk = key(nx, ny);
-      if (closed[nk]) continue;
-
-      const isGoal = nk === goalKey;
-      if (
-        isTileSolid(layout, nx, ny, {
-          allowChairTiles: isGoal && Boolean(targetChair),
-        })
-      ) {
-        continue;
-      }
+      if (closed[nk] || blocked[nk]) continue;
 
       const tentativeG = gScore[bestKey] + 1;
       if (tentativeG < gScore[nk]) {

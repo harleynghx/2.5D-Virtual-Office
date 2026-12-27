@@ -482,15 +482,31 @@ export function stepCompanionPets(
 
     // Idle -> Sleep transition
     if (sim.mode === 'sit') {
-      const sleepThreshold = isAwayStatus(owner.status)
+      const away = isAwayStatus(owner.status);
+      const sleepThreshold = away
         ? SLEEP_AWAY_STATUS_MS
         : isSeated
           ? SLEEP_SEATED_MS
           : SLEEP_STANDING_MS;
-      if (now - sim.idleSince >= sleepThreshold) {
+      const sitElapsed = now - sim.idleSince;
+      if (sitElapsed >= sleepThreshold) {
         sim.mode = 'sleep';
         sim.zzzTimer = 0;
         sim.dir = owner.dir === 'up' ? 'up' : owner.dir === 'left' || owner.dir === 'right' ? owner.dir : 'down';
+      } else if (!away) {
+        const CURIOUS_PERIOD_MS = 12_000;
+        const CURIOUS_WINDOW_MS = 1_600;
+        const firstGlanceAt = Math.max(2_500, sleepThreshold - 3_200);
+        const mod = sitElapsed % CURIOUS_PERIOD_MS;
+        if (mod >= firstGlanceAt && mod < firstGlanceAt + CURIOUS_WINDOW_MS) {
+          const cycleIdx = Math.floor(sitElapsed / CURIOUS_PERIOD_MS);
+          const turnRight = ((cycleIdx + Math.round(hashPhase(sim.userId) * 10)) & 1) === 0;
+          if (owner.dir === 'up' || owner.dir === 'down') {
+            sim.dir = turnRight ? 'right' : 'left';
+          } else {
+            sim.dir = turnRight ? 'down' : 'up';
+          }
+        }
       }
     }
 

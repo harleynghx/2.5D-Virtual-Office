@@ -78,6 +78,7 @@ export interface OfficeCanvasHandle {
   standUpLocal: () => void;
   respawnLocal: () => void;
   walkToWorld: (wx: number, wy: number) => void;
+  celebratePomodoro: () => void;
 }
 
 export interface OfficeCanvasProps {
@@ -92,6 +93,7 @@ export interface OfficeCanvasProps {
   deskCustomizations: Record<string, DeskCustomization>;
   floorLampStates: Record<string, boolean>;
   lighting: LightingMode;
+  rainIntensity?: number;
   jukeboxPlaying: boolean;
   cameraRef: React.MutableRefObject<CameraState>;
   zoomIndex: number;
@@ -143,6 +145,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   deskCustomizations,
   floorLampStates,
   lighting,
+  rainIntensity = 0,
   jukeboxPlaying,
   cameraRef,
   zoomIndex,
@@ -191,6 +194,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     deskCustomizations,
     floorLampStates,
     lighting,
+    rainIntensity,
     jukeboxPlaying,
     followTargetUserId,
     adminEditMode,
@@ -213,6 +217,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     deskCustomizations,
     floorLampStates,
     lighting,
+    rainIntensity,
     jukeboxPlaying,
     followTargetUserId,
     adminEditMode,
@@ -282,6 +287,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const companionPetRenderRef = useRef<CompanionPetRenderItem[]>([]);
   const hoveredPetUserIdRef = useRef<string | null>(null);
   const petStreakRef = useRef<Map<string, { count: number; lastAt: number }>>(new Map());
+  const propImpulsesRef = useRef<Record<string, { startedAt: number; power: number }>>({});
+  const lastSitPetGreetAtRef = useRef(0);
   const particlesRef = useRef<Particle[]>([]);
   const walkMarkerRef = useRef<{ x: number; y: number; until: number } | null>(null);
   const pendingInteractRef = useRef<FurnitureItem | null>(null);
@@ -389,6 +396,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     companionPetRenderRef.current = [];
     hoveredPetUserIdRef.current = null;
     petStreakRef.current.clear();
+    propImpulsesRef.current = {};
     pendingInteractRef.current = null;
     walkMarkerRef.current = null;
     hoveredItemRef.current = null;
@@ -920,6 +928,18 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           });
         }
       },
+      celebratePomodoro: () => {
+        const me = localSimRef.current;
+        const now = performance.now();
+        spawnConfetti(me.x, me.y);
+        triggerPetReaction(companionPetsRef.current, me.userId, 'cheer', now, 1800);
+        const pet = companionPetsRef.current.get(me.userId);
+        if (pet) {
+          spawnPetHearts(pet.x, pet.y, '♥', 4);
+        } else {
+          spawnPetHearts(me.x, me.y, '♥', 4);
+        }
+      },
     };
   });
 
@@ -1252,6 +1272,42 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         dir: me.dir,
         sittingChairId: item.id,
       });
+      const now = performance.now();
+      if (now - lastSitPetGreetAtRef.current >= 6000) {
+        const pet = companionPetsRef.current.get(me.userId);
+        if (pet) {
+          lastSitPetGreetAtRef.current = now;
+          triggerPetReaction(companionPetsRef.current, me.userId, 'hop', now, 750);
+          spawnPetHearts(pet.x, pet.y, '♥', 2);
+        }
+      }
+    } else if (item.type === 'punching_bag') {
+      const now = performance.now();
+      const prev = propImpulsesRef.current[item.id];
+      const power =
+        prev && now - prev.startedAt < 1500
+          ? Math.min(1.4, Number((prev.power + 0.2).toFixed(2)))
+          : 1.0;
+      propImpulsesRef.current[item.id] = { startedAt: now, power };
+
+      const bagX = (item.x + item.w / 2) * TILE_SIZE;
+      const bagY = (item.y + item.h / 2) * TILE_SIZE - 8;
+      const baseAngle = Math.atan2(bagY - me.y, bagX - me.x);
+      const sparkColors = ['#ffffff', '#fef08a', '#fbbf24', '#f8fafc', '#f59e0b'];
+      for (let i = 0; i < 5; i++) {
+        const ang = baseAngle + (i - 2) * 0.42 + (Math.random() - 0.5) * 0.35;
+        const spd = 48 + Math.random() * 52;
+        particlesRef.current.push({
+          x: bagX + (Math.random() - 0.5) * 6,
+          y: bagY + (Math.random() - 0.5) * 8,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 16,
+          color: sparkColors[i % sparkColors.length],
+          life: 0.24 + Math.random() * 0.14,
+          maxLife: 0.38,
+          kind: 'spark',
+        });
+      }
     }
     callbacksRef.current.onInteractFurniture(item);
   };
@@ -2102,6 +2158,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         hoveredPetUserIdRef.current = null;
       }
 
+      const impulses = propImpulsesRef.current;
+      for (const impId in impulses) {
+        if (now - impulses[impId].startedAt >= 1800) {
+          delete impulses[impId];
+        }
+      }
+
       renderOfficeScene({
         ctx,
         width: viewW,
@@ -2124,6 +2187,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         editorPreview,
         companionPets,
         hoveredPetUserId: hoveredPetUserIdRef.current,
+        rainIntensity: propsRef.current.rainIntensity,
+        propImpulses: impulses,
       });
 
       // Proximity halo (4.5 tiles) & active follow indicator rendered cleanly at teammate feet

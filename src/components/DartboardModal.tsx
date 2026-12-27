@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ambientEngine } from '../audio/ambientEngine';
 import { soundEngine } from '../audio/soundEngine';
 import type { DartScore } from '../types/realtime';
 
@@ -7,6 +8,8 @@ interface DartboardModalProps {
   scores: DartScore[];
   onSubmitScore: (score: number, playerName: string) => Promise<void>;
   onClose: () => void;
+  muted?: boolean;
+  onToggleMute?: () => void;
 }
 
 interface DartThrow {
@@ -143,6 +146,8 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
   scores,
   onSubmitScore,
   onClose,
+  muted: mutedProp,
+  onToggleMute,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const powerBarRef = useRef<HTMLDivElement | null>(null);
@@ -152,7 +157,8 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [personalBest, setPersonalBest] = useState<number>(() => readBestDarts());
   const [newBestInRound, setNewBestInRound] = useState(false);
-  const [muted, setMuted] = useState<boolean>(() => readMutedSafe());
+  const [localMuted, setLocalMuted] = useState<boolean>(() => readMutedSafe());
+  const muted = mutedProp ?? localMuted;
 
   const throwsRef = useRef(throws);
   throwsRef.current = throws;
@@ -167,7 +173,12 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
 
   useEffect(() => {
     mountedRef.current = true;
-    const syncMuted = () => setMuted(readMutedSafe());
+    if (mutedProp !== undefined) {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
+    const syncMuted = () => setLocalMuted(readMutedSafe());
     syncMuted();
     window.addEventListener('focus', syncMuted);
     window.addEventListener('storage', syncMuted);
@@ -176,7 +187,7 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
       window.removeEventListener('focus', syncMuted);
       window.removeEventListener('storage', syncMuted);
     };
-  }, []);
+  }, [mutedProp]);
 
   // Live canvas animation state
   const aimRef = useRef({ x: CX, y: CY });
@@ -630,13 +641,20 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
   }, [handleThrow, resetRound]);
 
   const handleToggleMute = () => {
+    if (onToggleMute) {
+      const wasMuted = muted;
+      onToggleMute();
+      if (wasMuted) playSfxSafe('uiClick');
+      return;
+    }
     const next = !muted;
     try {
       soundEngine.setMuted(next);
+      ambientEngine.setMuted(next);
     } catch {
       // Ignore audio errors
     }
-    setMuted(next);
+    setLocalMuted(next);
     if (!next) playSfxSafe('uiClick');
   };
 

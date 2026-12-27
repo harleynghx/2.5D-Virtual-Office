@@ -2834,8 +2834,6 @@ export function getAutoWallSprite(family: AutoWallFamily, mask: number): SpriteS
 
   const s = createSurface(32, 32);
   const ctx = get2DContext(s);
-  ctx.fillStyle = '#d3d7df';
-  ctx.fillRect(0, 0, 32, 32);
 
   const N = (mask & 1) !== 0;
   const E = (mask & 2) !== 0;

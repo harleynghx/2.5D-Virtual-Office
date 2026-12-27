@@ -116,6 +116,18 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewStepRef = useRef(0);
+  const backdropPointerDownRef = useRef(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const activePetSpecies: CompanionPetSpecies = avatar.pet?.species ?? 'none';
   const activePetMeta = COMPANION_PET_META[activePetSpecies];
@@ -245,16 +257,31 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
   const hasHeroSkin = Boolean(avatar.skin && avatar.skin !== 'none');
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <div className="w-full max-w-3xl bg-[#161b26] border-2 border-slate-700 rounded-lg shadow-2xl overflow-hidden max-h-[calc(100vh-2rem)] flex flex-col">
-        <div className="shrink-0 px-5 py-3 bg-[#1d2434] border-b border-slate-700 flex items-center justify-between">
-          <h2 className="font-pixel text-sm font-bold text-amber-300">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="avatar-editor-title"
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropPointerDownRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        backdropPointerDownRef.current = false;
+      }}
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
+      <div className="w-full max-w-3xl bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden max-h-[calc(100vh-2rem)] flex flex-col">
+        <div className="shrink-0 px-5 py-3 bg-white/[0.04] border-b border-white/10 flex items-center justify-between">
+          <h2 id="avatar-editor-title" className="font-pixel text-sm font-bold text-amber-300">
             PIXEL AVATAR STUDIO
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Close Pixel Avatar Studio"
+            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           >
             [ESC] CLOSE
           </button>
@@ -264,9 +291,9 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
           <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
             <div className="grid grid-cols-1 md:grid-cols-[192px_minmax(0,1fr)] gap-4">
               {/* Sticky Live Preview Column */}
-              <div className="bg-[#11151f] border border-slate-800 rounded p-3 flex flex-col items-center justify-between md:sticky md:top-0 md:self-start">
+              <div className="bg-[#070b13]/60 border border-white/10 rounded-lg p-3 flex flex-col items-center justify-between md:sticky md:top-0 md:self-start">
                 <div
-                  className="text-xs font-bold px-2.5 py-0.5 rounded bg-[#0f172a] border mb-2 truncate max-w-full"
+                  className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-[#0b1220]/90 border mb-2 truncate max-w-full"
                   style={{ borderColor: avatar.nameplateColor }}
                 >
                   {displayName || 'Teammate'}
@@ -279,7 +306,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                 />
                 {activePetSpecies !== 'none' && (
                   <div
-                    className="mt-1 mb-1 px-2 py-0.5 rounded text-[10px] font-pixel max-w-full truncate border border-slate-800"
+                    className="mt-1 mb-1 px-2 py-0.5 rounded text-[10px] font-pixel max-w-full truncate border border-white/10"
                     style={{
                       backgroundColor: activePetMeta.badgeBg,
                       color: activePetMeta.textColor,
@@ -293,11 +320,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                     <button
                       key={d}
                       type="button"
+                      aria-label={`Preview facing ${d}`}
+                      aria-pressed={dir === d}
                       onClick={() => setDir(d)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-pixel uppercase cursor-pointer ${
+                      className={`px-2 py-0.5 rounded text-[10px] font-pixel uppercase cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                         dir === d
                           ? 'bg-sky-500 text-slate-950 font-bold'
-                          : 'bg-slate-800 text-slate-300'
+                          : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-300 border border-white/10'
                       }`}
                     >
                       {d}
@@ -310,34 +339,42 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
               <div className="space-y-4 min-w-0">
                 <div className="grid grid-cols-2 gap-3 min-w-0">
                   <div className="min-w-0">
-                    <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    <label
+                      htmlFor="avatar-display-name"
+                      className="block text-[10px] font-pixel text-slate-400 mb-1"
+                    >
                       NAME
                     </label>
                     <input
+                      id="avatar-display-name"
                       type="text"
                       required
                       maxLength={24}
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      className="w-full box-border min-w-0 bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                      className="w-full box-border min-w-0 bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                     />
                   </div>
                   <div className="min-w-0">
-                    <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                    <label
+                      htmlFor="avatar-role-title"
+                      className="block text-[10px] font-pixel text-slate-400 mb-1"
+                    >
                       ROLE LABEL
                     </label>
                     <input
+                      id="avatar-role-title"
                       type="text"
                       maxLength={32}
                       value={roleTitle}
                       onChange={(e) => setRoleTitle(e.target.value)}
-                      className="w-full box-border min-w-0 bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                      className="w-full box-border min-w-0 bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                     />
                   </div>
                 </div>
 
                 {isOwnerRole(profile.role) && (
-                  <div className="bg-[#11151f] border border-amber-500/35 rounded p-2.5 space-y-2">
+                  <div className="bg-[#070b13]/60 border border-amber-500/30 rounded-lg p-2.5 space-y-2">
                     <span className="block text-[10px] font-pixel text-amber-300">
                       HERO SKINS (OWNER ONLY)
                     </span>
@@ -349,12 +386,18 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                           <button
                             key={sid}
                             type="button"
+                            aria-label={
+                              sid === 'none'
+                                ? 'Default avatar skin'
+                                : `Hero skin ${AVATAR_SKIN_META[sid].label}`
+                            }
+                            aria-pressed={active}
                             onClick={() => setAvatar((a) => ({ ...a, skin: sid }))}
                             title={AVATAR_SKIN_META[sid].label}
-                            className={`flex flex-col items-center gap-0.5 px-0.5 py-1 rounded border cursor-pointer transition min-w-0 ${
+                            className={`flex flex-col items-center gap-0.5 px-0.5 py-1 rounded-md border cursor-pointer transition min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
                               active
                                 ? 'bg-amber-500/20 border-amber-400 text-amber-200 ring-1 ring-amber-400/50'
-                                : 'bg-[#1a2030] border-slate-700 text-slate-300 hover:border-amber-400/60'
+                                : 'bg-[#070b13]/80 border-white/10 text-slate-300 hover:border-amber-400/60'
                             }`}
                           >
                             <img
@@ -379,17 +422,23 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                     SKIN TONE
                   </span>
                   <div className="flex flex-wrap gap-1.5">
-                    {SKIN_PALETTE.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setAvatar((a) => ({ ...a, skinColor: c }))}
-                        className={`w-6 h-6 rounded border-2 cursor-pointer ${
-                          avatar.skinColor === c ? 'border-white scale-110' : 'border-slate-700'
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
+                    {SKIN_PALETTE.map((c) => {
+                      const active = avatar.skinColor === c;
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={`Skin tone ${c}`}
+                          aria-pressed={active}
+                          title={c}
+                          onClick={() => setAvatar((a) => ({ ...a, skinColor: c }))}
+                          className={`w-6 h-6 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                            active ? 'border-white scale-110' : 'border-white/20 hover:border-white/50'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      );
+                    })}
                     <RgbColorWheel
                       size="md"
                       label="Skin Tone"
@@ -405,20 +454,25 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                     HAIR STYLE
                   </span>
                   <div className="flex flex-wrap gap-1.5">
-                    {HAIR_STYLES.map((h) => (
-                      <button
-                        key={h.id}
-                        type="button"
-                        onClick={() => setAvatar((a) => ({ ...a, hairStyle: h.id }))}
-                        className={`px-2.5 py-1 rounded text-xs cursor-pointer border ${
-                          avatar.hairStyle === h.id
-                            ? 'bg-sky-500/20 border-sky-400 text-sky-200'
-                            : 'bg-[#10141d] border-slate-700 text-slate-300'
-                        }`}
-                      >
-                        {h.label}
-                      </button>
-                    ))}
+                    {HAIR_STYLES.map((h) => {
+                      const active = avatar.hairStyle === h.id;
+                      return (
+                        <button
+                          key={h.id}
+                          type="button"
+                          aria-label={`Hair style ${h.label}`}
+                          aria-pressed={active}
+                          onClick={() => setAvatar((a) => ({ ...a, hairStyle: h.id }))}
+                          className={`px-2.5 py-1 rounded-md text-xs cursor-pointer border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                            active
+                              ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                              : 'bg-[#070b13]/80 border-white/10 text-slate-300 hover:border-white/30'
+                          }`}
+                        >
+                          {h.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -427,17 +481,23 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                     HAIR COLOR
                   </span>
                   <div className="flex flex-wrap gap-1.5">
-                    {HAIR_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setAvatar((a) => ({ ...a, hairColor: c }))}
-                        className={`w-5 h-5 rounded border-2 cursor-pointer ${
-                          avatar.hairColor === c ? 'border-white scale-110' : 'border-slate-700'
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
+                    {HAIR_COLORS.map((c) => {
+                      const active = avatar.hairColor === c;
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={`Hair color ${c}`}
+                          aria-pressed={active}
+                          title={c}
+                          onClick={() => setAvatar((a) => ({ ...a, hairColor: c }))}
+                          className={`w-5 h-5 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                            active ? 'border-white scale-110' : 'border-white/20 hover:border-white/50'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      );
+                    })}
                     <RgbColorWheel
                       size="sm"
                       label="Hair Color"
@@ -448,7 +508,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                   </div>
                 </div>
 
-                <div className="bg-[#11151f] border border-slate-800 rounded p-3 space-y-2">
+                <div className="bg-[#070b13]/60 border border-white/10 rounded-lg p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="block text-[10px] font-pixel text-sky-300">
                       CHARACTER CLASS & ARENA WEAPON
@@ -472,11 +532,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                         <button
                           key={cid}
                           type="button"
+                          aria-label={`${meta.label} class, weapon ${meta.weaponLabel}`}
+                          aria-pressed={active}
                           onClick={() => setAvatar((a) => ({ ...a, characterClass: cid }))}
-                          className={`flex items-center gap-2 p-1.5 rounded border cursor-pointer transition text-left min-w-0 ${
+                          className={`flex items-center gap-2 p-1.5 rounded-md border cursor-pointer transition text-left min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                             active
                               ? 'bg-sky-500/20 border-sky-400 text-sky-100 ring-1 ring-sky-400/50'
-                              : 'bg-[#1a2030] border-slate-700 text-slate-300 hover:border-sky-400/60'
+                              : 'bg-[#070b13]/80 border-white/10 text-slate-300 hover:border-sky-400/60'
                           }`}
                         >
                           <img
@@ -504,7 +566,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                 </div>
 
                 {/* Companion Pet Picker */}
-                <div className="bg-[#11151f] border border-emerald-500/30 rounded p-3 space-y-2.5">
+                <div className="bg-[#070b13]/60 border border-emerald-500/30 rounded-lg p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="block text-[10px] font-pixel text-emerald-300">
                       COMPANION PET
@@ -526,12 +588,18 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                         <button
                           key={sid}
                           type="button"
+                          aria-label={
+                            sid === 'none'
+                              ? 'No companion pet'
+                              : `${meta.label} (${meta.element}) companion pet`
+                          }
+                          aria-pressed={active}
                           onClick={() => handleSelectPet(sid)}
                           title={meta.description}
-                          className={`flex flex-col items-center gap-1 p-1.5 rounded border cursor-pointer transition min-w-0 ${
+                          className={`flex flex-col items-center gap-1 p-1.5 rounded-md border cursor-pointer transition min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 ${
                             active
                               ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100 ring-1 ring-emerald-400/50'
-                              : 'bg-[#1a2030] border-slate-700 text-slate-300 hover:border-emerald-400/60'
+                              : 'bg-[#070b13]/80 border-white/10 text-slate-300 hover:border-emerald-400/60'
                           }`}
                         >
                           {previewSrc ? (
@@ -543,7 +611,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                               style={{ imageRendering: 'pixelated' }}
                             />
                           ) : (
-                            <div className="w-10 h-10 rounded border border-dashed border-slate-600 flex items-center justify-center text-xs font-pixel text-slate-500">
+                            <div className="w-10 h-10 rounded border border-dashed border-white/20 flex items-center justify-center text-xs font-pixel text-slate-500">
                               —
                             </div>
                           )}
@@ -562,7 +630,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                   </div>
 
                   {activePetSpecies !== 'none' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)] gap-2 items-end pt-1 border-t border-slate-800/80">
+                    <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)] gap-2 items-end pt-2 border-t border-white/10">
                       <div className="min-w-0">
                         <label
                           htmlFor="pet-nickname-input"
@@ -585,7 +653,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                               },
                             }))
                           }
-                          className="w-full box-border min-w-0 bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500"
+                          className="w-full box-border min-w-0 bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                         />
                       </div>
                       <p className="text-[11px] text-slate-400 leading-snug pb-1">
@@ -595,39 +663,50 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/10">
                   <div className="min-w-0">
                     <span className="block text-[10px] font-pixel text-slate-400 mb-1">
                       OUTFIT STYLE & COLOR
                     </span>
                     <div className="flex flex-wrap gap-1.5 mb-2">
-                      {OUTFIT_STYLES.map((o) => (
-                        <button
-                          key={o.id}
-                          type="button"
-                          onClick={() => setAvatar((a) => ({ ...a, outfitStyle: o.id }))}
-                          className={`px-2 py-1 rounded text-xs cursor-pointer border ${
-                            avatar.outfitStyle === o.id
-                              ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                              : 'bg-[#10141d] border-slate-700 text-slate-300'
-                          }`}
-                        >
-                          {o.label}
-                        </button>
-                      ))}
+                      {OUTFIT_STYLES.map((o) => {
+                        const active = avatar.outfitStyle === o.id;
+                        return (
+                          <button
+                            key={o.id}
+                            type="button"
+                            aria-label={`Outfit style ${o.label}`}
+                            aria-pressed={active}
+                            onClick={() => setAvatar((a) => ({ ...a, outfitStyle: o.id }))}
+                            className={`px-2 py-1 rounded-md text-xs cursor-pointer border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
+                              active
+                                ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                                : 'bg-[#070b13]/80 border-white/10 text-slate-300 hover:border-white/30'
+                            }`}
+                          >
+                            {o.label}
+                          </button>
+                        );
+                      })}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {OUTFIT_COLORS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setAvatar((a) => ({ ...a, outfitColor: c }))}
-                          className={`w-5 h-5 rounded border-2 cursor-pointer ${
-                            avatar.outfitColor === c ? 'border-white scale-110' : 'border-slate-700'
-                          }`}
-                          style={{ backgroundColor: c }}
-                        />
-                      ))}
+                      {OUTFIT_COLORS.map((c) => {
+                        const active = avatar.outfitColor === c;
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-label={`Outfit color ${c}`}
+                            aria-pressed={active}
+                            title={c}
+                            onClick={() => setAvatar((a) => ({ ...a, outfitColor: c }))}
+                            className={`w-5 h-5 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                              active ? 'border-white scale-110' : 'border-white/20 hover:border-white/50'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        );
+                      })}
                       <RgbColorWheel
                         size="sm"
                         label="Outfit Color"
@@ -644,20 +723,25 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                         ACCESSORY
                       </span>
                       <div className="flex flex-wrap gap-1.5">
-                        {ACCESSORIES.map((acc) => (
-                          <button
-                            key={acc.id}
-                            type="button"
-                            onClick={() => setAvatar((a) => ({ ...a, accessory: acc.id }))}
-                            className={`px-2 py-1 rounded text-xs cursor-pointer border ${
-                              avatar.accessory === acc.id
-                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                                : 'bg-[#10141d] border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {acc.label}
-                          </button>
-                        ))}
+                        {ACCESSORIES.map((acc) => {
+                          const active = avatar.accessory === acc.id;
+                          return (
+                            <button
+                              key={acc.id}
+                              type="button"
+                              aria-label={`Accessory ${acc.label}`}
+                              aria-pressed={active}
+                              onClick={() => setAvatar((a) => ({ ...a, accessory: acc.id }))}
+                              className={`px-2 py-1 rounded-md text-xs cursor-pointer border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 ${
+                                active
+                                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                                  : 'bg-[#070b13]/80 border-white/10 text-slate-300 hover:border-white/30'
+                              }`}
+                            >
+                              {acc.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -667,17 +751,23 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                           PANTS
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {PANTS_COLORS.map((c) => (
-                            <button
-                              key={c}
-                              type="button"
-                              onClick={() => setAvatar((a) => ({ ...a, pantsColor: c }))}
-                              className={`w-5 h-5 rounded border-2 cursor-pointer ${
-                                avatar.pantsColor === c ? 'border-white scale-110' : 'border-slate-700'
-                              }`}
-                              style={{ backgroundColor: c }}
-                            />
-                          ))}
+                          {PANTS_COLORS.map((c) => {
+                            const active = avatar.pantsColor === c;
+                            return (
+                              <button
+                                key={c}
+                                type="button"
+                                aria-label={`Pants color ${c}`}
+                                aria-pressed={active}
+                                title={c}
+                                onClick={() => setAvatar((a) => ({ ...a, pantsColor: c }))}
+                                className={`w-5 h-5 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                                  active ? 'border-white scale-110' : 'border-white/20 hover:border-white/50'
+                                }`}
+                                style={{ backgroundColor: c }}
+                              />
+                            );
+                          })}
                           <RgbColorWheel
                             size="sm"
                             label="Pants Color"
@@ -692,19 +782,23 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                           NAMEPLATE
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {NAMEPLATE_COLORS.map((c) => (
-                            <button
-                              key={c}
-                              type="button"
-                              onClick={() => setAvatar((a) => ({ ...a, nameplateColor: c }))}
-                              className={`w-5 h-5 rounded border-2 cursor-pointer ${
-                                avatar.nameplateColor === c
-                                  ? 'border-white scale-110'
-                                  : 'border-slate-700'
-                              }`}
-                              style={{ backgroundColor: c }}
-                            />
-                          ))}
+                          {NAMEPLATE_COLORS.map((c) => {
+                            const active = avatar.nameplateColor === c;
+                            return (
+                              <button
+                                key={c}
+                                type="button"
+                                aria-label={`Nameplate color ${c}`}
+                                aria-pressed={active}
+                                title={c}
+                                onClick={() => setAvatar((a) => ({ ...a, nameplateColor: c }))}
+                                className={`w-5 h-5 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                                  active ? 'border-white scale-110' : 'border-white/20 hover:border-white/50'
+                                }`}
+                                style={{ backgroundColor: c }}
+                              />
+                            );
+                          })}
                           <RgbColorWheel
                             size="sm"
                             label="Nameplate"
@@ -721,11 +815,11 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
             </div>
           </div>
 
-          <div className="shrink-0 px-5 py-3 bg-[#1d2434] border-t border-slate-700 flex items-center justify-end gap-2">
+          <div className="shrink-0 px-5 py-3 bg-white/[0.04] border-t border-white/10 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded bg-slate-800 hover:bg-slate-700 text-xs font-pixel text-slate-200 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-pixel text-slate-200 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               CANCEL
             </button>
@@ -733,7 +827,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
               type="submit"
               form="avatar-editor-form"
               disabled={saving}
-              className="px-5 py-2 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-pixel font-bold cursor-pointer"
+              className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-pixel font-bold cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1220]"
             >
               {saving ? 'SAVING...' : 'SAVE AVATAR'}
             </button>

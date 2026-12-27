@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getAvatarPreviewUrl } from '../engine/avatarSprites';
 import {
   AVATAR_SKIN_META,
@@ -21,7 +21,7 @@ interface RoleManagerModalProps {
 const ROLE_BADGE_STYLES: Record<UserRole, string> = {
   owner: 'bg-amber-500/20 text-amber-300 border-amber-400/50',
   admin: 'bg-sky-500/20 text-sky-300 border-sky-400/50',
-  member: 'bg-slate-700/40 text-slate-300 border-slate-600/60',
+  member: 'bg-white/[0.06] text-slate-300 border-white/15',
 };
 
 export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
@@ -41,8 +41,20 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
   const [savingInvite, setSavingInvite] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const backdropPointerDownRef = useRef(false);
 
   const canManageRoles = isOwnerRole(currentUser.role);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const heroSkinThumbs = useMemo(() => {
     const ids = (Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).filter(
@@ -137,12 +149,29 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-[#161b26] border-2 border-slate-700 rounded-lg shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="role-manager-title"
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropPointerDownRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        backdropPointerDownRef.current = false;
+      }}
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
+      <div className="w-full max-w-3xl bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)]">
         {/* Header */}
-        <div className="px-5 py-3.5 bg-[#1e2536] border-b border-slate-700 flex items-center justify-between">
+        <div className="shrink-0 px-5 py-3.5 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3">
           <div>
-            <h2 className="font-pixel text-sm font-bold text-amber-300 tracking-wide">
+            <h2
+              id="role-manager-title"
+              className="font-pixel text-sm font-bold text-amber-300 tracking-wide"
+            >
               ROLES & ACCESS CONTROL
             </h2>
             <p className="text-[11px] text-slate-400">
@@ -152,16 +181,17 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Close Roles and Access Control"
+            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 shrink-0"
           >
-            CLOSE
+            [ESC] CLOSE
           </button>
         </div>
 
-        <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="flex-1 min-h-0 p-5 space-y-4 overflow-y-auto">
           {/* Role Matrix Legend */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
-            <div className="bg-[#11151f] border border-amber-500/30 rounded p-2.5">
+            <div className="bg-[#070b13]/60 border border-amber-500/30 rounded-lg p-2.5">
               <div className="font-pixel text-[10px] text-amber-300 font-bold mb-1">
                 OWNER
               </div>
@@ -169,7 +199,7 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                 Promote/demote Admins &amp; Members + all Admin powers.
               </p>
             </div>
-            <div className="bg-[#11151f] border border-sky-500/30 rounded p-2.5">
+            <div className="bg-[#070b13]/60 border border-sky-500/30 rounded-lg p-2.5">
               <div className="font-pixel text-[10px] text-sky-300 font-bold mb-1">
                 ADMIN
               </div>
@@ -177,7 +207,7 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                 Edit office layout, clear whiteboard, moderate chat, set invite code.
               </p>
             </div>
-            <div className="bg-[#11151f] border border-slate-700 rounded p-2.5">
+            <div className="bg-[#070b13]/60 border border-white/10 rounded-lg p-2.5">
               <div className="font-pixel text-[10px] text-slate-300 font-bold mb-1">
                 MEMBER
               </div>
@@ -188,20 +218,27 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
           </div>
 
           {error && (
-            <div className="bg-red-500/15 border border-red-500/40 text-red-200 text-xs px-3 py-2 rounded">
+            <div
+              role="alert"
+              className="bg-red-500/15 border border-red-500/40 text-red-200 text-xs px-3 py-2 rounded-lg"
+            >
               {error}
             </div>
           )}
 
           {notice && (
-            <div className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs px-3 py-2 rounded">
+            <div
+              role="status"
+              aria-live="polite"
+              className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs px-3 py-2 rounded-lg"
+            >
               {notice}
             </div>
           )}
 
           {/* Team Roles List */}
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <h3 className="font-pixel text-xs text-slate-300 uppercase">
                 Team Roles ({profiles.length})
               </h3>
@@ -212,7 +249,7 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
               )}
             </div>
 
-            <div className="bg-[#11151f] border border-slate-800 rounded-md divide-y divide-slate-800/80 max-h-64 overflow-y-auto">
+            <div className="bg-[#070b13]/60 border border-white/10 rounded-lg divide-y divide-white/10 max-h-[340px] overflow-y-auto">
               {loading ? (
                 <div className="py-6 text-center text-xs text-slate-400 font-pixel">
                   LOADING TEAM ROLES...
@@ -227,60 +264,86 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                   const isOnline = onlineUserIds.has(p.id);
                   const rowIsOwner = p.role === 'owner';
                   return (
-                    <div
-                      key={p.id}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 flex items-center gap-2.5">
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            isOnline ? 'bg-emerald-400' : 'bg-slate-600'
-                          }`}
-                          title={isOnline ? 'Online' : 'Offline'}
-                        />
-                        <div className="w-8 h-10 rounded bg-[#1a2030] border border-slate-700/80 flex items-center justify-center shrink-0 overflow-hidden">
-                          <img
-                            src={getAvatarPreviewUrl(p.avatar)}
-                            alt={p.displayName}
-                            draggable={false}
-                            className="w-7 h-9 object-contain pointer-events-none"
-                            style={{ imageRendering: 'pixelated' }}
+                    <div key={p.id} className="px-3.5 py-3 space-y-2.5">
+                      {/* Identity & Role Line */}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              isOnline ? 'bg-emerald-400' : 'bg-slate-600'
+                            }`}
+                            title={isOnline ? 'Online' : 'Offline'}
+                            aria-label={isOnline ? 'Online' : 'Offline'}
                           />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-white truncate">
-                              {p.displayName}
-                              {isSelf ? ' (You)' : ''}
-                            </span>
-                            <span
-                              className={`text-[9px] font-pixel px-1.5 py-0.5 rounded border uppercase ${
-                                ROLE_BADGE_STYLES[p.role]
-                              }`}
-                            >
-                              {p.role}
-                            </span>
-                            {p.avatar.skin && p.avatar.skin !== 'none' && (
-                              <span
-                                className="text-[9px] font-pixel px-1.5 py-0.5 rounded border border-white/15 uppercase"
-                                style={{
-                                  backgroundColor: AVATAR_SKIN_META[p.avatar.skin].badgeBg,
-                                  color: AVATAR_SKIN_META[p.avatar.skin].textColor,
-                                }}
-                              >
-                                {AVATAR_SKIN_META[p.avatar.skin].shortLabel}
+                          <div className="w-8 h-10 rounded-md bg-[#0b1220]/90 border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                            <img
+                              src={getAvatarPreviewUrl(p.avatar)}
+                              alt={p.displayName}
+                              draggable={false}
+                              className="w-7 h-9 object-contain pointer-events-none"
+                              style={{ imageRendering: 'pixelated' }}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-semibold text-white truncate max-w-full">
+                                {p.displayName}
+                                {isSelf ? ' (You)' : ''}
                               </span>
-                            )}
+                              <span
+                                className={`text-[9px] font-pixel px-1.5 py-0.5 rounded border uppercase shrink-0 ${
+                                  ROLE_BADGE_STYLES[p.role]
+                                }`}
+                              >
+                                {p.role}
+                              </span>
+                              {p.avatar.skin && p.avatar.skin !== 'none' && (
+                                <span
+                                  className="text-[9px] font-pixel px-1.5 py-0.5 rounded border border-white/15 uppercase shrink-0"
+                                  style={{
+                                    backgroundColor: AVATAR_SKIN_META[p.avatar.skin].badgeBg,
+                                    color: AVATAR_SKIN_META[p.avatar.skin].textColor,
+                                  }}
+                                >
+                                  {AVATAR_SKIN_META[p.avatar.skin].shortLabel}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {p.roleTitle}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-slate-400 truncate">
-                            {p.roleTitle}
-                          </div>
+                        </div>
+
+                        <div className="shrink-0">
+                          {canManageRoles && !rowIsOwner && !isSelf ? (
+                            <select
+                              aria-label={`Role for ${p.displayName}`}
+                              disabled={updatingId === p.id}
+                              value={p.role}
+                              onChange={(e) =>
+                                handleRoleChange(p.id, e.target.value as 'admin' | 'member')
+                              }
+                              className="bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1 text-xs font-pixel text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40 cursor-pointer disabled:opacity-50"
+                            >
+                              <option value="admin">ADMIN</option>
+                              <option value="member">MEMBER</option>
+                            </select>
+                          ) : (
+                            <span className="text-[10px] font-pixel text-slate-400 uppercase px-2 py-1 rounded bg-white/[0.04] border border-white/10">
+                              {rowIsOwner ? 'LOCKED' : isSelf ? 'SELF' : p.role}
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {canManageRoles && (
-                          <div className="flex items-center gap-1">
+                      {/* Owner Hero Skin Assignment Sub-Row */}
+                      {canManageRoles && (
+                        <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
+                          <span className="text-[10px] font-pixel text-slate-400 shrink-0 mr-1">
+                            HERO SKIN:
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {(Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).map((sid) => {
                               const currentSkin = p.avatar.skin ?? 'none';
                               const active = currentSkin === sid;
@@ -288,21 +351,27 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                                 sid === 'none'
                                   ? getAvatarPreviewUrl({ ...p.avatar, skin: 'none' })
                                   : heroSkinThumbs[sid];
+                              const label =
+                                sid === 'none'
+                                  ? `Reset ${p.displayName} to Default Avatar`
+                                  : `Assign ${AVATAR_SKIN_META[sid].label} skin to ${p.displayName}`;
                               return (
                                 <button
                                   key={sid}
                                   type="button"
                                   disabled={updatingId === p.id}
+                                  aria-label={label}
+                                  aria-pressed={active}
                                   onClick={() => handleSkinChange(p.id, sid)}
                                   title={
                                     sid === 'none'
                                       ? 'Default Avatar'
                                       : `Assign ${AVATAR_SKIN_META[sid].label}`
                                   }
-                                  className={`w-8 h-9 rounded border flex items-center justify-center cursor-pointer transition disabled:opacity-40 ${
+                                  className={`w-8 h-9 rounded-md border flex items-center justify-center cursor-pointer transition disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
                                     active
                                       ? 'border-amber-400 bg-amber-500/20 ring-1 ring-amber-400/50'
-                                      : 'border-slate-700 bg-[#1a2030] hover:border-amber-400/60'
+                                      : 'border-white/10 bg-[#0b1220]/80 hover:border-amber-400/60'
                                   }`}
                                 >
                                   <img
@@ -316,27 +385,8 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                               );
                             })}
                           </div>
-                        )}
-
-                        {canManageRoles && !rowIsOwner && !isSelf ? (
-                          <select
-                            aria-label={`Role for ${p.displayName}`}
-                            disabled={updatingId === p.id}
-                            value={p.role}
-                            onChange={(e) =>
-                              handleRoleChange(p.id, e.target.value as 'admin' | 'member')
-                            }
-                            className="bg-[#1a2030] border border-slate-700 rounded px-2.5 py-1 text-xs font-pixel text-white focus:outline-none focus:border-amber-400 cursor-pointer disabled:opacity-50"
-                          >
-                            <option value="admin">ADMIN</option>
-                            <option value="member">MEMBER</option>
-                          </select>
-                        ) : (
-                          <span className="text-[10px] font-pixel text-slate-500 uppercase">
-                            {rowIsOwner ? 'LOCKED' : isSelf ? 'SELF' : p.role}
-                          </span>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -345,29 +395,33 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
           </div>
 
           {/* Workspace Invite Code */}
-          <div className="bg-[#11151f] border border-slate-800 rounded-md p-3.5 space-y-2">
+          <div className="bg-[#070b13]/60 border border-white/10 rounded-lg p-3.5 space-y-2">
             <div>
-              <h3 className="font-pixel text-xs text-slate-300 uppercase">
+              <label
+                htmlFor="workspace-invite-code"
+                className="block font-pixel text-xs text-slate-300 uppercase"
+              >
                 Workspace Invite Code
-              </h3>
+              </label>
               <p className="text-[11px] text-slate-400">
                 Optional code checked server-side on Email sign-up (leave empty for open sign-up).
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <input
+                id="workspace-invite-code"
                 type="text"
                 maxLength={64}
                 value={inviteDraft}
                 onChange={(e) => setInviteDraft(e.target.value)}
                 placeholder="Open (no invite code required)"
-                className="flex-1 min-w-[200px] bg-[#1a2030] border border-slate-700 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                className="flex-1 min-w-[200px] bg-[#070b13]/80 border border-white/10 rounded-md px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
               />
               <button
                 type="button"
                 disabled={savingInvite}
                 onClick={() => handleInviteSave(inviteDraft)}
-                className="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-pixel font-bold text-xs cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1220]"
               >
                 SAVE CODE
               </button>
@@ -375,7 +429,7 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                 type="button"
                 disabled={savingInvite || !inviteDraft}
                 onClick={() => handleInviteSave(null)}
-                className="px-3 py-1.5 rounded bg-[#1e2536] hover:bg-slate-700 disabled:opacity-40 border border-slate-700 text-slate-200 font-pixel text-xs cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 border border-white/10 text-slate-200 font-pixel text-xs cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
               >
                 CLEAR
               </button>

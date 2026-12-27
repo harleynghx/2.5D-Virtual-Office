@@ -108,9 +108,14 @@ class SoundEngine {
   private jukeboxStep = 0;
   private jukeboxGain: GainNode | null = null;
   private jukeboxVolume = 0.25;
+  private noiseBufferCache = new WeakMap<AudioContext, AudioBuffer>();
 
   constructor() {
     this.bindGestureUnlock();
+  }
+
+  getContext(): AudioContext | null {
+    return this.ctx;
   }
 
   private bindGestureUnlock(): void {
@@ -586,14 +591,21 @@ class SoundEngine {
     cutoffHz: number
   ): void {
     if (ctx.state !== 'running') return;
-    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * duration));
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
+    let buffer = this.noiseBufferCache.get(ctx);
+    if (!buffer) {
+      const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * 0.25));
+      buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBufferCache.set(ctx, buffer);
     }
     const src = ctx.createBufferSource();
     src.buffer = buffer;
+    if (duration > buffer.duration) {
+      src.loop = true;
+    }
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'highpass';
@@ -606,7 +618,7 @@ class SoundEngine {
     src.connect(filter);
     filter.connect(g);
     g.connect(dest);
-    src.start(startTime);
+    src.start(startTime, 0, duration);
   }
 
   private playFilteredWhoosh(
@@ -652,6 +664,34 @@ class SoundEngine {
     if (this.jukeboxTimer !== null) {
       window.clearInterval(this.jukeboxTimer);
       this.jukeboxTimer = null;
+    }
+    const oldGain = this.jukeboxGain;
+    this.jukeboxGain = null;
+    if (oldGain) {
+      const ctx = this.ctx;
+      if (ctx) {
+        const now = ctx.currentTime;
+        try {
+          oldGain.gain.cancelScheduledValues(now);
+          oldGain.gain.setValueAtTime(oldGain.gain.value, now);
+          oldGain.gain.setTargetAtTime(0, now, 0.015);
+        } catch {
+          // Ignore parameter errors on closing contexts
+        }
+        window.setTimeout(() => {
+          try {
+            oldGain.disconnect();
+          } catch {
+            // Already disconnected
+          }
+        }, 120);
+      } else {
+        try {
+          oldGain.disconnect();
+        } catch {
+          // Already disconnected
+        }
+      }
     }
   }
 

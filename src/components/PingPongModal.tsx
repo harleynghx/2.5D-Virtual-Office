@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ambientEngine } from '../audio/ambientEngine';
 import { soundEngine } from '../audio/soundEngine';
 
 interface PingPongModalProps {
   onClose: () => void;
+  muted?: boolean;
+  onToggleMute?: () => void;
 }
 
 type Difficulty = 'easy' | 'normal' | 'pro';
@@ -156,7 +159,11 @@ function getComboBadge(rally: number): { label: string; className: string } | nu
   return null;
 }
 
-export const PingPongModal: React.FC<PingPongModalProps> = ({ onClose }) => {
+export const PingPongModal: React.FC<PingPongModalProps> = ({
+  onClose,
+  muted: mutedProp,
+  onToggleMute,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
   const [rally, setRally] = useState(0);
@@ -169,7 +176,8 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({ onClose }) => {
   const [lastFlash, setLastFlash] = useState<'none' | 'point' | 'miss' | 'best'>('none');
   const [paused, setPaused] = useState(false);
   const [restartNonce, setRestartNonce] = useState(0);
-  const [muted, setMuted] = useState<boolean>(() => readMutedSafe());
+  const [localMuted, setLocalMuted] = useState<boolean>(() => readMutedSafe());
+  const muted = mutedProp ?? localMuted;
 
   const bestRef = useRef(bestByTier);
   bestRef.current = bestByTier;
@@ -180,7 +188,8 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({ onClose }) => {
   onCloseRef.current = onClose;
 
   useEffect(() => {
-    const syncMuted = () => setMuted(readMutedSafe());
+    if (mutedProp !== undefined) return;
+    const syncMuted = () => setLocalMuted(readMutedSafe());
     syncMuted();
     window.addEventListener('focus', syncMuted);
     window.addEventListener('storage', syncMuted);
@@ -188,7 +197,7 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({ onClose }) => {
       window.removeEventListener('focus', syncMuted);
       window.removeEventListener('storage', syncMuted);
     };
-  }, []);
+  }, [mutedProp]);
 
   const triggerFlash = (kind: 'point' | 'miss' | 'best') => {
     setLastFlash(kind);
@@ -728,13 +737,20 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({ onClose }) => {
   };
 
   const handleToggleMute = () => {
+    if (onToggleMute) {
+      const wasMuted = muted;
+      onToggleMute();
+      if (wasMuted) playSfxSafe('uiClick');
+      return;
+    }
     const next = !muted;
     try {
       soundEngine.setMuted(next);
+      ambientEngine.setMuted(next);
     } catch {
       // Ignore audio errors
     }
-    setMuted(next);
+    setLocalMuted(next);
     if (!next) playSfxSafe('uiClick');
   };
 

@@ -697,15 +697,11 @@ export function getFurnitureStack(
         return m;
       });
     case 'sofa':
-      return getOrBake(`furn:sofa:${item.dir ?? 'down'}`, () => {
+      return getOrBake('furn:sofa', () => {
         const m = new VoxelModel(92, 30, 22);
         m.box(2, 2, 0, 88, 26, 8, '#312e81');
         m.box(8, 6, 8, 76, 20, 4, '#4f46e5');
-        if (item.dir === 'up') {
-          m.box(2, 22, 8, 88, 6, 13, '#3730a3');
-        } else {
-          m.box(2, 2, 8, 88, 6, 13, '#3730a3');
-        }
+        m.box(2, 2, 8, 88, 6, 13, '#3730a3');
         m.box(2, 2, 8, 6, 26, 9, '#3730a3');
         m.box(84, 2, 8, 6, 26, 9, '#3730a3');
         return m;
@@ -1709,7 +1705,8 @@ export function getAvatarStack(
   held: HeldItem
 ): SpriteStack {
   const skin = cfg.skin ?? 'none';
-  const key = `av:round2:${skin}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const charClass = cfg.characterClass ?? 'office';
+  const key = `av:round2:${charClass}:${skin}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
     const m = new VoxelModel(20, 20, 34);
     const lOff = pose === 'walk1' ? -1 : pose === 'walk2' ? 1 : 0;
@@ -1846,7 +1843,8 @@ export function getSeatedAvatarInChairStack(
   held: HeldItem
 ): SpriteStack {
   const skin = cfg.skin ?? 'none';
-  const key = `sit:round2:${skin}:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const charClass = cfg.characterClass ?? 'office';
+  const key = `sit:round2:${charClass}:${skin}:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
     const m = new VoxelModel(26, 26, 37);
 
@@ -1993,13 +1991,22 @@ export function drawSpriteStack(
   const hw = stack.w / 2;
   const hd = stack.d / 2;
 
-  for (let iz = 0; iz < maxSlice; iz++) {
-    const liftPx = Math.round(iz * cam.spacing * scale);
+  if (maxSlice > 0 && scale > 0 && cam.squash > 0) {
+    const invDenom = 1 / (scale * cam.squash);
+    const unitX = -Math.sin(angle) * invDenom;
+    const unitY = -Math.cos(angle) * invDenom;
     ctx.save();
-    ctx.translate(Math.round(pos.sx), Math.round(pos.sy - liftPx));
+    ctx.translate(Math.round(pos.sx), Math.round(pos.sy));
     ctx.scale(scale, scale * cam.squash);
     ctx.rotate(angle);
-    ctx.drawImage(stack.slices[iz] as CanvasImageSource, -hw, -hd);
+    for (let iz = 0; iz < maxSlice; iz++) {
+      const liftPx = Math.round(iz * cam.spacing * scale);
+      ctx.drawImage(
+        stack.slices[iz] as CanvasImageSource,
+        -hw + unitX * liftPx,
+        -hd + unitY * liftPx
+      );
+    }
     ctx.restore();
   }
 

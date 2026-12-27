@@ -222,6 +222,8 @@ export function canOccupyPoint(layout: OfficeLayout, px: number, py: number): bo
   return true;
 }
 
+const pathStuckTime = new WeakMap<SimPlayer, number>();
+
 export function stepLocalPlayer(
   player: SimPlayer,
   layout: OfficeLayout,
@@ -248,6 +250,7 @@ export function stepLocalPlayer(
     player.vy = 0;
     player.path = [];
     player.isMoving = false;
+    pathStuckTime.delete(player);
     player.knockbackVx = 0;
     player.knockbackVy = 0;
     if (player.speechText && now >= player.speechExpiresAt) {
@@ -264,10 +267,12 @@ export function stepLocalPlayer(
   const moveSpeed = now < player.slowedUntil ? PLAYER_SPEED * 0.55 : PLAYER_SPEED;
   let vx = inputVx;
   let vy = inputVy;
+  let followingPathStep = false;
 
   // Keyboard overrides click-to-walk path
   if (vx !== 0 || vy !== 0) {
     player.path = [];
+    pathStuckTime.delete(player);
     if (player.sittingChairId) {
       player.sittingChairId = null;
       stoodUp = true;
@@ -299,6 +304,7 @@ export function stepLocalPlayer(
       player.x = dest.x;
       player.y = dest.y;
       player.path.shift();
+      pathStuckTime.delete(player);
       if (player.path.length === 0) {
         arrivedTile = next;
       }
@@ -307,13 +313,16 @@ export function stepLocalPlayer(
     } else {
       vx = (dx / dist) * moveSpeed;
       vy = (dy / dist) * moveSpeed;
+      followingPathStep = true;
     }
+  } else {
+    pathStuckTime.delete(player);
   }
 
   player.vx = vx;
   player.vy = vy;
 
-  const isMoving = vx !== 0 || vy !== 0 || player.path.length > 0;
+  let isMoving = vx !== 0 || vy !== 0 || player.path.length > 0;
   player.isMoving = isMoving;
 
   if (vx !== 0 || vy !== 0) {
@@ -323,6 +332,8 @@ export function stepLocalPlayer(
       player.dir = vy < 0 ? 'up' : 'down';
     }
 
+    const prevX = player.x;
+    const prevY = player.y;
     const nextX = player.x + vx * dt;
     if (canOccupyPoint(layout, nextX, player.y)) {
       player.x = nextX;
@@ -331,7 +342,29 @@ export function stepLocalPlayer(
     if (canOccupyPoint(layout, player.x, nextY)) {
       player.y = nextY;
     }
-    player.walkAnimTime += dt;
+
+    if (followingPathStep) {
+      const movedDist = Math.hypot(player.x - prevX, player.y - prevY);
+      if (movedDist < 0.01) {
+        const stuckSec = (pathStuckTime.get(player) ?? 0) + dt;
+        if (stuckSec >= 0.25) {
+          pathStuckTime.delete(player);
+          player.path = [];
+          player.vx = 0;
+          player.vy = 0;
+          isMoving = false;
+          player.isMoving = false;
+        } else {
+          pathStuckTime.set(player, stuckSec);
+        }
+      } else {
+        pathStuckTime.delete(player);
+      }
+    }
+
+    if (isMoving) {
+      player.walkAnimTime += dt;
+    }
   }
 
   if (Math.abs(player.knockbackVx) > 0.5 || Math.abs(player.knockbackVy) > 0.5) {

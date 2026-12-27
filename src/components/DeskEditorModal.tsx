@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_CHAIR_COLOR,
   DEFAULT_DESK_CUSTOMIZATION,
@@ -53,11 +53,23 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const backdropPointerDownRef = useRef(false);
 
   useEffect(() => {
     setCfg(initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId));
     setErr(null);
   }, [deskId, userId, initialCustomization]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleClaim = async () => {
     setBusy(true);
@@ -99,11 +111,25 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-[#161b26] border-2 border-slate-700 rounded-lg shadow-2xl overflow-hidden">
-        <div className="px-5 py-3 bg-[#1d2434] border-b border-slate-700 flex items-center justify-between">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="desk-editor-title"
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropPointerDownRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        backdropPointerDownRef.current = false;
+      }}
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
+      <div className="w-full max-w-lg bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden max-h-[calc(100vh-2rem)] flex flex-col">
+        <div className="shrink-0 px-5 py-3 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3">
           <div>
-            <h2 className="font-pixel text-sm font-bold text-amber-300">
+            <h2 id="desk-editor-title" className="font-pixel text-sm font-bold text-amber-300">
               PERSONAL DESK ZONE — {deskLabel}
             </h2>
             <p className="text-[11px] text-slate-400">
@@ -117,21 +143,25 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Close Desk Editor"
+            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 shrink-0"
           >
-            CLOSE
+            [ESC] CLOSE
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           {err && (
-            <div className="bg-red-500/15 border border-red-500/40 text-red-200 text-xs px-3 py-2 rounded">
+            <div
+              role="alert"
+              className="bg-red-500/15 border border-red-500/40 text-red-200 text-xs px-3 py-2 rounded-lg"
+            >
               {err}
             </div>
           )}
 
           {!isOwner ? (
-            <div className="bg-[#11151f] border border-slate-800 rounded p-4 text-center space-y-3">
+            <div className="bg-[#070b13]/60 border border-white/10 rounded-lg p-4 text-center space-y-3">
               {isClaimedByOther ? (
                 <p className="text-xs text-slate-300">
                   This desk belongs to <strong className="text-amber-300">{assignment?.ownerName}</strong>.
@@ -147,7 +177,7 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={handleClaim}
-                    className="px-4 py-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
+                    className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-pixel font-bold text-xs cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1220]"
                   >
                     {busy ? 'CLAIMING...' : 'CLAIM THIS DESK'}
                   </button>
@@ -156,17 +186,21 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
             </div>
           ) : (
             <form onSubmit={handleSave} className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                  <label
+                    htmlFor="desk-monitor-style"
+                    className="block text-[10px] font-pixel text-slate-400 mb-1"
+                  >
                     MONITOR SETUP
                   </label>
                   <select
+                    id="desk-monitor-style"
                     value={cfg.monitorStyle}
                     onChange={(e) =>
                       setCfg({ ...cfg, monitorStyle: e.target.value as MonitorStyle })
                     }
-                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                   >
                     <option value="none">None (Clean Table)</option>
                     <option value="single">Single Display</option>
@@ -181,13 +215,17 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                  <label
+                    htmlFor="desk-lamp-style"
+                    className="block text-[10px] font-pixel text-slate-400 mb-1"
+                  >
                     DESK LAMP
                   </label>
                   <select
+                    id="desk-lamp-style"
                     value={cfg.lampStyle}
                     onChange={(e) => setCfg({ ...cfg, lampStyle: e.target.value as LampStyle })}
-                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                   >
                     <option value="none">None</option>
                     <option value="warm">Warm Studio Lamp</option>
@@ -197,15 +235,19 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                  <label
+                    htmlFor="desk-plant-style"
+                    className="block text-[10px] font-pixel text-slate-400 mb-1"
+                  >
                     DESK PLANT
                   </label>
                   <select
+                    id="desk-plant-style"
                     value={cfg.plantStyle}
                     onChange={(e) =>
                       setCfg({ ...cfg, plantStyle: e.target.value as DeskPlantStyle })
                     }
-                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                   >
                     <option value="none">None</option>
                     <option value="succulent">Succulent</option>
@@ -215,13 +257,17 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                  <label
+                    htmlFor="desk-mug-style"
+                    className="block text-[10px] font-pixel text-slate-400 mb-1"
+                  >
                     MUG
                   </label>
                   <select
+                    id="desk-mug-style"
                     value={cfg.mugStyle}
                     onChange={(e) => setCfg({ ...cfg, mugStyle: e.target.value as MugStyle })}
-                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                   >
                     <option value="none">None</option>
                     <option value="coffee">Coffee Mug</option>
@@ -231,15 +277,19 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                  <label
+                    htmlFor="desk-plushie-style"
+                    className="block text-[10px] font-pixel text-slate-400 mb-1"
+                  >
                     DESK PLUSHIE
                   </label>
                   <select
+                    id="desk-plushie-style"
                     value={cfg.plushieStyle}
                     onChange={(e) =>
                       setCfg({ ...cfg, plushieStyle: e.target.value as PlushieStyle })
                     }
-                    className="w-full bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                   >
                     <option value="none">None</option>
                     <option value="duck">Rubber Duck</option>
@@ -249,17 +299,21 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-pixel text-slate-400 mb-1">
+                  <label
+                    htmlFor="desk-sticky-note"
+                    className="block text-[10px] font-pixel text-slate-400 mb-1"
+                  >
                     STICKY NOTE
                   </label>
                   <div className="flex items-center gap-2">
                     <input
+                      id="desk-sticky-note"
                       type="text"
                       maxLength={28}
                       value={cfg.stickyText}
                       onChange={(e) => setCfg({ ...cfg, stickyText: e.target.value })}
                       placeholder="e.g. Ship v1!"
-                      className="flex-1 bg-[#10141d] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                      className="flex-1 min-w-0 bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
                     />
                     <RgbColorWheel
                       size="sm"
@@ -276,18 +330,24 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                   <span className="block text-[10px] font-pixel text-slate-400 mb-1">
                     CHAIR COLOR
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    {CHAIR_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setCfg({ ...cfg, chairColor: c })}
-                        className={`w-6 h-6 rounded border-2 cursor-pointer ${
-                          cfg.chairColor === c ? 'border-white scale-110' : 'border-slate-700'
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {CHAIR_COLORS.map((c) => {
+                      const active = cfg.chairColor === c;
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={`Chair color ${c}`}
+                          aria-pressed={active}
+                          title={c}
+                          onClick={() => setCfg({ ...cfg, chairColor: c })}
+                          className={`w-6 h-6 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                            active ? 'border-white scale-110' : 'border-white/20 hover:border-white/50'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      );
+                    })}
                     <RgbColorWheel
                       size="md"
                       label="Chair Color"
@@ -303,20 +363,25 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                     DESK RUG
                   </span>
                   <div className="flex flex-wrap items-center gap-1">
-                    {RUG_COLORS.map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => setCfg({ ...cfg, rugColor: r.id })}
-                        className={`px-2 py-1 rounded text-[10px] border cursor-pointer ${
-                          cfg.rugColor === r.id
-                            ? 'border-white bg-slate-700 text-white'
-                            : 'border-slate-700 bg-[#10141d] text-slate-300'
-                        }`}
-                      >
-                        {r.label}
-                      </button>
-                    ))}
+                    {RUG_COLORS.map((r) => {
+                      const active = cfg.rugColor === r.id;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          aria-label={`Desk rug ${r.label}`}
+                          aria-pressed={active}
+                          onClick={() => setCfg({ ...cfg, rugColor: r.id })}
+                          className={`px-2 py-1 rounded-md text-[10px] border cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                            active
+                              ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                              : 'border-white/10 bg-[#070b13]/80 text-slate-300 hover:border-white/30'
+                          }`}
+                        >
+                          {r.label}
+                        </button>
+                      );
+                    })}
                     <RgbColorWheel
                       size="sm"
                       label="Desk Rug"
@@ -331,12 +396,12 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-slate-800">
+              <div className="flex items-center justify-between pt-3 border-t border-white/10">
                 <button
                   type="button"
                   disabled={busy}
                   onClick={handleUnclaim}
-                  className="px-3 py-1.5 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 text-xs font-pixel cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 border border-red-500/40 text-red-300 text-xs font-pixel cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
                 >
                   RELEASE DESK
                 </button>
@@ -344,14 +409,14 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-3 py-1.5 rounded bg-slate-800 text-xs font-pixel text-slate-200 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-pixel text-slate-200 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     CANCEL
                   </button>
                   <button
                     type="submit"
                     disabled={busy}
-                    className="px-4 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-pixel font-bold cursor-pointer"
+                    className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-pixel font-bold cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1220]"
                   >
                     {busy ? 'SAVING...' : 'SAVE DESK'}
                   </button>

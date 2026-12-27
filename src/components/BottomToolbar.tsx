@@ -60,6 +60,7 @@ interface BottomToolbarProps {
   unreadChat: number;
   onOpenChat: () => void;
   onClosePopovers?: () => void;
+  canvasPaused?: boolean;
 }
 
 const CONTROL_PILL_BASE =
@@ -105,6 +106,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   unreadChat,
   onOpenChat,
   onClosePopovers,
+  canvasPaused = false,
 }) => {
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const [showEmotes, setShowEmotes] = useState(false);
@@ -120,6 +122,12 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
     setShowEmotes(false);
     setShowMoreMenu(false);
   };
+
+  useEffect(() => {
+    if (canvasPaused) {
+      closeAllMenus();
+    }
+  }, [canvasPaused]);
 
   useEffect(() => {
     if (!showStatusMenu && !showEmotes && !showMoreMenu) return;
@@ -155,7 +163,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
     lighting === 'day' ? 'Day' : lighting === 'evening' ? 'Evening' : 'Night';
 
   return (
-    <div className="h-12 bg-[#0b1220]/85 backdrop-blur-md border-t border-white/10 px-3 flex items-center justify-between gap-2 z-30 shrink-0 overflow-visible relative">
+    <div className="h-12 bg-[#0b1220]/85 backdrop-blur-md border-t border-white/10 px-3 flex items-center justify-between gap-2 z-40 shrink-0 overflow-visible relative">
       {/* Left Dock: Status, Emotes, Avatar, Arena, My Desk (max 5 visible) */}
       <div className="flex items-center gap-1.5 relative min-w-0">
         <div className="relative" ref={statusRef}>

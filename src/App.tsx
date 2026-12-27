@@ -1576,11 +1576,22 @@ export const App: React.FC = () => {
     ambientEngine.setPlayInBackground(ambientPlayInBg);
   }, [ambientPlayInBg]);
 
+  const canvasPaused = Boolean(activeDuel || practiceDuel) || adminEditMode;
+
+  // Close Focus / Ambient popovers whenever the canvas pauses (duel / arena / map editor)
+  useEffect(() => {
+    if (canvasPaused) {
+      setShowPomodoro(false);
+      setShowAmbient(false);
+    }
+  }, [canvasPaused]);
+
   // Close Focus / Ambient popovers on Escape
   useEffect(() => {
     if (!showPomodoro && !showAmbient) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setShowPomodoro(false);
         setShowAmbient(false);
       }
@@ -1641,6 +1652,7 @@ export const App: React.FC = () => {
       if (completed) {
         ambientEngine.playFocusBell(nextPhase);
         if (curPhase === 'focus') {
+          canvasHandleRef.current?.celebratePomodoro?.();
           setPomodoroCompletedSessions((c) => {
             const nextCount = c + 1;
             saveTodayPomodoroSessions(nextCount);
@@ -1909,7 +1921,6 @@ export const App: React.FC = () => {
     );
   }
 
-  const canvasPaused = Boolean(activeDuel || practiceDuel) || adminEditMode;
   const canvasInputDisabled = Boolean(
     activeDuel ||
       practiceDuel ||
@@ -1959,6 +1970,7 @@ export const App: React.FC = () => {
             floorLampStates={floorLampStates}
             lighting={lighting}
             jukeboxPlaying={jukeboxState.playing}
+            rainIntensity={ambientLevels.rain / 100}
             cameraRef={cameraRef}
             zoomIndex={zoomIndex}
             viewMode={viewMode}
@@ -2209,6 +2221,22 @@ export const App: React.FC = () => {
               </div>
             )}
           </div>
+
+          {toast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`pointer-events-none absolute z-30 bg-[#0b1220]/95 backdrop-blur-md border border-amber-400/60 text-amber-200 px-4 py-2 rounded-lg shadow-xl font-pixel text-xs ${
+                (showPomodoro || showAmbient) && !canvasPaused
+                  ? 'top-16 left-1/2 -translate-x-1/2 max-w-[min(420px,calc(100%-32px))] text-center'
+                  : minimapOpen && !canvasPaused
+                    ? 'bottom-16 left-4 max-w-[min(420px,calc(100%-276px))]'
+                    : 'bottom-16 left-1/2 -translate-x-1/2 max-w-[min(420px,calc(100%-32px))] text-center'
+              }`}
+            >
+              {toast}
+            </div>
+          )}
         </div>
 
         <RightSidebar
@@ -2426,15 +2454,10 @@ export const App: React.FC = () => {
             />
           </Suspense>
         )}
-
-        {toast && (
-          <div className="pointer-events-none fixed bottom-14 left-1/2 -translate-x-1/2 z-40 bg-[#0b1220]/95 backdrop-blur-md border border-amber-400/60 text-amber-200 px-4 py-2 rounded shadow-xl font-pixel text-xs">
-            {toast}
-          </div>
-        )}
       </div>
 
       <BottomToolbar
+        canvasPaused={canvasPaused}
         status={localPresence.status}
         customStatus={localPresence.customStatus}
         onChangeStatus={(st) => updateLocalPresence({ status: st })}
@@ -2670,6 +2693,8 @@ export const App: React.FC = () => {
           <JukeboxModal
             playing={jukeboxState.playing}
             trackIndex={jukeboxState.trackIndex}
+            muted={muted}
+            onToggleMute={handleToggleMute}
             onTogglePlay={(playing, trackIndex) => {
               if (playing) {
                 soundEngine.startJukebox(trackIndex);
@@ -2690,7 +2715,11 @@ export const App: React.FC = () => {
 
       {showPingPong && (
         <Suspense fallback={null}>
-          <PingPongModal onClose={() => setShowPingPong(false)} />
+          <PingPongModal
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onClose={() => setShowPingPong(false)}
+          />
         </Suspense>
       )}
 
@@ -2699,6 +2728,8 @@ export const App: React.FC = () => {
           <DartboardModal
             playerName={profile.displayName}
             scores={dartScores}
+            muted={muted}
+            onToggleMute={handleToggleMute}
             onSubmitScore={async (score, playerName) => {
               const next = await backend.submitDartScore(score, playerName);
               setDartScores(next);
