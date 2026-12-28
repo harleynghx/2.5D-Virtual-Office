@@ -11,6 +11,16 @@ export interface GolfHandsOptions {
   nowSec: number;
   crouching?: boolean;
   inspecting?: boolean;
+  inRange?: boolean;
+}
+
+export interface GolfCartOverlayOptions {
+  avatar: AvatarConfig;
+  seat: 'driver' | 'passenger';
+  steer: number; // -1..+1
+  speedUnits: number;
+  boosting: boolean;
+  nowSec: number;
 }
 
 function getSkinTone(skin: string | undefined, fallback: string): string {
@@ -187,6 +197,7 @@ export function drawFirstPersonGolfHands(
     nowSec,
     crouching = false,
     inspecting = false,
+    inRange = !inspecting,
   } = opts;
   const club = GOLF_CLUBS[clubId];
   const scale = Math.max(0.75, Math.min(1.28, Math.min(w, h) / 760));
@@ -199,31 +210,55 @@ export function drawFirstPersonGolfHands(
   // Swing angle kinematics: full coil for woods/irons/wedges, compact pendulum for putter
   let swingAngle = 0;
   let followLiftY = 0;
+  let wristCock = 0;
 
-  if (inspecting) {
-    // Relaxed side carry while walking around inspecting the course
-    swingAngle = crouching ? 0.34 : 0.22;
-    followLiftY = (crouching ? 88 : 58) * scale;
-  } else if (chargePct > 0.01) {
-    swingAngle = chargePct * (isPutter ? 0.34 : 0.88);
-    followLiftY = chargePct * (isPutter ? -8 : -44) * scale;
+  const isCasualCarry = inspecting || !inRange;
+
+  if (chargePct > 0.01) {
+    const tremor = chargePct > 0.88 ? Math.sin(nowSec * 48) * 0.014 * ((chargePct - 0.88) / 0.12) : 0;
+    swingAngle = chargePct * (isPutter ? 0.36 : 0.98) + tremor;
+    followLiftY = chargePct * (isPutter ? -10 : -54) * scale;
+    wristCock = chargePct * (isPutter ? 0.04 : 0.24);
   } else if (swingAgeSec < 0.72) {
     const t = swingAgeSec / 0.72;
     if (t < 0.2) {
       // Crisp downswing through impact
       const p = t / 0.2;
-      swingAngle = (isPutter ? -0.32 : -0.95) * Math.sin(p * Math.PI * 0.5);
-      followLiftY = (isPutter ? -12 : -52) * scale * p;
+      swingAngle = (isPutter ? -0.34 : -1.04) * Math.sin(p * Math.PI * 0.5);
+      followLiftY = (isPutter ? -14 : -58) * scale * p;
+      wristCock = isPutter ? 0 : -0.18 * p;
     } else {
       // Smooth hold & return to address
       const p = (t - 0.2) / 0.8;
       const ease = 1 - Math.pow(1 - p, 2);
-      swingAngle = (isPutter ? -0.32 : -0.95) * (1 - ease);
-      followLiftY = (isPutter ? -12 : -52) * scale * (1 - ease);
+      swingAngle = (isPutter ? -0.34 : -1.04) * (1 - ease);
+      followLiftY = (isPutter ? -14 : -58) * scale * (1 - ease);
+      wristCock = isPutter ? 0 : -0.18 * (1 - ease);
     }
+  } else if (isCasualCarry) {
+    // Relaxed side carry while walking around
+    swingAngle = crouching ? 0.34 : 0.22;
+    followLiftY = (crouching ? 88 : 58) * scale;
   } else if (crouching) {
     swingAngle = 0.12;
     followLiftY = 26 * scale;
+  }
+
+  // Translucent motion-blur swoosh arcs during downswing
+  if (swingAgeSec >= 0 && swingAgeSec < 0.24 && !isPutter) {
+    const swooshT = swingAgeSec / 0.24;
+    const alpha = Math.sin(swooshT * Math.PI) * 0.42;
+    ctx.save();
+    ctx.translate(w * 0.56, h * 0.86);
+    for (let i = 0; i < 3; i++) {
+      ctx.strokeStyle = i === 0 ? `rgba(254, 249, 195, ${alpha})` : `rgba(255, 255, 255, ${alpha * (0.65 - i * 0.18)})`;
+      ctx.lineWidth = (18 - i * 5) * scale;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, (240 + i * 26) * scale, Math.PI * 0.72 - swooshT * 0.35, Math.PI * 1.18 - swooshT * 0.9, false);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   const skinColor = getSkinTone(avatar.skin, avatar.skinColor);
@@ -234,17 +269,23 @@ export function drawFirstPersonGolfHands(
       ? skinColor
       : avatar.outfitColor || '#1e40af';
 
-  const pivotX = w * (inspecting ? 0.72 : 0.62) + moveSwayX;
+  const pivotX = w * (isCasualCarry ? 0.72 : 0.62) + moveSwayX;
   const pivotY = h * 0.87 + idleSway + moveBob;
 
   ctx.save();
   ctx.translate(pivotX, pivotY + followLiftY);
   ctx.rotate(swingAngle);
 
+  // Subtle power-tension rim glow at near-max charge
+  if (chargePct > 0.88) {
+    ctx.shadowColor = '#facc15';
+    ctx.shadowBlur = 16 * ((chargePct - 0.88) / 0.12);
+  }
+
   // Club shaft (graphite for woods, brushed steel for irons/wedges/putter)
   const shaftLength = isPutter ? 195 * scale : club.kind === 'wood' ? 245 * scale : 225 * scale;
   ctx.save();
-  ctx.rotate(-0.34);
+  ctx.rotate(-0.34 + wristCock);
 
   // Grip
   ctx.fillStyle = '#0f172a';
@@ -274,4 +315,159 @@ export function drawFirstPersonGolfHands(
   drawSleeveAndGlove(ctx, 20 * scale, 24 * scale, 1, sleeveColor, skinColor, scale);
 
   ctx.restore();
+}
+
+export function drawFirstPersonGolfCartOverlay(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  opts: GolfCartOverlayOptions
+): void {
+  const { avatar, seat, steer, speedUnits, boosting, nowSec } = opts;
+  const scale = Math.max(0.75, Math.min(1.25, Math.min(w, h) / 760));
+  const mph = Math.round(Math.abs(speedUnits) * 1.15);
+  const vibY = mph > 1 ? Math.sin(nowSec * (26 + mph * 0.6)) * Math.min(2.6, mph * 0.1) * scale : 0;
+
+  // Windshield A-pillar corner struts framing the cart cabin
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(42 * scale, 0);
+  ctx.lineTo(14 * scale, h * 0.78);
+  ctx.lineTo(0, h * 0.78);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(w, 0);
+  ctx.lineTo(w - 42 * scale, 0);
+  ctx.lineTo(w - 14 * scale, h * 0.78);
+  ctx.lineTo(w, h * 0.78);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle top canopy edge bar
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fillRect(0, 0, w, 14 * scale);
+  ctx.restore();
+
+  const skinColor = getSkinTone(avatar.skin, avatar.skinColor);
+  const sleeveColor =
+    avatar.skin === 'pikachu'
+      ? '#eab308'
+      : avatar.skin && avatar.skin !== 'none'
+      ? skinColor
+      : avatar.outfitColor || '#1e40af';
+
+  if (seat === 'driver') {
+    // Bottom dashboard console strip
+    ctx.save();
+    ctx.fillStyle = '#111827';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(0, h * 0.91 + vibY);
+    ctx.quadraticCurveTo(w * 0.5, h * 0.84 + vibY, w, h * 0.91 + vibY);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Digital MPH gauge centered on dash
+    const gx = w * 0.5;
+    const gy = h * 0.905 + vibY;
+    ctx.fillStyle = '#020617';
+    ctx.strokeStyle = boosting ? '#facc15' : 'rgba(56,189,248,0.45)';
+    ctx.lineWidth = 2 * scale;
+    ctx.beginPath();
+    ctx.roundRect(gx - 58 * scale, gy - 20 * scale, 116 * scale, 38 * scale, 8 * scale);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = boosting ? '#fde047' : '#38bdf8';
+    ctx.font = `bold ${Math.round(18 * scale)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${mph} MPH`, gx, gy - (boosting ? 3 : 0) * scale);
+    if (boosting) {
+      ctx.fillStyle = '#facc15';
+      ctx.font = `bold ${Math.round(8.5 * scale)}px sans-serif`;
+      ctx.fillText('TURBO', gx, gy + 11 * scale);
+    }
+
+    // Steering wheel rotating with live steering angle
+    const wx = w * 0.5;
+    const wy = h * 0.89 + vibY;
+    const wr = 112 * scale;
+    ctx.translate(wx, wy);
+    ctx.rotate(-steer * 1.25);
+
+    // 3 spokes
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 14 * scale;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const a = -Math.PI * 0.5 + (i * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * wr, Math.sin(a) * wr);
+      ctx.stroke();
+    }
+
+    // Outer wheel rim
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 24 * scale;
+    ctx.beginPath();
+    ctx.arc(0, 0, wr, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 4 * scale;
+    ctx.beginPath();
+    ctx.arc(0, 0, wr - 7 * scale, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.stroke();
+
+    // Center horn cap
+    ctx.fillStyle = '#10b981';
+    ctx.beginPath();
+    ctx.arc(0, 0, 26 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3 * scale;
+    ctx.stroke();
+
+    // Both sleeved hands gripping the wheel rim
+    drawSleeveAndGlove(ctx, -wr * 0.92, -8 * scale, -1, sleeveColor, skinColor, scale * 0.92);
+    drawSleeveAndGlove(ctx, wr * 0.92, -8 * scale, 1, sleeveColor, skinColor, scale * 0.92);
+    ctx.restore();
+  } else {
+    // Shotgun passenger grab handle + speed badge
+    ctx.save();
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 14 * scale;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.62, h * 0.9 + vibY);
+    ctx.lineTo(w * 0.66, h * 0.8 + vibY);
+    ctx.lineTo(w * 0.86, h * 0.8 + vibY);
+    ctx.lineTo(w * 0.9, h * 0.9 + vibY);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 1.5 * scale;
+    ctx.beginPath();
+    ctx.roundRect(w * 0.5 - 92 * scale, h * 0.89 - 18 * scale + vibY, 184 * scale, 34 * scale, 8 * scale);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = `bold ${Math.round(12 * scale)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`SHOTGUN · ${mph} MPH`, w * 0.5, h * 0.89 + vibY);
+    ctx.restore();
+  }
 }

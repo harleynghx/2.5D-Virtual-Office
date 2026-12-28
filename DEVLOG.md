@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Golf 3D swing sync, free-walk alignment, and drivable 2-seater carts (v1.29.0)
+2026-12-28 11:19 · `main` · **Harley**
+
+- **Summary:**
+  - Added 3D multiplayer golf club models, live synced backswing animation and nameplate power bar, plus downswing swoosh, follow-through, and divot/swing SFX.
+  - Replaced locked address stance with always-on free walking so players walk up to their ball, align manually inside the strike ring, and swing freely (with optional R warp and distant ball beacon).
+  - Added procedural 2-seater drivable golf carts with driver and shotgun passenger seats, synced horn, call-cart button, water/tree collisions, and 1st/3rd-person cart cameras.
+  - Updated patch notes to v1.29.0.
+- **Supabase SQL touched:** None
+
 ### Respawn button, 3x3 smooth Atrium Tree Bench, and tracked DEVLOG.md (v1.20.0)
 2026-12-24 15:48 · `main` · **Harley**
 

@@ -282,6 +282,18 @@ export interface GolfStatePayload {
   strokes: number;
   sunk: boolean;
   swingAt?: number;
+  chargePct?: number;
+  swingSeq?: number;
+  swingPower?: number;
+  crouching?: boolean;
+  cartId?: string | null;
+  cartSeat?: 'driver' | 'passenger' | null;
+  cartX?: number;
+  cartZ?: number;
+  cartYaw?: number;
+  cartSpeed?: number;
+  cartSteer?: number;
+  hornSeq?: number;
   totalStrokes: number;
   sentAt: number;
 }

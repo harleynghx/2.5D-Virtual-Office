@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.28.0';
+export const CURRENT_VERSION = 'v1.29.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.29.0',
+    date: '2026-12-28',
+    title: 'Golf Swing Sync, Free-Walk Alignment & Drivable Golf Carts',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Friends now see your full 3D golf club, live backswing coil, and an overhead backswing power meter as you charge, followed by a swoosh downswing, follow-through, divot burst, and swing audio.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Removed forced stance lock — freely walk around your ball (WASD), align yourself with the mouse inside the glowing strike ring, and hold LMB/Enter to swing (R warps to ball anytime, tall locator beam marks distant balls).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added procedural 2-seater drivable golf carts by every tee box: press G to drive or ride shotgun with a friend, Shift to boost, Space to handbrake drift, F to honk, H to call an empty cart, and V to toggle 1st-person wheel / 3rd-person chase cam.',
+      },
+    ],
+  },
   {
     version: 'v1.28.0',
     date: '2026-12-28',

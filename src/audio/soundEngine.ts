@@ -31,7 +31,9 @@ export type SfxName =
   | 'golfPortal'
   | 'golfBoost'
   | 'golfBonk'
-  | 'golfChaos';
+  | 'golfChaos'
+  | 'golfSwing'
+  | 'golfCartHorn';
 
 export interface JukeboxTrack {
   id: number;
@@ -302,6 +304,20 @@ class SoundEngine {
         [440, 587.33, 880, 1174.66].forEach((f, i) => {
           this.tone(ctx, now + i * 0.045, f, f * 1.08, 0.14, 'triangle', 0.075);
         });
+        break;
+      }
+      case 'golfSwing': {
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.12, 0.085, 900);
+        this.tone(ctx, now + 0.03, 760, 210, 0.065, 'triangle', 0.14);
+        this.tone(ctx, now + 0.03, 1650, 920, 0.04, 'sine', 0.07);
+        break;
+      }
+      case 'golfCartHorn': {
+        // Cheerful classic two-tone "beep-beep!"
+        this.tone(ctx, now, 520, 520, 0.09, 'triangle', 0.07);
+        this.tone(ctx, now, 655, 655, 0.09, 'triangle', 0.07);
+        this.tone(ctx, now + 0.13, 520, 520, 0.13, 'triangle', 0.07);
+        this.tone(ctx, now + 0.13, 655, 655, 0.13, 'triangle', 0.07);
         break;
       }
     }
