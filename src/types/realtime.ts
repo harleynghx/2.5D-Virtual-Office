@@ -34,7 +34,8 @@ export type WeaponId =
   | 'saber_red'
   | 'saber_blue'
   | 'saber_green'
-  | 'blaster';
+  | 'blaster'
+  | 'doom_bolt';
 
 export interface AttackPayload {
   attackId: string;

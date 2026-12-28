@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.29.0';
+export const CURRENT_VERSION = 'v1.30.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.30.0',
+    date: '2026-12-28',
+    title: 'Doctor Doom Hero Skin & Mystic Doom Bolt',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added Doctor Doom as an owner-assigned HD-2D hero skin featuring his emerald Latverian cloak and hood, sculpted steel iron mask with glowing green eyes, gold clasps, and steel gauntlets across 2D, 2.5D, Duel, and Golf.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Equipped Doctor Doom with the signature Doom Bolt mystic projectile (21 damage, emerald energy orb with rotating arcane ring in 2D/2.5D/3D, 1st-person gauntlet blast animation, and crackling arcane SFX).',
+      },
+    ],
+  },
   {
     version: 'v1.29.0',
     date: '2026-12-28',

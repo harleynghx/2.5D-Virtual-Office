@@ -960,6 +960,182 @@ function drawSuperheroSkinFrame(
     return s;
   }
 
+  if (skinId === 'dr_doom') {
+    const drawDoomEnergy = (ex: number, ey: number) => {
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.4)';
+      ctx.fillRect(ex - 2, ey - 2, 5, 5);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(ex - 1, ey - 1, 3, 3);
+      ctx.fillStyle = '#bbf7d0';
+      ctx.fillRect(ex, ey, 1, 1);
+    };
+
+    // Flowing emerald Latverian cloak behind body
+    if (dir === 'down' && !isSit) {
+      fillRoundedRect(ctx, 4, ty + 1, 16, 10, '#14532d');
+      ctx.fillStyle = '#166534';
+      ctx.fillRect(6, ty + 2, 12, 7);
+    }
+
+    // Armored steel legs & boots
+    if (isSit) {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(8, 23, 8, 2);
+      fillRoundedRect(ctx, 8, 25, 3, 2, '#64748b');
+      fillRoundedRect(ctx, 13, 25, 3, 2, '#64748b');
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(8, 25, 1, 1);
+      ctx.fillRect(13, 25, 1, 1);
+    } else {
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(8, leftLegY + Math.min(0, bobY), 3, leftH);
+      ctx.fillRect(13, rightLegY + Math.min(0, bobY), 3, rightH);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(8, leftLegY + Math.min(0, bobY), 1, leftH);
+      ctx.fillRect(13, rightLegY + Math.min(0, bobY), 1, rightH);
+      fillRoundedRect(ctx, 8, leftLegY + leftH + Math.min(0, bobY), 3, 2, '#475569');
+      fillRoundedRect(ctx, 13, rightLegY + rightH + Math.min(0, bobY), 3, 2, '#475569');
+    }
+
+    // Steel breastplate draped in emerald tunic + leather belt + gold clasps
+    fillRoundedRect(ctx, 7, ty, 10, 6, '#64748b');
+    fillRoundedRect(ctx, 8, ty, 8, 5, '#94a3b8');
+    fillRoundedRect(ctx, 7, ty, 3, 6, '#15803d');
+    fillRoundedRect(ctx, 14, ty, 3, 6, '#15803d');
+    ctx.fillStyle = '#166534';
+    ctx.fillRect(8, ty + 1, 1, 4);
+    ctx.fillRect(15, ty + 1, 1, 4);
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(7, ty + 4, 10, 1);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(11, ty + 4, 2, 1);
+    if (dir === 'down') {
+      // Twin gold cloak clasps + chest chain
+      ctx.fillStyle = '#eab308';
+      ctx.fillRect(7, ty, 2, 2);
+      ctx.fillRect(15, ty, 2, 2);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(8, ty, 1, 1);
+      ctx.fillRect(15, ty, 1, 1);
+      ctx.fillStyle = '#eab308';
+      ctx.fillRect(9, ty + 1, 6, 1);
+    }
+
+    // Emerald cloak sleeves + silver steel gauntlets
+    if (isSit) {
+      if (dir === 'up') {
+        fillRoundedRect(ctx, 5, ty - 1 + lTap, 2, 4, '#15803d');
+        fillRoundedRect(ctx, 17, ty - 1 + rTap, 2, 4, '#15803d');
+        fillRoundedRect(ctx, 5, ty - 2 + lTap, 2, 2, '#94a3b8');
+        fillRoundedRect(ctx, 17, ty - 2 + rTap, 2, 2, '#94a3b8');
+      } else if (dir === 'down') {
+        fillRoundedRect(ctx, 5, ty + 1, 2, 4, '#15803d');
+        fillRoundedRect(ctx, 17, ty + 1, 2, 4, '#15803d');
+        fillRoundedRect(ctx, 8, ty + 4 + lTap, 2, 2, '#94a3b8');
+        fillRoundedRect(ctx, 14, ty + 4 + rTap, 2, 2, '#94a3b8');
+      } else if (dir === 'left') {
+        fillRoundedRect(ctx, 4, ty + 2 + lTap, 4, 2, '#15803d');
+        fillRoundedRect(ctx, 3, ty + 2 + lTap, 2, 2, '#94a3b8');
+      } else {
+        fillRoundedRect(ctx, 16, ty + 2 + rTap, 4, 2, '#15803d');
+        fillRoundedRect(ctx, 19, ty + 2 + rTap, 2, 2, '#94a3b8');
+      }
+    } else {
+      fillRoundedRect(ctx, 5, leftArmY, 2, 4, '#15803d');
+      fillRoundedRect(ctx, 17, rightArmY, 2, 4, '#15803d');
+      fillRoundedRect(ctx, 5, leftArmY + 3, 2, 2, '#94a3b8');
+      fillRoundedRect(ctx, 17, rightArmY + 3, 2, 2, '#94a3b8');
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(5, leftArmY + 3, 1, 1);
+      ctx.fillRect(17, rightArmY + 3, 1, 1);
+    }
+
+    // Full draped emerald back cape when facing up
+    if (dir === 'up' && !isSit) {
+      fillRoundedRect(ctx, 4, ty, 16, 10, '#14532d');
+      ctx.fillStyle = '#166534';
+      ctx.fillRect(6, ty + 1, 12, 8);
+      ctx.fillStyle = '#15803d';
+      ctx.fillRect(10, ty + 2, 4, 6);
+    }
+
+    // Iconic deep emerald hood
+    fillCircleHead(ctx, 4, hy, 16, 14, '#14532d');
+    fillCircleHead(ctx, 5, hy, 14, 13, '#166534');
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(8, hy + 1, 8, 1);
+
+    if (dir === 'down') {
+      // Sculpted steel iron mask inside hood
+      fillRoundedRect(ctx, 6, hy + 3, 12, 10, '#94a3b8');
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(7, hy + 3, 10, 2);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(6, hy + 5, 1, 7);
+      ctx.fillRect(17, hy + 5, 1, 7);
+      // Dark eye sockets + glowing emerald eyes
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(7, hy + 5, 4, 3);
+      ctx.fillRect(13, hy + 5, 4, 3);
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(8, hy + 6, 2, 1);
+      ctx.fillRect(14, hy + 6, 2, 1);
+      ctx.fillStyle = '#ecfdf5';
+      ctx.fillRect(9, hy + 6, 1, 1);
+      ctx.fillRect(14, hy + 6, 1, 1);
+      // Cheek rivets
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(7, hy + 9, 1, 1);
+      ctx.fillRect(16, hy + 9, 1, 1);
+      // Iconic vertical mouth grille slits
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(9, hy + 9, 6, 3);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(10, hy + 9, 1, 3);
+      ctx.fillRect(12, hy + 9, 1, 3);
+      ctx.fillRect(14, hy + 9, 1, 3);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(9, hy + 9, 1, 3);
+      ctx.fillRect(11, hy + 9, 1, 3);
+      ctx.fillRect(13, hy + 9, 1, 3);
+    } else if (dir === 'left') {
+      fillRoundedRect(ctx, 5, hy + 4, 6, 9, '#94a3b8');
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(5, hy + 4, 5, 1);
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(5, hy + 6, 4, 2);
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(6, hy + 6, 2, 1);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(6, hy + 9, 1, 3);
+      ctx.fillRect(8, hy + 9, 1, 3);
+    } else if (dir === 'right') {
+      fillRoundedRect(ctx, 13, hy + 4, 6, 9, '#94a3b8');
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(14, hy + 4, 5, 1);
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(15, hy + 6, 4, 2);
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(16, hy + 6, 2, 1);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(15, hy + 9, 1, 3);
+      ctx.fillRect(17, hy + 9, 1, 3);
+    } else {
+      // Hood back folds
+      ctx.fillStyle = '#14532d';
+      ctx.fillRect(10, hy + 3, 4, 8);
+      ctx.fillStyle = '#15803d';
+      ctx.fillRect(11, hy + 4, 2, 6);
+    }
+
+    // Mystic emerald energy orb in gauntlet
+    if (!isSit) {
+      if (dir === 'left') drawDoomEnergy(4, leftArmY + 3);
+      else if (dir !== 'up') drawDoomEnergy(19, rightArmY + 3);
+    }
+    return s;
+  }
+
   // Stormtrooper — crisp white plastoid armor with black under-suit joints
   if (isSit) {
     ctx.fillStyle = '#0f172a';

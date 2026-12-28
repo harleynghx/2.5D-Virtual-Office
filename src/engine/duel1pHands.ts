@@ -107,6 +107,14 @@ export function getFirstPersonHandPalette(avatar: AvatarConfig): FirstPersonHand
         handLight: '#fef08a',
         cuff: '#ef5b68',
       };
+    case 'dr_doom':
+      return {
+        sleeve: '#15803d',
+        sleeveDark: '#14532d',
+        hand: '#94a3b8',
+        handLight: '#cbd5e1',
+        cuff: '#eab308',
+      };
     case 'none':
     default: {
       const outfit = avatar.outfitColor || '#3b82f6';
@@ -577,6 +585,55 @@ export function drawFirstPersonHands(
     if (weaponVisible) {
       drawPixelBatarang(ctx, -px * 2, -px * 8, px);
     }
+    drawPixelArmAndFist(ctx, 0, 0, px, pal, 'right', outline);
+    ctx.restore();
+    return;
+  }
+
+  if (weaponId === 'doom_bolt') {
+    // Left steel gauntlet steadying cloak edge, right gauntlet unleashing emerald arcane energy
+    drawPixelArmAndFist(ctx, leftBaseX - 18, baseY + 26, px, pal, 'left', outline);
+    const rx = rightBaseX - swing * 68;
+    const ry = baseY - swing * 52;
+    const orbPulse = 0.85 + Math.sin(now * 9) * 0.15;
+    const blastAlpha = isAttacking ? smoothBell(p, 0.1, 0.28, 0.56) : 0;
+
+    // Ambient mystic orb hovering above right gauntlet
+    const ox = rx - px * 3;
+    const oy = ry - px * 17;
+    ctx.save();
+    ctx.globalAlpha = 0.48 * orbPulse + blastAlpha * 0.45;
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(ox, oy, px * (4.6 + blastAlpha * 3.8), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = '#86efac';
+    ctx.beginPath();
+    ctx.arc(ox, oy, px * (2.5 + blastAlpha * 1.4), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ecfdf5';
+    ctx.beginPath();
+    ctx.arc(ox, oy, px * 1.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Concentric emerald flare streaks on blast release
+    if (blastAlpha > 0.04) {
+      ctx.globalAlpha = blastAlpha;
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = Math.max(2, px * 1.1);
+      ctx.beginPath();
+      ctx.arc(ox, oy, px * (7 + blastAlpha * 5), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#bbf7d0';
+      ctx.fillRect(ox - px * 1.2, oy - px * 18, px * 2.4, px * 14);
+      ctx.fillRect(ox - px * 9, oy - px * 1.2, px * 18, px * 2.4);
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(-0.2 - swing * 0.4);
     drawPixelArmAndFist(ctx, 0, 0, px, pal, 'right', outline);
     ctx.restore();
     return;

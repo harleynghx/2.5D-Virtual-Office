@@ -45,6 +45,8 @@ function getSkinTone(skin: string | undefined, fallback: string): string {
       return '#fde047';
     case 'patrick_star':
       return '#fb7185';
+    case 'dr_doom':
+      return '#94a3b8';
     default:
       return fallback || '#f3c6a5';
   }
@@ -263,7 +265,9 @@ export function drawFirstPersonGolfHands(
 
   const skinColor = getSkinTone(avatar.skin, avatar.skinColor);
   const sleeveColor =
-    avatar.skin === 'pikachu'
+    avatar.skin === 'dr_doom'
+      ? '#15803d'
+      : avatar.skin === 'pikachu'
       ? '#eab308'
       : avatar.skin && avatar.skin !== 'none'
       ? skinColor
@@ -354,7 +358,9 @@ export function drawFirstPersonGolfCartOverlay(
 
   const skinColor = getSkinTone(avatar.skin, avatar.skinColor);
   const sleeveColor =
-    avatar.skin === 'pikachu'
+    avatar.skin === 'dr_doom'
+      ? '#15803d'
+      : avatar.skin === 'pikachu'
       ? '#eab308'
       : avatar.skin && avatar.skin !== 'none'
       ? skinColor

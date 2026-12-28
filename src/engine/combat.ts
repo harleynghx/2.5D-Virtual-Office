@@ -158,6 +158,20 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     sfx: 'webShot',
     slowsTarget: true,
   },
+  doom_bolt: {
+    id: 'doom_bolt',
+    label: 'Doom Bolt',
+    kind: 'projectile',
+    damage: 21,
+    range: 310,
+    speed: 400,
+    cooldownMs: 460,
+    knockback: 65,
+    shake: 3.2,
+    color: '#22c55e',
+    glow: '#86efac',
+    sfx: 'doomBolt',
+  },
 };
 
 export function getWeaponForSkin(skin?: AvatarSkin): WeaponSpec {
@@ -178,6 +192,8 @@ export function getWeaponForSkin(skin?: AvatarSkin): WeaponSpec {
       return WEAPON_SPECS.saber_green;
     case 'stormtrooper':
       return WEAPON_SPECS.blaster;
+    case 'dr_doom':
+      return WEAPON_SPECS.doom_bolt;
     case 'spongebob':
     case 'patrick_star':
     case 'pikachu':

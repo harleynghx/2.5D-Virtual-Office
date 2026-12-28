@@ -341,6 +341,24 @@ function drawCombatProjectileAtScreen(
     ctx.strokeStyle = '#facc15';
     ctx.lineWidth = Math.max(1, 1.4 * scale);
     ctx.stroke();
+  } else if (proj.weaponId === 'doom_bolt') {
+    const r = 5.4 * scale;
+    ctx.shadowColor = '#22c55e';
+    ctx.shadowBlur = 10 * scale;
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.rotate(proj.spin * 1.4);
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+    ctx.strokeRect(-r * 0.95, -r * 0.95, r * 1.9, r * 1.9);
+    ctx.restore();
+    ctx.fillStyle = '#bbf7d0';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
+    ctx.fill();
   } else {
     // Web-shooter silk orb
     ctx.fillStyle = '#f8fafc';

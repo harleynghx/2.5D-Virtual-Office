@@ -33,7 +33,8 @@ export type SfxName =
   | 'golfBonk'
   | 'golfChaos'
   | 'golfSwing'
-  | 'golfCartHorn';
+  | 'golfCartHorn'
+  | 'doomBolt';
 
 export interface JukeboxTrack {
   id: number;
@@ -318,6 +319,13 @@ class SoundEngine {
         this.tone(ctx, now, 655, 655, 0.09, 'triangle', 0.07);
         this.tone(ctx, now + 0.13, 520, 520, 0.13, 'triangle', 0.07);
         this.tone(ctx, now + 0.13, 655, 655, 0.13, 'triangle', 0.07);
+        break;
+      }
+      case 'doomBolt': {
+        // Crackling Latverian emerald arcane energy blast
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.08, 0.06, 2200);
+        this.tone(ctx, now, 540, 170, 0.14, 'sawtooth', 0.09);
+        this.tone(ctx, now, 1180, 420, 0.11, 'triangle', 0.08);
         break;
       }
     }

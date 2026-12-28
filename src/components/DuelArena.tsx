@@ -437,6 +437,24 @@ function createProjectileMesh(weaponId: keyof typeof WEAPON_SPECS): THREE.Object
     g.add(wing, tipL, tipR);
     return g;
   }
+  if (weaponId === 'doom_bolt') {
+    const outer = new THREE.Mesh(
+      new THREE.SphereGeometry(0.15, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e })
+    );
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(0.08, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xecfdf5 })
+    );
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.026, 8, 18),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+    );
+    ring.rotation.x = Math.PI * 0.35;
+    ring.rotation.y = Math.PI * 0.2;
+    g.add(outer, core, ring);
+    return g;
+  }
   // Web orb
   g.add(
     new THREE.Mesh(

@@ -34,7 +34,8 @@ export type AvatarSkin =
   | 'stormtrooper'
   | 'spongebob'
   | 'patrick_star'
-  | 'pikachu';
+  | 'pikachu'
+  | 'dr_doom';
 
 export interface AvatarConfig {
   skinColor: string;
@@ -148,6 +149,12 @@ export const AVATAR_SKIN_META: Record<
     shortLabel: 'Pikachu',
     badgeBg: 'rgba(250,204,21,0.24)',
     textColor: '#fde047',
+  },
+  dr_doom: {
+    label: 'Doctor Doom',
+    shortLabel: 'Doom',
+    badgeBg: 'rgba(21,128,61,0.28)',
+    textColor: '#86efac',
   },
 };
 
