@@ -27,6 +27,7 @@ function virtualOfficeLanRelay(): Plugin {
     whiteboardStrokes: unknown[];
     whiteboardStickies: unknown[];
     dartScores: unknown[];
+    golfScores: unknown[];
     peers: Record<string, { lastSeen: number; state: unknown }>;
   } = {
     layout: null,
@@ -36,6 +37,7 @@ function virtualOfficeLanRelay(): Plugin {
     whiteboardStrokes: [],
     whiteboardStickies: [],
     dartScores: [],
+    golfScores: [],
     peers: {},
   };
 
@@ -124,6 +126,7 @@ function virtualOfficeLanRelay(): Plugin {
               whiteboardStrokes: store.whiteboardStrokes,
               whiteboardStickies: store.whiteboardStickies,
               dartScores: store.dartScores,
+              golfScores: store.golfScores,
               peers: activePeers,
             })
           );
@@ -191,6 +194,9 @@ function virtualOfficeLanRelay(): Plugin {
                 case 'dart_scores':
                   if (Array.isArray(msg.scores)) store.dartScores = msg.scores;
                   break;
+                case 'golf_scores':
+                  if (Array.isArray(msg.scores)) store.golfScores = msg.scores;
+                  break;
               }
               broadcast(msg);
               mRes.statusCode = 204;
@@ -211,4 +217,28 @@ function virtualOfficeLanRelay(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), virtualOfficeLanRelay()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('@supabase/')) return 'supabase-vendor';
+          if (id.includes('framer-motion') || id.includes('motion-dom') || id.includes('motion-utils')) {
+            return 'motion-vendor';
+          }
+          if (
+            id.includes('@radix-ui/') ||
+            id.includes('lucide-react') ||
+            id.includes('sonner') ||
+            id.includes('zustand')
+          ) {
+            return 'ui-vendor';
+          }
+          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('scheduler')) {
+            return 'react-vendor';
+          }
+        },
+      },
+    },
+  },
 });

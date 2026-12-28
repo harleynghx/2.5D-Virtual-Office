@@ -1,3 +1,4 @@
+import * as Popover from '@radix-ui/react-popover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import {
@@ -18,7 +19,9 @@ import {
   ZOOM_STEPS,
   type CameraState,
 } from '../engine/camera';
+import { ensureLowerFloor } from '../engine/lowerFloor';
 import {
+  applyFloorEdit,
   applyTileList,
   applyTileRectFill,
   applyWallBox,
@@ -27,12 +30,14 @@ import {
   createPlacedFurniture,
   findFurnitureInBox,
   findTopFurnitureAt,
+  getEditableFloorView,
   hasOldOfficeOnLeft,
   MAX_MAP_HEIGHT,
   MAX_MAP_WIDTH,
   mergeSideBySideLayout,
   MIN_MAP_HEIGHT,
   MIN_MAP_WIDTH,
+  removeLeftOldOffice,
   resizeOfficeLayout,
   rotateTileOrientation,
   snapTileCoord,
@@ -40,12 +45,16 @@ import {
 import { renderOfficeScene, type EditorPreview } from '../engine/renderer';
 import type { Direction } from '../types/avatar';
 import {
+  getSignboardFootprint,
+  normalizeSignboardConfig,
   TILE_SIZE,
   type DeskAssignment,
   type DeskCustomization,
+  type FloorLevel,
   type FurnitureType,
   type LightingMode,
   type OfficeLayout,
+  type SignboardConfig,
   type TileType,
 } from '../types/office';
 import {
@@ -56,12 +65,20 @@ import {
   type CatalogDragPayload,
 } from './AdminLayoutPanel';
 import {
+  IconChevronDown,
+  IconClose,
   IconCube,
+  IconEdit,
   IconFit,
+  IconGrid,
+  IconMinus,
+  IconPlus,
+  IconSearch,
   IconTurnLeft,
   IconTurnRight,
 } from './PixelIcons';
 import { RgbColorWheel } from './RgbColorWheel';
+import { SignboardEditorModal } from './SignboardEditorModal';
 
 type StudioMode =
   | 'select'
@@ -73,6 +90,9 @@ type StudioMode =
   | 'delete'
   | 'spawn'
   | 'zone';
+
+type FurnitureCategory = 'all' | 'desks' | 'seating' | 'lounge' | 'kitchen' | 'decor';
+type TileCategory = 'all' | 'floors' | 'walls' | 'dividers' | 'atrium';
 
 interface MapEditorStudioProps {
   initialLayout: OfficeLayout;
@@ -88,28 +108,157 @@ interface MapEditorStudioProps {
 
 const MAX_UNDO = 50;
 const SNAP_OPTIONS: ReadonlyArray<{ px: number; label: string; title: string }> = [
-  { px: 1, label: 'FREE', title: 'Free Move (1px) — hold Alt to temporarily snap to tile' },
+  { px: 1, label: 'FREE', title: 'Free Move (1px) — hold Alt to snap to tile' },
   { px: 4, label: '4px', title: 'Snap to 4px sub-grid' },
   { px: 8, label: '8px', title: 'Snap to 8px quarter-tile grid' },
-  { px: 32, label: 'TILE', title: 'Snap to Tile (32px) — hold Alt for temporary free move' },
+  { px: 32, label: 'TILE', title: 'Snap to Tile (32px) — hold Alt for free move' },
 ];
 
-const MODE_BUTTONS: { id: StudioMode; label: string; keyHint: string }[] = [
-  { id: 'select', label: 'SELECT', keyHint: 'V' },
-  { id: 'brush', label: 'BRUSH', keyHint: 'B' },
-  { id: 'rect_fill', label: 'RECT FILL', keyHint: 'G' },
-  { id: 'wall_box', label: 'WALL BOX', keyHint: 'W' },
-  { id: 'rotate', label: 'ROTATE', keyHint: 'R' },
-  { id: 'delete', label: 'DELETE', keyHint: 'X' },
-  { id: 'spawn', label: 'SPAWN', keyHint: '' },
-  { id: 'zone', label: 'ZONE', keyHint: '' },
+const FURNITURE_CATEGORY_MAP: Record<FurnitureType, Exclude<FurnitureCategory, 'all'>> = {
+  desk_slot: 'desks',
+  reception_desk: 'desks',
+  conf_table: 'desks',
+  cafe_table: 'desks',
+  whiteboard: 'desks',
+  chair: 'seating',
+  sofa: 'seating',
+  jukebox: 'lounge',
+  ping_pong: 'lounge',
+  dartboard: 'lounge',
+  rug_lounge: 'lounge',
+  rug_entry: 'lounge',
+  coffee_machine: 'kitchen',
+  vending_machine: 'kitchen',
+  water_cooler: 'kitchen',
+  kitchen_counter: 'kitchen',
+  bookshelf: 'decor',
+  shelf: 'decor',
+  cabinet: 'decor',
+  filing_cabinet: 'decor',
+  plant: 'decor',
+  atrium_tree: 'decor',
+  floor_lamp: 'decor',
+  signboard: 'decor',
+};
+
+const TILE_CATEGORY_MAP: Record<TileType, Exclude<TileCategory, 'all'>> = {
+  floor_check: 'floors',
+  floor_wood: 'floors',
+  floor_lounge: 'floors',
+  floor_kitchen: 'floors',
+  floor_carpet_blue: 'floors',
+  floor_carpet_amber: 'floors',
+  wall_front: 'walls',
+  wall_side: 'walls',
+  wall_top: 'walls',
+  window: 'walls',
+  window_side: 'walls',
+  glass_wall: 'walls',
+  glass_wall_v: 'walls',
+  divider_blue: 'dividers',
+  divider_blue_v: 'dividers',
+  divider_amber: 'dividers',
+  divider_amber_v: 'dividers',
+  void: 'atrium',
+  empty: 'atrium',
+};
+
+const FURNITURE_CAT_TABS: ReadonlyArray<{ id: FurnitureCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'desks', label: 'Desks' },
+  { id: 'seating', label: 'Seating' },
+  { id: 'lounge', label: 'Lounge' },
+  { id: 'kitchen', label: 'Kitchen' },
+  { id: 'decor', label: 'Decor' },
+];
+
+const TILE_CAT_TABS: ReadonlyArray<{ id: TileCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'floors', label: 'Floors' },
+  { id: 'walls', label: 'Walls' },
+  { id: 'dividers', label: 'Dividers' },
+  { id: 'atrium', label: 'Cutout' },
 ];
 
 const DIR_BUTTONS: { dir: Direction; label: string }[] = [
-  { dir: 'down', label: '↓ S' },
-  { dir: 'left', label: '← W' },
-  { dir: 'up', label: '↑ N' },
-  { dir: 'right', label: '→ E' },
+  { dir: 'up', label: 'N' },
+  { dir: 'right', label: 'E' },
+  { dir: 'down', label: 'S' },
+  { dir: 'left', label: 'W' },
+];
+
+function ToolIcon({ mode }: { mode: Exclude<StudioMode, 'place_furniture'> }) {
+  const cls = 'w-4 h-4 shrink-0';
+  switch (mode) {
+    case 'select':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 3l14 9-6 1.5L9.5 20z" />
+        </svg>
+      );
+    case 'brush':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M9.06 11.9l8.07-8.06a2.85 2.85 0 114.03 4.03l-8.06 8.08" />
+          <path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 00-3-3.02z" />
+        </svg>
+      );
+    case 'rect_fill':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" fill="currentColor" fillOpacity="0.22" />
+          <path d="M3 9h18M9 3v18" />
+        </svg>
+      );
+    case 'wall_box':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="4" width="16" height="16" rx="1.5" />
+          <rect x="8" y="8" width="8" height="8" rx="1" strokeDasharray="2 2" strokeOpacity="0.55" />
+        </svg>
+      );
+    case 'rotate':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 12a9 9 0 11-2.64-6.36" />
+          <path d="M21 3v6h-6" />
+        </svg>
+      );
+    case 'delete':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" />
+        </svg>
+      );
+    case 'spawn':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 21s7-5.6 7-11a7 7 0 10-14 0c0 5.4 7 11 7 11z" />
+          <circle cx="12" cy="10" r="2.5" />
+        </svg>
+      );
+    case 'zone':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 21V4m0 0h11l-2 4 2 4H4" />
+        </svg>
+      );
+  }
+}
+
+const MODE_BUTTONS: ReadonlyArray<{
+  id: Exclude<StudioMode, 'place_furniture'>;
+  label: string;
+  keyHint: string;
+}> = [
+  { id: 'select', label: 'Select', keyHint: 'V' },
+  { id: 'brush', label: 'Brush', keyHint: 'B' },
+  { id: 'rect_fill', label: 'Fill', keyHint: 'G' },
+  { id: 'wall_box', label: 'Wall', keyHint: 'W' },
+  { id: 'rotate', label: 'Rotate', keyHint: 'R' },
+  { id: 'delete', label: 'Erase', keyHint: 'X' },
+  { id: 'spawn', label: 'Spawn', keyHint: '' },
+  { id: 'zone', label: 'Zone', keyHint: '' },
 ];
 
 function isTextInputTarget(target: EventTarget | null): boolean {
@@ -129,20 +278,27 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   canResetDefault,
   onCancel,
 }) => {
-  const [draft, setDraft] = useState<OfficeLayout>(() => cloneLayout(initialLayout));
+  const [draft, setDraft] = useState<OfficeLayout>(() =>
+    ensureLowerFloor(cloneLayout(initialLayout))
+  );
   const [undoStack, setUndoStack] = useState<OfficeLayout[]>([]);
   const [redoStack, setRedoStack] = useState<OfficeLayout[]>([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  const [activeFloor, setActiveFloor] = useState<FloorLevel>(1);
   const [mode, setMode] = useState<StudioMode>('select');
   const [activeTile, setActiveTile] = useState<TileType>('floor_wood');
   const [activeFurniture, setActiveFurniture] = useState<FurnitureType>('desk_slot');
   const [placeDir, setPlaceDir] = useState<Direction>('down');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [snapPx, setSnapPx] = useState<number>(1);
-  const [catalogTab, setCatalogTab] = useState<'tiles' | 'furniture'>('furniture');
+  const [catalogOpen, setCatalogOpen] = useState(true);
+  const [catalogTab, setCatalogTab] = useState<'furniture' | 'tiles'>('furniture');
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [furnitureCat, setFurnitureCat] = useState<FurnitureCategory>('all');
+  const [tileCat, setTileCat] = useState<TileCategory>('all');
   const [showGrid, setShowGrid] = useState(true);
   const [preview25D, setPreview25D] = useState(false);
   const [zoomIndex, setZoomIndex] = useState(0);
@@ -152,6 +308,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   const [zoneName, setZoneName] = useState('QUIET ZONE');
   const [zoneColor, setZoneColor] = useState('#38bdf8');
   const [catalogDrag, setCatalogDrag] = useState<CatalogDragPayload | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingSignboardId, setEditingSignboardId] = useState<string | null>(null);
   const [cursorReadout, setCursorReadout] = useState<{
     tx: number;
     ty: number;
@@ -165,6 +323,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   const floatingBarRef = useRef<HTMLDivElement | null>(null);
   const draftRef = useRef<OfficeLayout>(draft);
   draftRef.current = draft;
+  const activeFloorRef = useRef<FloorLevel>(activeFloor);
+  activeFloorRef.current = activeFloor;
   const undoRef = useRef<OfficeLayout[]>(undoStack);
   undoRef.current = undoStack;
   const redoRef = useRef<OfficeLayout[]>(redoStack);
@@ -231,6 +391,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     if (!alt) return snapPxRef.current;
     return snapPxRef.current === 32 ? 1 : 32;
   }, []);
+
   const dragStateRef = useRef<
     | null
     | { kind: 'pan'; lastX: number; lastY: number }
@@ -265,37 +426,6 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     | { kind: 'rect'; x0: number; y0: number; rectKind: 'fill' | 'box' }
   >(null);
 
-  const eraseTopAt = useCallback(
-    (
-      layout: OfficeLayout,
-      fx: number,
-      fy: number,
-      tx: number,
-      ty: number
-    ): { next: OfficeLayout; removedLabel: string; removedId?: string } | null => {
-      const hit = findTopFurnitureAt(layout, fx, fy);
-      if (hit) {
-        const next = cloneLayout(layout);
-        next.furniture = next.furniture.filter((f) => f.id !== hit.id);
-        return {
-          next,
-          removedLabel: FURNITURE_SPECS[hit.type].label,
-          removedId: hit.id,
-        };
-      }
-      const zIdx = layout.zones.findIndex(
-        (z) => Math.abs(z.x - tx) <= 1 && Math.abs(z.y - ty) <= 1
-      );
-      if (zIdx >= 0) {
-        const next = cloneLayout(layout);
-        const [removed] = next.zones.splice(zIdx, 1);
-        return { next, removedLabel: `zone "${removed.label}"` };
-      }
-      return null;
-    },
-    []
-  );
-
   const flashStatus = useCallback((msg: string) => {
     setStatusMsg(msg);
   }, []);
@@ -305,6 +435,37 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     const t = window.setTimeout(() => setStatusMsg(null), 2600);
     return () => window.clearTimeout(t);
   }, [statusMsg]);
+
+  const eraseTopAt = useCallback(
+    (
+      floorView: OfficeLayout,
+      fx: number,
+      fy: number,
+      tx: number,
+      ty: number
+    ): { nextView: OfficeLayout; removedLabel: string; removedId?: string } | null => {
+      const hit = findTopFurnitureAt(floorView, fx, fy);
+      if (hit) {
+        const nextView = cloneLayout(floorView);
+        nextView.furniture = nextView.furniture.filter((f) => f.id !== hit.id);
+        return {
+          nextView,
+          removedLabel: FURNITURE_SPECS[hit.type].label,
+          removedId: hit.id,
+        };
+      }
+      const zIdx = floorView.zones.findIndex(
+        (z) => Math.abs(z.x - tx) <= 1 && Math.abs(z.y - ty) <= 1
+      );
+      if (zIdx >= 0) {
+        const nextView = cloneLayout(floorView);
+        const [removed] = nextView.zones.splice(zIdx, 1);
+        return { nextView, removedLabel: `zone "${removed.label}"` };
+      }
+      return null;
+    },
+    []
+  );
 
   const tileThumbs = useMemo(
     () =>
@@ -352,6 +513,25 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     if (markDirty) setDirty(true);
   }, []);
 
+  const switchFloor = useCallback(
+    (nextFloor: FloorLevel) => {
+      if (activeFloorRef.current === nextFloor) return;
+      activeFloorRef.current = nextFloor;
+      setActiveFloor(nextFloor);
+      setSelection([]);
+      marqueeRectRef.current = null;
+      rectPreviewRef.current = null;
+      dragStateRef.current = null;
+      soundEngine.playSfx('uiClick');
+      flashStatus(
+        nextFloor === 1
+          ? 'Editing 2F Main Floor'
+          : 'Editing 1F Atrium Floor (cyan outline = 2F skylight)'
+      );
+    },
+    [flashStatus, setSelection]
+  );
+
   const fitView = useCallback((targetLayout?: OfficeLayout) => {
     const el = containerRef.current;
     if (!el) return;
@@ -362,12 +542,12 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       l.width * TILE_SIZE,
       l.height * TILE_SIZE,
       rect.width,
-      rect.height
+      rect.height,
+      0.7
     );
     setZoomIndex(idx);
   }, []);
 
-  // Sync camera mode when 2D / 2.5D preview toggled
   useEffect(() => {
     cameraRef.current.viewMode = preview25D ? '2.5d' : '2d';
     const el = containerRef.current;
@@ -378,7 +558,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         draftRef.current.width * TILE_SIZE,
         draftRef.current.height * TILE_SIZE,
         rect.width,
-        rect.height
+        rect.height,
+        0.7
       );
     }
   }, [preview25D]);
@@ -396,7 +577,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     setHeightInput(String(previous.height));
     const prevIds = selectedIdsRef.current;
     if (prevIds.length > 0) {
-      const pruned = prevIds.filter((id) => previous.furniture.some((f) => f.id === id));
+      const fv = getEditableFloorView(previous, activeFloorRef.current);
+      const pruned = prevIds.filter((id) => fv.furniture.some((f) => f.id === id));
       if (pruned.length !== prevIds.length) setSelection(pruned);
     }
     setDirty(true);
@@ -418,10 +600,16 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     setDraft(next);
     setWidthInput(String(next.width));
     setHeightInput(String(next.height));
+    const prevIds = selectedIdsRef.current;
+    if (prevIds.length > 0) {
+      const fv = getEditableFloorView(next, activeFloorRef.current);
+      const pruned = prevIds.filter((id) => fv.furniture.some((f) => f.id === id));
+      if (pruned.length !== prevIds.length) setSelection(pruned);
+    }
     setDirty(true);
     soundEngine.playSfx('uiClick');
     flashStatus('Redo');
-  }, [flashStatus]);
+  }, [flashStatus, setSelection]);
 
   const handleRotateAction = useCallback(
     (fallbackFx?: number, fallbackFy?: number) => {
@@ -447,12 +635,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         return;
       }
       const cur = draftRef.current;
+      const floor = activeFloorRef.current;
+      const fv = getEditableFloorView(cur, floor);
       const targetIds =
         selectedIdsRef.current.length > 0
           ? selectedIdsRef.current
           : fallbackFx !== undefined && fallbackFy !== undefined
           ? (() => {
-              const hit = findTopFurnitureAt(cur, fallbackFx, fallbackFy);
+              const hit = findTopFurnitureAt(fv, fallbackFx, fallbackFy);
               return hit ? [hit.id] : [];
             })()
           : [];
@@ -460,10 +650,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         if (fallbackFx !== undefined && fallbackFy !== undefined) {
           const tx = Math.floor(fallbackFx);
           const ty = Math.floor(fallbackFy);
-          const tile = cur.tiles[ty]?.[tx];
+          const tile = fv.tiles[ty]?.[tx];
           const rotated = tile ? rotateTileOrientation(tile) : null;
           if (rotated) {
-            commitLayout(applyTileList(cur, [{ x: tx, y: ty }], rotated));
+            commitLayout(
+              applyFloorEdit(cur, floor, (view) =>
+                applyTileList(view, [{ x: tx, y: ty }], rotated)
+              )
+            );
             soundEngine.playSfx('uiClick');
             const label = TILE_CHOICES.find((t) => t.id === rotated)?.label ?? rotated;
             flashStatus(`Rotated tile: ${label}`);
@@ -473,25 +667,31 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       const idSet = new Set(targetIds);
-      const next = cloneLayout(cur);
       const rotatedIds: string[] = [];
       let lastLabel = '';
       let lastDir = '';
-      for (const item of next.furniture) {
-        if (!idSet.has(item.id)) continue;
-        const nextDir = rotateDirectionCW(item.dir ?? (item.type === 'chair' ? 'up' : 'down'));
-        const { w, h } = getRotatedFootprint(item.type, nextDir);
-        item.dir = nextDir;
-        item.w = w;
-        item.h = h;
-        item.x = Math.max(0, Math.min(next.width - w, item.x));
-        item.y = Math.max(0, Math.min(next.height - h, item.y));
-        rotatedIds.push(item.id);
-        lastLabel = FURNITURE_SPECS[item.type].label;
-        lastDir = nextDir.toUpperCase();
-      }
+      const nextLayout = applyFloorEdit(cur, floor, (view) => {
+        const nextView = cloneLayout(view);
+        for (const item of nextView.furniture) {
+          if (!idSet.has(item.id)) continue;
+          const nextDir = rotateDirectionCW(item.dir ?? (item.type === 'chair' ? 'up' : 'down'));
+          const { w, h } =
+            item.type === 'signboard'
+              ? getSignboardFootprint(normalizeSignboardConfig(item.meta?.signboard), nextDir)
+              : getRotatedFootprint(item.type, nextDir);
+          item.dir = nextDir;
+          item.w = w;
+          item.h = h;
+          item.x = Math.max(0, Math.min(nextView.width - w, item.x));
+          item.y = Math.max(0, Math.min(nextView.height - h, item.y));
+          rotatedIds.push(item.id);
+          lastLabel = FURNITURE_SPECS[item.type].label;
+          lastDir = nextDir.toUpperCase();
+        }
+        return nextView;
+      });
       if (rotatedIds.length === 0) return;
-      commitLayout(next);
+      commitLayout(nextLayout);
       setSelection(rotatedIds);
       soundEngine.playSfx('uiClick');
       flashStatus(
@@ -503,34 +703,80 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     [commitLayout, flashStatus, setSelection]
   );
 
+  const handleSetSelectedDir = useCallback(
+    (dir: Direction) => {
+      const ids = selectedIdsRef.current;
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const cur = draftRef.current;
+      const floor = activeFloorRef.current;
+      const nextLayout = applyFloorEdit(cur, floor, (view) => {
+        const nextView = cloneLayout(view);
+        for (const item of nextView.furniture) {
+          if (!idSet.has(item.id)) continue;
+          const { w, h } =
+            item.type === 'signboard'
+              ? getSignboardFootprint(normalizeSignboardConfig(item.meta?.signboard), dir)
+              : getRotatedFootprint(item.type, dir);
+          item.dir = dir;
+          item.w = w;
+          item.h = h;
+          item.x = Math.max(0, Math.min(nextView.width - w, item.x));
+          item.y = Math.max(0, Math.min(nextView.height - h, item.y));
+        }
+        return nextView;
+      });
+      commitLayout(nextLayout);
+      soundEngine.playSfx('uiClick');
+    },
+    [commitLayout]
+  );
+
   const handleDuplicateSelected = useCallback(() => {
     const ids = selectedIdsRef.current;
     if (ids.length === 0) return;
     const idSet = new Set(ids);
     const cur = draftRef.current;
-    const sources = cur.furniture.filter((f) => idSet.has(f.id));
+    const floor = activeFloorRef.current;
+    const fv = getEditableFloorView(cur, floor);
+    const sources = fv.furniture.filter((f) => idSet.has(f.id));
     if (sources.length === 0) return;
     const offset = snapPxRef.current >= 32 ? 1 : 0.5;
-    let next = cur;
     const newIds: string[] = [];
-    for (const src of sources) {
-      const res = createPlacedFurniture(
-        next,
-        src.type,
-        src.x + offset,
-        src.y + offset,
-        src.dir ?? (src.type === 'chair' ? 'up' : 'down')
-      );
-      next = res.layout;
-      newIds.push(res.item.id);
-    }
-    commitLayout(next);
+    const nextLayout = applyFloorEdit(cur, floor, (view) => {
+      let nextView = view;
+      for (const src of sources) {
+        const res = createPlacedFurniture(
+          nextView,
+          src.type,
+          src.x + offset,
+          src.y + offset,
+          src.dir ?? (src.type === 'chair' ? 'up' : 'down')
+        );
+        if (src.type === 'signboard' && src.meta?.signboard) {
+          const clonedCfg = normalizeSignboardConfig(src.meta.signboard);
+          const fp = getSignboardFootprint(clonedCfg, src.dir);
+          const placed = res.layout.furniture.find((f) => f.id === res.item.id);
+          if (placed) {
+            placed.meta = { ...placed.meta, signboard: clonedCfg };
+            placed.w = fp.w;
+            placed.h = fp.h;
+            placed.x = Math.max(0, Math.min(res.layout.width - fp.w, placed.x));
+            placed.y = Math.max(0, Math.min(res.layout.height - fp.h, placed.y));
+          }
+        }
+        nextView = res.layout;
+        newIds.push(floor === 0 && !res.item.id.startsWith('f1-') ? `f1-${res.item.id}` : res.item.id);
+      }
+      return nextView;
+    });
+    commitLayout(nextLayout);
     setSelection(newIds);
     soundEngine.playSfx('uiClick');
     flashStatus(
       newIds.length === 1
-        ? `Duplicated ${FURNITURE_SPECS[sources[0].type].label}`
-        : `Duplicated ${newIds.length} objects`
+        ? `Cloned ${FURNITURE_SPECS[sources[0].type].label}`
+        : `Cloned ${newIds.length} objects`
     );
   }, [commitLayout, flashStatus, setSelection]);
 
@@ -539,11 +785,16 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     if (ids.length === 0) return;
     const idSet = new Set(ids);
     const cur = draftRef.current;
-    const removed = cur.furniture.filter((f) => idSet.has(f.id));
+    const floor = activeFloorRef.current;
+    const fv = getEditableFloorView(cur, floor);
+    const removed = fv.furniture.filter((f) => idSet.has(f.id));
     if (removed.length === 0) return;
-    const next = cloneLayout(cur);
-    next.furniture = next.furniture.filter((f) => !idSet.has(f.id));
-    commitLayout(next);
+    const nextLayout = applyFloorEdit(cur, floor, (view) => {
+      const nextView = cloneLayout(view);
+      nextView.furniture = nextView.furniture.filter((f) => !idSet.has(f.id));
+      return nextView;
+    });
+    commitLayout(nextLayout);
     setSelection([]);
     soundEngine.playSfx('uiClick');
     flashStatus(
@@ -559,7 +810,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (ids.length === 0) return;
       const idSet = new Set(ids);
       const cur = draftRef.current;
-      const items = cur.furniture.filter((f) => idSet.has(f.id));
+      const floor = activeFloorRef.current;
+      const fv = getEditableFloorView(cur, floor);
+      const items = fv.furniture.filter((f) => idSet.has(f.id));
       if (items.length === 0) return;
       let minX = Infinity;
       let minY = Infinity;
@@ -571,16 +824,19 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         maxR = Math.max(maxR, it.x + it.w);
         maxB = Math.max(maxB, it.y + it.h);
       }
-      const dx = Math.max(-minX, Math.min(cur.width - maxR, dxPx / TILE_SIZE));
-      const dy = Math.max(-minY, Math.min(cur.height - maxB, dyPx / TILE_SIZE));
+      const dx = Math.max(-minX, Math.min(fv.width - maxR, dxPx / TILE_SIZE));
+      const dy = Math.max(-minY, Math.min(fv.height - maxB, dyPx / TILE_SIZE));
       if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return;
-      const next = cloneLayout(cur);
-      for (const it of next.furniture) {
-        if (!idSet.has(it.id)) continue;
-        it.x += dx;
-        it.y += dy;
-      }
-      commitLayout(next);
+      const nextLayout = applyFloorEdit(cur, floor, (view) => {
+        const nextView = cloneLayout(view);
+        for (const it of nextView.furniture) {
+          if (!idSet.has(it.id)) continue;
+          it.x += dx;
+          it.y += dy;
+        }
+        return nextView;
+      });
+      commitLayout(nextLayout);
     },
     [commitLayout]
   );
@@ -590,23 +846,27 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     if (ids.length === 0) return;
     const idSet = new Set(ids);
     const cur = draftRef.current;
+    const floor = activeFloorRef.current;
     let changed = false;
-    const next = cloneLayout(cur);
-    for (const item of next.furniture) {
-      if (!idSet.has(item.id)) continue;
-      const nx = Math.max(0, Math.min(next.width - item.w, Math.round(item.x)));
-      const ny = Math.max(0, Math.min(next.height - item.h, Math.round(item.y)));
-      if (Math.abs(nx - item.x) > 1e-6 || Math.abs(ny - item.y) > 1e-6) {
-        item.x = nx;
-        item.y = ny;
-        changed = true;
+    const nextLayout = applyFloorEdit(cur, floor, (view) => {
+      const nextView = cloneLayout(view);
+      for (const item of nextView.furniture) {
+        if (!idSet.has(item.id)) continue;
+        const nx = Math.max(0, Math.min(nextView.width - item.w, Math.round(item.x)));
+        const ny = Math.max(0, Math.min(nextView.height - item.h, Math.round(item.y)));
+        if (Math.abs(nx - item.x) > 1e-6 || Math.abs(ny - item.y) > 1e-6) {
+          item.x = nx;
+          item.y = ny;
+          changed = true;
+        }
       }
-    }
+      return nextView;
+    });
     if (!changed) {
       flashStatus('Already aligned to tile grid');
       return;
     }
-    commitLayout(next);
+    commitLayout(nextLayout);
     soundEngine.playSfx('uiClick');
     flashStatus('Aligned to tile grid');
   }, [commitLayout, flashStatus]);
@@ -615,25 +875,29 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
   const handleBuildSideBySide = useCallback(() => {
     if (!hasOldOfficeOnLeft(draftRef.current)) {
-      const merged = mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current);
+      const merged = ensureLowerFloor(
+        mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current)
+      );
       commitLayout(merged);
       setSelection([]);
       setWidthInput(String(merged.width));
       setHeightInput(String(merged.height));
       fitView(merged);
       soundEngine.playSfx('uiClick');
-      flashStatus('Placed Old Office on left + your New Map on right (Spawn in Old Office)');
+      flashStatus('Placed Old Office on left + your New Map on right');
     } else {
       if (
         !window.confirm(
-          'Reset the right-side New Map wing to a fresh empty room? (Old Office on the left stays untouched; Undoable with Ctrl+Z)'
+          'Reset the right-side New Map wing to a fresh empty room? (Old Office on the left stays untouched; undoable with Ctrl+Z)'
         )
       ) {
         return;
       }
-      const merged = mergeSideBySideLayout(
-        createDefaultOfficeLayout(),
-        createBlankOfficeShell(24, 19, 'floor_check')
+      const merged = ensureLowerFloor(
+        mergeSideBySideLayout(
+          createDefaultOfficeLayout(),
+          createBlankOfficeShell(24, 19, 'floor_check')
+        )
       );
       commitLayout(merged);
       setSelection([]);
@@ -643,14 +907,28 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       soundEngine.playSfx('uiClick');
       flashStatus('Created fresh New Map wing on right');
     }
+    setSettingsOpen(false);
+  }, [commitLayout, fitView, flashStatus, setSelection]);
+
+  const handleRemoveLeftOldOffice = useCallback(() => {
+    if (!hasOldOfficeOnLeft(draftRef.current)) return;
+    const trimmed = removeLeftOldOffice(draftRef.current);
+    commitLayout(trimmed);
+    setSelection([]);
+    setWidthInput(String(trimmed.width));
+    setHeightInput(String(trimmed.height));
+    fitView(trimmed);
+    soundEngine.playSfx('uiClick');
+    flashStatus('Removed left Old Office — click Replace & Publish to save');
+    setSettingsOpen(false);
   }, [commitLayout, fitView, flashStatus, setSelection]);
 
   const handleSave = useCallback(
-    async (mode: 'auto' | 'override' = 'auto') => {
+    async (saveMode: 'auto' | 'override' = 'auto') => {
       if (saving) return;
       const toSave =
-        mode === 'auto' && !hasOldOfficeOnLeft(draftRef.current)
-          ? mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current)
+        saveMode === 'auto' && !hasOldOfficeOnLeft(draftRef.current)
+          ? ensureLowerFloor(mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current))
           : cloneLayout(draftRef.current);
       setSaving(true);
       try {
@@ -685,45 +963,64 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     commitLayout(next);
     const prevIds = selectedIdsRef.current;
     if (prevIds.length > 0) {
-      const pruned = prevIds.filter((id) => next.furniture.some((f) => f.id === id));
+      const fv = getEditableFloorView(next, activeFloorRef.current);
+      const pruned = prevIds.filter((id) => fv.furniture.some((f) => f.id === id));
       if (pruned.length !== prevIds.length) setSelection(pruned);
     }
     fitView(next);
     soundEngine.playSfx('uiClick');
-    flashStatus(`Resized map to ${width}×${height}`);
+    flashStatus(`Resized 2F & 1F to ${width}×${height}`);
+    setSettingsOpen(false);
   }, [commitLayout, fitView, flashStatus, heightInput, setSelection, widthInput]);
 
-  const handleClearObjects = useCallback(() => {
-    if (draftRef.current.furniture.length === 0) return;
+  const handleClearFloorObjects = useCallback(() => {
+    const floor = activeFloorRef.current;
+    const fv = getEditableFloorView(draftRef.current, floor);
+    if (fv.furniture.length === 0 && fv.zones.length === 0) return;
+    const label = floor === 1 ? '2F Main' : '1F Atrium';
     if (
       !window.confirm(
-        'Remove all placed objects? Floor and walls stay intact. (Undoable with Ctrl+Z)'
+        `Remove all objects and zones on ${label}? Floors & walls stay intact. (Undoable with Ctrl+Z)`
       )
     ) {
       return;
     }
-    const next = { ...cloneLayout(draftRef.current), furniture: [] };
+    const next = applyFloorEdit(draftRef.current, floor, (view) => ({
+      ...cloneLayout(view),
+      furniture: [],
+      zones: [],
+    }));
     commitLayout(next);
     setSelection([]);
     soundEngine.playSfx('uiClick');
-    flashStatus('Cleared all objects');
+    flashStatus(`Cleared all objects on ${label}`);
+    setSettingsOpen(false);
   }, [commitLayout, flashStatus, setSelection]);
 
   const handleEmptyRoom = useCallback(() => {
-    if (!window.confirm('Replace the current draft with an empty room shell? (Undoable with Ctrl+Z)')) {
+    if (!window.confirm('Replace the current floor with an empty room shell? (Undoable with Ctrl+Z)')) {
       return;
     }
     const { width, height } = clampMapDimensions(Number(widthInput), Number(heightInput));
     setWidthInput(String(width));
     setHeightInput(String(height));
+    const floor = activeFloorRef.current;
     const floorTile: TileType =
-      activeTile.startsWith('floor_') ? activeTile : 'floor_check';
+      activeTile.startsWith('floor_') ? activeTile : floor === 0 ? 'floor_wood' : 'floor_check';
     const shell = createBlankOfficeShell(width, height, floorTile);
-    commitLayout(shell);
+    if (floor === 1) {
+      const next = resizeOfficeLayout(draftRef.current, width, height);
+      commitLayout({ ...next, tiles: shell.tiles, furniture: [], zones: [], spawn: shell.spawn });
+    } else {
+      const resized = resizeOfficeLayout(draftRef.current, width, height);
+      const next = applyFloorEdit(resized, 0, () => shell);
+      commitLayout(next);
+    }
     setSelection([]);
-    fitView(shell);
+    fitView(draftRef.current);
     soundEngine.playSfx('uiClick');
-    flashStatus(`Created empty ${width}×${height} room`);
+    flashStatus(`Created empty ${width}×${height} ${floor === 1 ? '2F' : '1F'} room`);
+    setSettingsOpen(false);
   }, [activeTile, commitLayout, fitView, flashStatus, heightInput, setSelection, widthInput]);
 
   const handleResetDefault = useCallback(async () => {
@@ -734,7 +1031,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     if (typed?.trim().toUpperCase() !== 'RESET') {
       return;
     }
-    const def = createDefaultOfficeLayout();
+    const def = ensureLowerFloor(createDefaultOfficeLayout());
     setSaving(true);
     try {
       await onResetDefault(def);
@@ -752,6 +1049,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       flashStatus(e instanceof Error ? e.message : 'Reset failed');
     } finally {
       setSaving(false);
+      setSettingsOpen(false);
     }
   }, [canResetDefault, fitView, flashStatus, onResetDefault, saving, setSelection]);
 
@@ -762,6 +1060,43 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       return next;
     });
   }, []);
+
+  const handleCycleSnap = useCallback(() => {
+    const idx = SNAP_OPTIONS.findIndex((o) => o.px === snapPxRef.current);
+    const next = SNAP_OPTIONS[(idx + 1) % SNAP_OPTIONS.length];
+    snapPxRef.current = next.px;
+    setSnapPx(next.px);
+    soundEngine.playSfx('uiClick');
+    flashStatus(`Snap: ${next.label}`);
+  }, [flashStatus]);
+
+  const handleSelectMode = useCallback(
+    (nextMode: Exclude<StudioMode, 'place_furniture'>) => {
+      if (nextMode === 'spawn' && activeFloorRef.current === 0) {
+        switchFloor(1);
+        flashStatus('Spawn lives on 2F — switched to 2F Main');
+      }
+      setMode(nextMode);
+      if (nextMode === 'brush' || nextMode === 'rect_fill' || nextMode === 'wall_box') {
+        setCatalogTab('tiles');
+        setCatalogOpen(true);
+        if (
+          nextMode === 'wall_box' &&
+          !activeTileRef.current.startsWith('wall_') &&
+          !activeTileRef.current.startsWith('divider_') &&
+          !activeTileRef.current.startsWith('glass_wall') &&
+          activeTileRef.current !== 'window' &&
+          activeTileRef.current !== 'window_side'
+        ) {
+          setActiveTile('wall_top');
+        }
+      } else if (nextMode === 'zone') {
+        setCatalogOpen(true);
+      }
+      soundEngine.playSfx('uiClick');
+    },
+    [flashStatus, switchFloor]
+  );
 
   // Resize observer + initial fit
   useEffect(() => {
@@ -779,7 +1114,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         draftRef.current.width * TILE_SIZE,
         draftRef.current.height * TILE_SIZE,
         rect.width,
-        rect.height
+        rect.height,
+        0.7
       );
     };
     syncSize();
@@ -808,9 +1144,11 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           stepCamera(cameraRef.current, !preview25DRef.current, dt);
 
           const curMode = modeRef.current;
+          const curFloor = activeFloorRef.current;
           const curSnap = getEffectiveSnapPx();
           const hover = hoverRef.current;
           const dragPayload = catalogDragRef.current;
+          const activeView = getEditableFloorView(draftRef.current, curFloor);
           let editorPreview: EditorPreview | undefined;
 
           if (!preview25DRef.current) {
@@ -818,8 +1156,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               const fp = getRotatedFootprint(dragPayload.furniture, dragPayload.dir);
               editorPreview = {
                 active: true,
+                editorFloor: curFloor,
                 showGrid: showGridRef.current,
-                showSpawn: true,
+                showSpawn: curFloor === 1,
                 rectPreview: rectPreviewRef.current,
                 selectedIds: selectedIdsRef.current,
                 marqueeRect: marqueeRectRef.current,
@@ -837,8 +1176,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               const fp = getRotatedFootprint(fType, fDir);
               editorPreview = {
                 active: true,
+                editorFloor: curFloor,
                 showGrid: showGridRef.current,
-                showSpawn: true,
+                showSpawn: curFloor === 1,
                 rectPreview: rectPreviewRef.current,
                 selectedIds: selectedIdsRef.current,
                 marqueeRect: marqueeRectRef.current,
@@ -853,14 +1193,15 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             } else {
               editorPreview = {
                 active: true,
+                editorFloor: curFloor,
                 showGrid: showGridRef.current,
-                showSpawn: true,
+                showSpawn: curFloor === 1,
                 rectPreview: rectPreviewRef.current,
                 selectedIds: selectedIdsRef.current,
                 marqueeRect: marqueeRectRef.current,
                 dangerHoverId:
                   curMode === 'delete'
-                    ? findTopFurnitureAt(draftRef.current, hover.fx, hover.fy)?.id ?? null
+                    ? findTopFurnitureAt(activeView, hover.fx, hover.fy)?.id ?? null
                     : null,
                 hoverTileX: hover.tx,
                 hoverTileY: hover.ty,
@@ -890,6 +1231,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             nearestPrompt: null,
             jukeboxPlaying: false,
             particles: [],
+            upperFloorAlpha: preview25DRef.current && curFloor === 0 ? 0.28 : 1,
             editorPreview,
           });
 
@@ -903,7 +1245,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               let maxX = -Infinity;
               let minY = Infinity;
               let found = false;
-              for (const f of draftRef.current.furniture) {
+              for (const f of activeView.furniture) {
                 if (!idSet.has(f.id)) continue;
                 found = true;
                 minX = Math.min(minX, f.x);
@@ -919,10 +1261,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                   rect.width,
                   rect.height
                 );
-                const cx = Math.max(88, Math.min(rect.width - 88, p.sx));
-                const cy = Math.max(44, Math.min(rect.height - 12, p.sy));
+                const cx = Math.max(120, Math.min(rect.width - 120, p.sx));
+                const cy = Math.max(88, Math.min(rect.height - 80, p.sy));
                 bar.style.display = 'flex';
-                bar.style.transform = `translate3d(${Math.round(cx)}px, ${Math.round(cy - 8)}px, 0) translate(-50%, -100%)`;
+                bar.style.transform = `translate3d(${Math.round(cx)}px, ${Math.round(cy - 10)}px, 0) translate(-50%, -100%)`;
               } else {
                 bar.style.display = 'none';
               }
@@ -938,12 +1280,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
     rafId = window.requestAnimationFrame(loop);
     return () => window.cancelAnimationFrame(rafId);
-  }, []);
+  }, [getEffectiveSnapPx]);
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTextInputTarget(e.target)) return;
+      if (document.querySelector('[data-hud-modal="true"]')) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
@@ -970,7 +1313,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
       if (mod && key === 's') {
         e.preventDefault();
-        void handleSave('auto');
+        void handleSave('override');
         return;
       }
       if (mod && key === 'd') {
@@ -981,7 +1324,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (mod && key === 'a') {
         e.preventDefault();
         setMode('select');
-        const allIds = draftRef.current.furniture.map((f) => f.id);
+        const fv = getEditableFloorView(draftRef.current, activeFloorRef.current);
+        const allIds = fv.furniture.map((f) => f.id);
         setSelection(allIds);
         flashStatus(`Selected ${allIds.length} objects`);
         return;
@@ -1034,44 +1378,18 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (!mod && !e.altKey) {
-        if (key === '1' || key === 'v') setMode('select');
-        else if (key === '2' || key === 'b') {
-          setMode('brush');
-          setCatalogTab('tiles');
-        } else if (key === '3' || key === 'g') {
-          setMode('rect_fill');
-          setCatalogTab('tiles');
-        } else if (key === '4' || key === 'w') {
-          setMode('wall_box');
-          setCatalogTab('tiles');
-          if (
-            !activeTileRef.current.startsWith('wall_') &&
-            !activeTileRef.current.startsWith('divider_') &&
-            !activeTileRef.current.startsWith('glass_wall') &&
-            activeTileRef.current !== 'window' &&
-            activeTileRef.current !== 'window_side'
-          ) {
-            setActiveTile('wall_top');
-          }
-        } else if (key === '5' || key === 'x') {
-          setMode('delete');
-        } else if (key === 's') {
-          const nextSnap = snapPxRef.current === 32 ? 1 : 32;
-          snapPxRef.current = nextSnap;
-          setSnapPx(nextSnap);
-          soundEngine.playSfx('uiClick');
-          flashStatus(nextSnap === 32 ? 'Snap: TILE (32px)' : 'Snap: FREE MOVE (1px)');
-        }
+        if (key === '1' || key === 'v') handleSelectMode('select');
+        else if (key === '2' || key === 'b') handleSelectMode('brush');
+        else if (key === '3' || key === 'g') handleSelectMode('rect_fill');
+        else if (key === '4' || key === 'w') handleSelectMode('wall_box');
+        else if (key === '5' || key === 'x') handleSelectMode('delete');
+        else if (key === 's') handleCycleSnap();
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        spaceHeldRef.current = false;
-      }
-      if (e.key === 'Alt') {
-        altHeldRef.current = false;
-      }
+      if (e.code === 'Space') spaceHeldRef.current = false;
+      if (e.key === 'Alt') altHeldRef.current = false;
     };
 
     const onBlur = () => {
@@ -1089,12 +1407,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     };
   }, [
     flashStatus,
+    handleCycleSnap,
     handleDeleteSelected,
     handleDuplicateSelected,
     handleNudgeSelected,
     handleRedo,
     handleRotateAction,
     handleSave,
+    handleSelectMode,
     handleUndo,
     setSelection,
   ]);
@@ -1164,11 +1484,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (e.button !== 0) return;
 
       const cur = draftRef.current;
+      const floor = activeFloorRef.current;
+      const fv = getEditableFloorView(cur, floor);
       const curMode = modeRef.current;
       const curSnap = getEffectiveSnapPx(e.altKey);
 
       if (curMode === 'select') {
-        const hit = findTopFurnitureAt(cur, pt.fx, pt.fy);
+        const hit = findTopFurnitureAt(fv, pt.fx, pt.fy);
         if (hit) {
           let activeIds: string[];
           if (e.shiftKey) {
@@ -1184,7 +1506,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             if (!alreadySelected) setSelection(activeIds);
           }
           const idSet = new Set(activeIds);
-          const origins = cur.furniture
+          const origins = fv.furniture
             .filter((f) => idSet.has(f.id))
             .map((f) => ({ id: f.id, x: f.x, y: f.y, w: f.w, h: f.h }));
           dragStateRef.current = {
@@ -1216,7 +1538,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       if (curMode === 'brush') {
         const before = cloneLayout(cur);
-        const painted = applyTileList(cur, [{ x: pt.tx, y: pt.ty }], activeTileRef.current);
+        const painted = applyFloorEdit(cur, floor, (view) =>
+          applyTileList(view, [{ x: pt.tx, y: pt.ty }], activeTileRef.current)
+        );
         if (painted !== cur) {
           draftRef.current = painted;
           setDraft(painted);
@@ -1237,36 +1561,38 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (curMode === 'place_furniture') {
         const sx = curSnap === 32 ? pt.tx : snapTileCoord(pt.fx, curSnap);
         const sy = curSnap === 32 ? pt.ty : snapTileCoord(pt.fy, curSnap);
-        const { layout: next, item } = createPlacedFurniture(
-          cur,
-          activeFurnitureRef.current,
-          sx,
-          sy,
-          placeDirRef.current
-        );
-        commitLayout(next);
-        setSelection([item.id]);
+        let placedId = '';
+        const nextLayout = applyFloorEdit(cur, floor, (view) => {
+          const res = createPlacedFurniture(
+            view,
+            activeFurnitureRef.current,
+            sx,
+            sy,
+            placeDirRef.current
+          );
+          placedId = floor === 0 && !res.item.id.startsWith('f1-') ? `f1-${res.item.id}` : res.item.id;
+          return res.layout;
+        });
+        commitLayout(nextLayout);
+        setSelection([placedId]);
         soundEngine.playSfx('uiClick');
         return;
       }
 
       if (curMode === 'rotate') {
-        const hit = findTopFurnitureAt(cur, pt.fx, pt.fy);
-        if (hit) {
-          setSelection([hit.id]);
-          handleRotateAction(pt.fx, pt.fy);
-        } else {
-          handleRotateAction(pt.fx, pt.fy);
-        }
+        const hit = findTopFurnitureAt(fv, pt.fx, pt.fy);
+        if (hit) setSelection([hit.id]);
+        handleRotateAction(pt.fx, pt.fy);
         return;
       }
 
       if (curMode === 'delete') {
         const before = cloneLayout(cur);
-        const res = eraseTopAt(cur, pt.fx, pt.fy, pt.tx, pt.ty);
+        const res = eraseTopAt(fv, pt.fx, pt.fy, pt.tx, pt.ty);
         if (res) {
-          draftRef.current = res.next;
-          setDraft(res.next);
+          const next = applyFloorEdit(cur, floor, () => res.nextView);
+          draftRef.current = next;
+          setDraft(next);
           if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
             setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
@@ -1281,6 +1607,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (curMode === 'spawn') {
+        if (floor === 0) {
+          flashStatus('Spawn must be on 2F Main');
+          return;
+        }
         const sx = Math.max(1, Math.min(cur.width - 2, pt.tx));
         const sy = Math.max(2, Math.min(cur.height - 2, pt.ty));
         const next = cloneLayout(cur);
@@ -1295,20 +1625,23 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         const label = zoneNameRef.current.trim() || 'ZONE';
         const sx = Math.max(1, Math.min(cur.width - 2, pt.tx));
         const sy = Math.max(2, Math.min(cur.height - 2, pt.ty));
-        const next = cloneLayout(cur);
-        next.zones.push({
-          id: `zone-${Date.now().toString(36)}`,
-          label: label.toUpperCase(),
-          x: sx,
-          y: sy,
-          color: zoneColorRef.current,
+        const next = applyFloorEdit(cur, floor, (view) => {
+          const nv = cloneLayout(view);
+          nv.zones.push({
+            id: `${floor === 0 ? 'f1-' : ''}zone-${Date.now().toString(36)}`,
+            label: label.toUpperCase(),
+            x: sx,
+            y: sy,
+            color: zoneColorRef.current,
+          });
+          return nv;
         });
         commitLayout(next);
         soundEngine.playSfx('uiClick');
-        flashStatus(`Added zone "${label.toUpperCase()}"`);
+        flashStatus(`Added "${label.toUpperCase()}" on ${floor === 1 ? '2F' : '1F'}`);
       }
     },
-    [commitLayout, flashStatus, handleRotateAction, updateHover]
+    [commitLayout, eraseTopAt, flashStatus, getEffectiveSnapPx, handleRotateAction, setSelection, updateHover]
   );
 
   const handlePointerMove = useCallback(
@@ -1316,6 +1649,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       const drag = dragStateRef.current;
       const pt = updateHover(e.clientX, e.clientY);
       if (!drag) return;
+
+      const floor = activeFloorRef.current;
 
       if (drag.kind === 'right_pan_or_delete') {
         if (!drag.panned && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) >= 5) {
@@ -1334,10 +1669,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (drag.kind === 'erase') {
-        const res = eraseTopAt(draftRef.current, pt.fx, pt.fy, pt.tx, pt.ty);
+        const cur = draftRef.current;
+        const fv = getEditableFloorView(cur, floor);
+        const res = eraseTopAt(fv, pt.fx, pt.fy, pt.tx, pt.ty);
         if (res) {
-          draftRef.current = res.next;
-          setDraft(res.next);
+          const next = applyFloorEdit(cur, floor, () => res.nextView);
+          draftRef.current = next;
+          setDraft(next);
           if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
             setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
@@ -1360,13 +1698,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       if (drag.kind === 'marquee') {
         marqueeRectRef.current = { x0: drag.startFx, y0: drag.startFy, x1: pt.fx, y1: pt.fy };
-        const hits = findFurnitureInBox(
-          draftRef.current,
-          drag.startFx,
-          drag.startFy,
-          pt.fx,
-          pt.fy
-        ).map((f) => f.id);
+        const fv = getEditableFloorView(draftRef.current, floor);
+        const hits = findFurnitureInBox(fv, drag.startFx, drag.startFy, pt.fx, pt.fy).map(
+          (f) => f.id
+        );
         const nextIds = drag.additive ? Array.from(new Set([...drag.baseIds, ...hits])) : hits;
         setSelection(nextIds);
         return;
@@ -1374,6 +1709,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       if (drag.kind === 'move_furniture') {
         const cur = draftRef.current;
+        const fv = getEditableFloorView(cur, floor);
         const effSnap = getEffectiveSnapPx(e.altKey);
         const anchor = drag.origins.find((o) => o.id === drag.clickedId) ?? drag.origins[0];
         const rawDx =
@@ -1394,11 +1730,11 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           maxR = Math.max(maxR, o.x + o.w);
           maxB = Math.max(maxB, o.y + o.h);
         }
-        const dx = Math.max(-minX, Math.min(cur.width - maxR, rawDx));
-        const dy = Math.max(-minY, Math.min(cur.height - maxB, rawDy));
+        const dx = Math.max(-minX, Math.min(fv.width - maxR, rawDx));
+        const dy = Math.max(-minY, Math.min(fv.height - maxB, rawDy));
         const originById = new Map(drag.origins.map((o) => [o.id, o]));
         let changed = false;
-        for (const f of cur.furniture) {
+        for (const f of fv.furniture) {
           const o = originById.get(f.id);
           if (!o) continue;
           if (Math.abs(o.x + dx - f.x) > 1e-6 || Math.abs(o.y + dy - f.y) > 1e-6) {
@@ -1407,13 +1743,16 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           }
         }
         if (!changed) return;
-        const next = cloneLayout(cur);
-        for (const f of next.furniture) {
-          const o = originById.get(f.id);
-          if (!o) continue;
-          f.x = o.x + dx;
-          f.y = o.y + dy;
-        }
+        const next = applyFloorEdit(cur, floor, (view) => {
+          const nv = cloneLayout(view);
+          for (const f of nv.furniture) {
+            const o = originById.get(f.id);
+            if (!o) continue;
+            f.x = o.x + dx;
+            f.y = o.y + dy;
+          }
+          return nv;
+        });
         draftRef.current = next;
         setDraft(next);
         drag.moved = true;
@@ -1422,7 +1761,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       if (drag.kind === 'brush') {
         const cur = draftRef.current;
-        const painted = applyTileList(cur, [{ x: pt.tx, y: pt.ty }], activeTileRef.current);
+        const painted = applyFloorEdit(cur, floor, (view) =>
+          applyTileList(view, [{ x: pt.tx, y: pt.ty }], activeTileRef.current)
+        );
         if (painted !== cur) {
           draftRef.current = painted;
           setDraft(painted);
@@ -1438,7 +1779,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         rectPreviewRef.current = { x0: drag.x0, y0: drag.y0, x1, y1, kind: drag.rectKind };
       }
     },
-    [updateHover]
+    [eraseTopAt, getEffectiveSnapPx, setSelection, updateHover]
   );
 
   const handlePointerUp = useCallback(
@@ -1449,12 +1790,16 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       const drag = dragStateRef.current;
       dragStateRef.current = null;
       if (!drag) return;
+      const floor = activeFloorRef.current;
 
       if (drag.kind === 'right_pan_or_delete' && !drag.panned) {
         const pt = getWorldFromPointer(e.clientX, e.clientY);
-        const res = eraseTopAt(draftRef.current, pt.fx, pt.fy, pt.tx, pt.ty);
+        const cur = draftRef.current;
+        const fv = getEditableFloorView(cur, floor);
+        const res = eraseTopAt(fv, pt.fx, pt.fy, pt.tx, pt.ty);
         if (res) {
-          commitLayout(res.next);
+          const next = applyFloorEdit(cur, floor, () => res.nextView);
+          commitLayout(next);
           if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
             setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
@@ -1484,10 +1829,11 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         rectPreviewRef.current = null;
         if (rp) {
           const cur = draftRef.current;
-          const next =
+          const next = applyFloorEdit(cur, floor, (view) =>
             rp.kind === 'fill'
-              ? applyTileRectFill(cur, rp.x0, rp.y0, rp.x1, rp.y1, activeTileRef.current)
-              : applyWallBox(cur, rp.x0, rp.y0, rp.x1, rp.y1, activeTileRef.current);
+              ? applyTileRectFill(view, rp.x0, rp.y0, rp.x1, rp.y1, activeTileRef.current)
+              : applyWallBox(view, rp.x0, rp.y0, rp.x1, rp.y1, activeTileRef.current)
+          );
           if (next !== cur) {
             commitLayout(next);
             soundEngine.playSfx('uiClick');
@@ -1495,7 +1841,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         }
       }
     },
-    [commitLayout, pushUndoSnapshot]
+    [commitLayout, eraseTopAt, flashStatus, getWorldFromPointer, pushUndoSnapshot, setSelection]
   );
 
   const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
@@ -1536,663 +1882,728 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       const pt = updateHover(e.clientX, e.clientY);
       const cur = draftRef.current;
+      const floor = activeFloorRef.current;
 
       if (payload.kind === 'furniture') {
         const fp = getRotatedFootprint(payload.furniture, payload.dir);
         const effSnap = getEffectiveSnapPx(e.altKey);
         const sx = snapTileCoord(pt.fx - fp.w / 2, effSnap);
         const sy = snapTileCoord(pt.fy - fp.h / 2, effSnap);
-        const { layout: next, item } = createPlacedFurniture(
-          cur,
-          payload.furniture,
-          sx,
-          sy,
-          payload.dir
-        );
+        let placedId = '';
+        const next = applyFloorEdit(cur, floor, (view) => {
+          const res = createPlacedFurniture(
+            view,
+            payload.furniture,
+            sx,
+            sy,
+            payload.dir
+          );
+          placedId = floor === 0 && !res.item.id.startsWith('f1-') ? `f1-${res.item.id}` : res.item.id;
+          return res.layout;
+        });
         commitLayout(next);
-        setSelection([item.id]);
+        setSelection([placedId]);
         setMode('select');
         soundEngine.playSfx('uiClick');
-        flashStatus(`Placed ${FURNITURE_SPECS[payload.furniture].label}`);
+        flashStatus(`Placed ${FURNITURE_SPECS[payload.furniture].label} on ${floor === 1 ? '2F' : '1F'}`);
       } else {
-        const next = applyTileList(cur, [{ x: pt.tx, y: pt.ty }], payload.tile);
+        const next = applyFloorEdit(cur, floor, (view) =>
+          applyTileList(view, [{ x: pt.tx, y: pt.ty }], payload.tile)
+        );
         if (next !== cur) {
           commitLayout(next);
           soundEngine.playSfx('uiClick');
         }
       }
     },
-    [commitLayout, flashStatus, updateHover]
+    [commitLayout, flashStatus, getEffectiveSnapPx, setSelection, updateHover]
+  );
+
+  const activeFloorView = useMemo(
+    () => getEditableFloorView(draft, activeFloor),
+    [draft, activeFloor]
   );
 
   const selectedItems = useMemo(() => {
     if (selectedIds.length === 0) return [];
     const idSet = new Set(selectedIds);
-    return draft.furniture.filter((f) => idSet.has(f.id));
-  }, [draft.furniture, selectedIds]);
+    return activeFloorView.furniture.filter((f) => idSet.has(f.id));
+  }, [activeFloorView.furniture, selectedIds]);
   const selectedItem = selectedItems.length === 1 ? selectedItems[0] : null;
+
+  const filteredFurniture = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return FURNITURE_CHOICES.filter((ft) => {
+      if (furnitureCat !== 'all' && FURNITURE_CATEGORY_MAP[ft] !== furnitureCat) return false;
+      if (!q) return true;
+      const spec = FURNITURE_SPECS[ft];
+      return spec.label.toLowerCase().includes(q) || ft.toLowerCase().includes(q);
+    });
+  }, [catalogSearch, furnitureCat]);
+
+  const filteredTiles = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return TILE_CHOICES.filter((t) => {
+      if (tileCat !== 'all' && TILE_CATEGORY_MAP[t.id] !== tileCat) return false;
+      if (!q) return true;
+      return t.label.toLowerCase().includes(q) || t.id.toLowerCase().includes(q);
+    });
+  }, [catalogSearch, tileCat]);
 
   const isTileTool = mode === 'brush' || mode === 'rect_fill' || mode === 'wall_box';
   const zoomLabel = `${Math.round(ZOOM_STEPS[zoomIndex] * 100)}%`;
+  const activeSnapOption = SNAP_OPTIONS.find((o) => o.px === snapPx) ?? SNAP_OPTIONS[0];
+  const cursorClass = preview25D
+    ? 'cursor-grab active:cursor-grabbing'
+    : mode === 'delete'
+    ? 'cursor-not-allowed'
+    : mode === 'brush' || mode === 'rect_fill' || mode === 'wall_box' || mode === 'place_furniture' || mode === 'spawn' || mode === 'zone'
+    ? 'cursor-crosshair'
+    : 'cursor-default';
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-[#0b101b] text-slate-100 select-none">
-      {/* Top Studio Toolbar */}
-      <header className="h-13 shrink-0 bg-[#101829] border-b border-[#243247] px-3 flex items-center justify-between gap-2 overflow-x-auto">
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center gap-2 pr-2 border-r border-[#243247]">
-            <span className="w-2 h-2 rounded-full bg-amber-400" />
-            <span className="font-pixel text-xs font-bold text-amber-300 tracking-wide">
-              MAP EDITOR STUDIO
-            </span>
-            {dirty && (
-              <span className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200">
-                UNSAVED
-              </span>
-            )}
-          </div>
+    <div
+      data-lighting={lighting}
+      className="fixed inset-0 z-50 overflow-hidden bg-[#0a0f1d] text-slate-100 select-none font-sans"
+    >
+      {/* Full-Bleed 100% Interactive Canvas */}
+      <div
+        ref={containerRef}
+        className={`absolute inset-0 ${cursorClass}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
+        onDragOver={handleDragOver}
+        onDrop={handleDrop}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <canvas ref={canvasRef} className="block w-full h-full" />
 
-          {/* Map Size Controls */}
-          <div className="flex items-center gap-1 bg-[#0b101b] border border-[#243247] rounded px-1.5 py-1">
-            <input
-              type="number"
-              min={MIN_MAP_WIDTH}
-              max={MAX_MAP_WIDTH}
-              value={widthInput}
-              onChange={(e) => setWidthInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleResize();
-              }}
-              className="w-11 bg-[#131c2c] border border-slate-700 rounded px-1 py-0.5 text-[11px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
-              title={`Width (${MIN_MAP_WIDTH}-${MAX_MAP_WIDTH})`}
-            />
-            <span className="text-[10px] text-slate-400">×</span>
-            <input
-              type="number"
-              min={MIN_MAP_HEIGHT}
-              max={MAX_MAP_HEIGHT}
-              value={heightInput}
-              onChange={(e) => setHeightInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleResize();
-              }}
-              className="w-11 bg-[#131c2c] border border-slate-700 rounded px-1 py-0.5 text-[11px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
-              title={`Height (${MIN_MAP_HEIGHT}-${MAX_MAP_HEIGHT})`}
-            />
-            <button
-              type="button"
-              onClick={handleResize}
-              className="px-2 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-[10px] font-pixel text-white cursor-pointer"
-            >
-              RESIZE
-            </button>
-          </div>
-
+        {/* On-Canvas Floating Mini Action Bar above selected item(s) */}
+        <div
+          ref={floatingBarRef}
+          style={{ display: 'none' }}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute top-0 left-0 z-20 items-center gap-1 rounded-xl hud-glass-strong px-1.5 py-1 shadow-2xl border border-white/15"
+        >
+          <span className="px-2 text-[11px] font-semibold text-slate-200 max-w-[120px] truncate">
+            {selectedItems.length === 1
+              ? FURNITURE_SPECS[selectedItems[0].type].label
+              : `${selectedItems.length} selected`}
+          </span>
+          <div className="w-px h-4 bg-white/15" />
           <button
             type="button"
-            onClick={handleEmptyRoom}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer"
-            title="Start from a blank room shell"
+            onClick={() => handleRotateAction()}
+            title="Rotate (R)"
+            className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-white/10 transition cursor-pointer"
           >
-            EMPTY ROOM
+            Rotate
           </button>
           <button
             type="button"
-            onClick={handleBuildSideBySide}
-            className="px-2 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/50 text-[10px] font-pixel text-emerald-200 cursor-pointer"
-            title={
-              isSideBySide
-                ? 'Keep Old Office on left and start a fresh New Map wing on right'
-                : 'Keep Old Office on left (spawn there) and place your New Map beside it on right'
-            }
+            onClick={handleDuplicateSelected}
+            title="Clone (⌘D)"
+            className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-white/10 transition cursor-pointer"
           >
-            {isSideBySide ? 'NEW SIDE WING' : 'OLD + NEW SIDE'}
+            Clone
           </button>
           <button
             type="button"
-            onClick={handleClearObjects}
-            disabled={draft.furniture.length === 0}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-200 hover:text-red-200 cursor-pointer disabled:opacity-35"
-            title="Remove all placed objects (keep floor & walls)"
+            onClick={handleAlignSelectedToTile}
+            title="Align to Tile Grid"
+            className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-white/10 transition cursor-pointer"
           >
-            CLEAR OBJECTS
+            Align
           </button>
-          {canResetDefault && (
-            <button
-              type="button"
-              onClick={handleResetDefault}
-              disabled={saving}
-              className="px-2 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[10px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40"
-              title="Owner only: Reset live office to default template"
-            >
-              RESET DEFAULT
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleDeleteSelected}
+            title="Delete (Del)"
+            className="h-7 px-2 rounded-lg text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 transition cursor-pointer"
+          >
+            Delete
+          </button>
         </div>
+      </div>
 
-        {/* Center Undo/Redo, Snap, Grid, View, Zoom */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={undoStack.length === 0}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35"
-            title="Undo (Ctrl+Z)"
-          >
-            ↶ UNDO
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={redoStack.length === 0}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[10px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35"
-            title="Redo (Ctrl+Y)"
-          >
-            ↷ REDO
-          </button>
-
-          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5">
-            <span className="px-1 text-[8px] font-pixel text-slate-500">SNAP</span>
-            {SNAP_OPTIONS.map((opt) => (
-              <button
-                key={opt.px}
-                type="button"
-                onClick={() => {
-                  snapPxRef.current = opt.px;
-                  setSnapPx(opt.px);
-                }}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-pixel cursor-pointer ${
-                  snapPx === opt.px
-                    ? opt.px === 32
-                      ? 'bg-amber-400 text-slate-950 font-bold'
-                      : 'bg-sky-500 text-slate-950 font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-                title={opt.title}
-              >
-                {opt.label}
-              </button>
-            ))}
+      {/* Top-Left Floating Glass Pill: Studio Badge + 2F/1F Switcher + Undo/Redo */}
+      <div className="fixed top-4 left-4 z-30 flex items-center gap-2 pointer-events-none">
+        <div className="pointer-events-auto hud-glass-strong rounded-xl p-1.5 shadow-2xl border border-white/12 flex items-center gap-2">
+          <div className="flex items-center gap-2 pl-2 pr-2.5 border-r border-white/10">
+            <div className="w-8 h-8 rounded-xl bg-[var(--hud-accent-soft)] border border-[var(--hud-border-strong)] flex items-center justify-center text-[var(--hud-accent)]">
+              <IconEdit className="w-4 h-4" />
+            </div>
+            <div className="flex flex-col leading-none">
+              <span className="font-pixel text-[11px] font-bold text-[var(--hud-accent)] tracking-wide">
+                MAP STUDIO
+              </span>
+              {dirty ? (
+                <span className="text-[10px] font-semibold text-amber-300 mt-0.5">
+                  Unsaved
+                </span>
+              ) : (
+                <span className="text-[10px] text-slate-400 mt-0.5">Synced</span>
+              )}
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowGrid((g) => !g)}
-            className={`px-2 py-1 rounded border text-[10px] font-pixel cursor-pointer ${
-              showGrid
-                ? 'bg-slate-700 border-slate-500 text-white'
-                : 'bg-[#131c2c] border-[#243247] text-slate-400'
-            }`}
-          >
-            GRID
-          </button>
+          {/* 2F / 1F Floor Switcher */}
+          <div className="flex items-center bg-black/30 rounded-xl p-0.5 border border-white/10">
+            <button
+              type="button"
+              onClick={() => switchFloor(1)}
+              className={`h-9 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                activeFloor === 1
+                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              2F Main
+            </button>
+            <button
+              type="button"
+              onClick={() => switchFloor(0)}
+              className={`h-9 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                activeFloor === 0
+                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              1F Atrium
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setPreview25D((v) => !v)}
-            className={`px-2 py-1 rounded border text-[10px] font-pixel flex items-center gap-1 cursor-pointer ${
-              preview25D
-                ? 'bg-indigo-500 border-indigo-300 text-white font-bold'
-                : 'bg-[#131c2c] border-[#243247] text-slate-200 hover:bg-[#1e293b]'
-            }`}
-            title="Toggle 2D Editing / 2.5D Diorama Preview"
-          >
-            <IconCube className="w-3 h-3" />
-            {preview25D ? '2.5D' : '2D'}
-          </button>
+          {/* Undo / Redo */}
+          <div className="flex items-center gap-1 pl-1 border-l border-white/10">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title={`Undo (⌘Z) · ${undoStack.length} steps`}
+              className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              <IconTurnLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title={`Redo (⌘⇧Z) · ${redoStack.length} steps`}
+              className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              <IconTurnRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Top-Center Floating Tool Dock */}
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-none hidden xl:flex">
+        <div className="pointer-events-auto hud-glass-strong rounded-xl p-1.5 shadow-2xl border border-white/12 flex items-center gap-1">
+          {MODE_BUTTONS.map((btn) => {
+            const active = mode === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => handleSelectMode(btn.id)}
+                title={`${btn.label}${btn.keyHint ? ` (${btn.keyHint})` : ''}`}
+                className={`h-10 px-3 rounded-xl flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer ${
+                  active
+                    ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] font-semibold shadow-sm'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <ToolIcon mode={btn.id} />
+                <span>{btn.label}</span>
+                {btn.keyHint && (
+                  <kbd
+                    className={`text-[10px] px-1 py-0.5 rounded leading-none font-mono ${
+                      active
+                        ? 'bg-black/20 text-[var(--hud-accent-ink)]'
+                        : 'bg-white/10 text-slate-400'
+                    }`}
+                  >
+                    {btn.keyHint}
+                  </kbd>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Compact Tool Dock for narrower screens (< xl) */}
+      <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex xl:hidden max-w-[calc(100vw-2rem)]">
+        <div className="pointer-events-auto hud-glass-strong rounded-xl p-1.5 shadow-2xl border border-white/12 flex items-center gap-1 overflow-x-auto">
+          {MODE_BUTTONS.map((btn) => {
+            const active = mode === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => handleSelectMode(btn.id)}
+                title={`${btn.label}${btn.keyHint ? ` (${btn.keyHint})` : ''}`}
+                className={`h-9 px-2.5 rounded-xl flex items-center gap-1 text-[12px] font-medium transition cursor-pointer shrink-0 ${
+                  active
+                    ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] font-semibold shadow-sm'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <ToolIcon mode={btn.id} />
+                <span>{btn.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Top-Right Floating Action Pill */}
+      <div className="fixed top-4 right-4 z-30 flex items-center gap-2 pointer-events-none">
+        <div className="pointer-events-auto hud-glass-strong rounded-xl p-1.5 shadow-2xl border border-white/12 flex items-center gap-1.5">
+          {/* 2D / 2.5D Preview Toggle */}
+          <div className="flex items-center bg-black/30 rounded-xl p-0.5 border border-white/10">
+            <button
+              type="button"
+              onClick={() => setPreview25D(false)}
+              className={`h-9 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                !preview25D
+                  ? 'bg-white/15 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              2D
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreview25D(true)}
+              className={`h-9 px-2.5 rounded-lg text-[12px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                preview25D
+                  ? 'bg-[var(--hud-accent-soft)] text-[var(--hud-accent)] border border-[var(--hud-border-strong)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <IconCube className="w-3.5 h-3.5" />
+              2.5D
+            </button>
+          </div>
 
           {preview25D && (
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center gap-0.5 pr-1 border-r border-white/10">
               <button
                 type="button"
                 onClick={() => rotateCamera(cameraRef.current, -1)}
-                className="p-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-slate-200 cursor-pointer"
-                title="Rotate 2.5D view left"
+                title="Rotate camera left"
+                className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-white/10 transition cursor-pointer"
               >
-                <IconTurnLeft className="w-3 h-3" />
+                <IconTurnLeft className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => rotateCamera(cameraRef.current, 1)}
-                className="p-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-slate-200 cursor-pointer"
-                title="Rotate 2.5D view right"
+                title="Rotate camera right"
+                className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-white/10 transition cursor-pointer"
               >
-                <IconTurnRight className="w-3 h-3" />
+                <IconTurnRight className="w-4 h-4" />
               </button>
             </div>
           )}
 
-          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5">
-            <button
-              type="button"
-              onClick={() => handleZoomStep(-1)}
-              className="px-1.5 py-0.5 rounded hover:bg-[#1e293b] text-xs font-mono text-slate-200 cursor-pointer"
-              title="Zoom out"
-            >
-              -
-            </button>
-            <span className="text-[10px] font-mono text-slate-300 w-9 text-center">
-              {zoomLabel}
-            </span>
-            <button
-              type="button"
-              onClick={() => handleZoomStep(1)}
-              className="px-1.5 py-0.5 rounded hover:bg-[#1e293b] text-xs font-mono text-slate-200 cursor-pointer"
-              title="Zoom in"
-            >
-              +
-            </button>
-            <button
-              type="button"
-              onClick={() => fitView()}
-              className="p-1 rounded hover:bg-[#1e293b] text-amber-300 cursor-pointer"
-              title="Fit whole map"
-            >
-              <IconFit className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-
-        {/* Right Cancel / Save & Publish */}
-        <div className="flex items-center gap-1.5 shrink-0 pl-2 border-l border-[#243247]">
+          {/* Grid & Snap directly outside */}
           <button
             type="button"
-            disabled={saving}
-            onClick={handleCancel}
-            className="px-3 py-1.5 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-slate-600 text-[11px] font-pixel text-slate-200 cursor-pointer disabled:opacity-40"
+            onClick={() => setShowGrid((g) => !g)}
+            title="Toggle Grid"
+            className={`h-9 px-2.5 rounded-xl flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer ${
+              showGrid
+                ? 'bg-white/12 text-white'
+                : 'text-slate-400 hover:bg-white/10 hover:text-white'
+            }`}
           >
-            CANCEL
+            <IconGrid className="w-4 h-4" />
           </button>
+
+          <button
+            type="button"
+            onClick={handleCycleSnap}
+            title={activeSnapOption.title}
+            className="h-9 px-2.5 rounded-xl text-[11px] font-mono font-semibold text-slate-200 bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer whitespace-nowrap"
+          >
+            {activeSnapOption.label}
+          </button>
+
+          {/* Map Settings Popover */}
+          <Popover.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className="h-9 px-3 rounded-xl flex items-center gap-1 text-[12px] font-semibold text-slate-200 bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer"
+              >
+                Map
+                <IconChevronDown className="w-3.5 h-3.5 opacity-75" />
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                sideOffset={10}
+                align="end"
+                className="z-[60] w-72 hud-glass-strong rounded-xl p-4 shadow-2xl border border-white/15 text-slate-100 space-y-4"
+              >
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                    Map Size (2F & 1F)
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1">
+                      <span className="sr-only">Width</span>
+                      <input
+                        type="number"
+                        min={MIN_MAP_WIDTH}
+                        max={MAX_MAP_WIDTH}
+                        value={widthInput}
+                        onChange={(e) => setWidthInput(e.target.value)}
+                        className="w-full h-9 rounded-xl bg-black/40 border border-white/15 px-2.5 text-[13px] font-mono text-white focus:outline-none focus:border-[var(--hud-accent)]"
+                      />
+                    </label>
+                    <span className="text-slate-400 text-xs">×</span>
+                    <label className="flex-1">
+                      <span className="sr-only">Height</span>
+                      <input
+                        type="number"
+                        min={MIN_MAP_HEIGHT}
+                        max={MAX_MAP_HEIGHT}
+                        value={heightInput}
+                        onChange={(e) => setHeightInput(e.target.value)}
+                        className="w-full h-9 rounded-xl bg-black/40 border border-white/15 px-2.5 text-[13px] font-mono text-white focus:outline-none focus:border-[var(--hud-accent)]"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleResize}
+                      className="h-9 px-3 rounded-xl bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] text-[12px] font-semibold hover:brightness-110 transition cursor-pointer"
+                    >
+                      Resize
+                    </button>
+                  </div>
+                </div>
+
+                <div className="h-px bg-white/10" />
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Floor Actions ({activeFloor === 1 ? '2F Main' : '1F Atrium'})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearFloorObjects}
+                    className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-slate-200 bg-white/5 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    Clear Floor Objects & Zones
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleEmptyRoom}
+                    className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-slate-200 bg-white/5 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    Replace with Empty Room Shell
+                  </button>
+                  {isSideBySide && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveLeftOldOffice}
+                      className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 transition cursor-pointer"
+                    >
+                      Remove Left Old Office
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleBuildSideBySide}
+                    className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-400/20 transition cursor-pointer"
+                  >
+                    {isSideBySide ? 'Reset Right New Wing' : 'Build Old + New Side-by-Side'}
+                  </button>
+                  {canResetDefault && (
+                    <button
+                      type="button"
+                      onClick={() => void handleResetDefault()}
+                      className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/20 transition cursor-pointer"
+                    >
+                      Reset Live Office to Default…
+                    </button>
+                  )}
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+
+          <div className="w-px h-6 bg-white/10 mx-0.5" />
+
+          <button
+            type="button"
+            onClick={handleCancel}
+            disabled={saving}
+            className="h-9 px-3 rounded-xl text-[12px] font-semibold text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+          >
+            Cancel
+          </button>
+
           {!isSideBySide && (
             <button
               type="button"
+              onClick={() => void handleSave('auto')}
               disabled={saving}
-              onClick={() => void handleSave('override')}
-              title="Override the old map completely with only this draft"
-              className="px-2.5 py-1.5 rounded bg-[#131c2c] hover:bg-red-950/60 border border-slate-600 hover:border-red-500/60 text-[10px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40"
+              title="Publish beside Old Office"
+              className="h-9 px-3 rounded-xl text-[12px] font-semibold text-sky-200 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 transition cursor-pointer whitespace-nowrap"
             >
-              REPLACE
+              Beside Old
             </button>
           )}
+
           <button
             type="button"
+            onClick={() => void handleSave('override')}
             disabled={saving}
-            onClick={() => void handleSave('auto')}
-            title={
-              isSideBySide
-                ? 'Publish side-by-side map (Old Office on left + New Map on right)'
-                : 'Keep Old Office on left (everyone spawns there) and publish this New Map on the right'
-            }
-            className="px-3.5 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-pixel font-bold text-[11px] shadow cursor-pointer disabled:opacity-50"
+            className="h-9 px-4 rounded-xl text-[12px] font-bold bg-emerald-400 text-emerald-950 hover:bg-emerald-300 disabled:opacity-50 shadow-sm transition cursor-pointer whitespace-nowrap"
           >
-            {saving
-              ? 'PUBLISHING...'
-              : isSideBySide
-              ? 'SAVE & PUBLISH'
-              : 'PUBLISH BESIDE OLD MAP'}
+            {saving ? 'Saving…' : isSideBySide ? 'Publish' : 'Replace & Publish'}
           </button>
         </div>
-      </header>
+      </div>
 
-      {/* Main Studio Body */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left Tool & Catalog Sidebar */}
-        <aside className="w-80 shrink-0 bg-[#101829] border-r border-[#243247] flex flex-col min-h-0">
-          {/* Tool Buttons */}
-          <div className="p-3 border-b border-[#243247]">
-            <div className="text-[10px] font-pixel text-slate-400 mb-1.5">TOOLS</div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {MODE_BUTTONS.map((btn) => {
-                const active = mode === btn.id;
+      {/* Left Collapsible Floating Glass Catalog Drawer */}
+      {catalogOpen ? (
+        <aside className="fixed left-4 top-[76px] bottom-[72px] w-[320px] z-20 hud-glass-strong rounded-xl shadow-2xl border border-white/12 flex flex-col overflow-hidden">
+          {/* Header: Tabs + Collapse */}
+          <div className="p-3 pb-2.5 border-b border-white/10 space-y-2.5 shrink-0">
+            <div className="flex items-center gap-1.5">
+              <div className="flex-1 flex items-center bg-black/35 rounded-xl p-0.5 border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setCatalogTab('furniture')}
+                  className={`flex-1 h-9 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                    catalogTab === 'furniture'
+                      ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] shadow-sm'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Furniture ({FURNITURE_CHOICES.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatalogTab('tiles')}
+                  className={`flex-1 h-9 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                    catalogTab === 'tiles'
+                      ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] shadow-sm'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Tiles ({TILE_CHOICES.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatalogOpen(false)}
+                title="Collapse Catalog"
+                className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Search Input */}
+            <div className="relative">
+              <IconSearch className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                placeholder={catalogTab === 'furniture' ? 'Search furniture…' : 'Search tiles…'}
+                className="w-full h-9 rounded-xl bg-black/35 border border-white/10 pl-8 pr-8 text-[12px] text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent)]"
+              />
+              {catalogSearch && (
+                <button
+                  type="button"
+                  onClick={() => setCatalogSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <IconClose className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Category Filter Chips */}
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              {(catalogTab === 'furniture' ? FURNITURE_CAT_TABS : TILE_CAT_TABS).map((tab) => {
+                const active =
+                  catalogTab === 'furniture'
+                    ? furnitureCat === tab.id
+                    : tileCat === tab.id;
                 return (
                   <button
-                    key={btn.id}
+                    key={tab.id}
                     type="button"
                     onClick={() => {
-                      setMode(btn.id);
-                      if (btn.id === 'brush' || btn.id === 'rect_fill' || btn.id === 'wall_box') {
-                        setCatalogTab('tiles');
-                        if (
-                          btn.id === 'wall_box' &&
-                          !activeTile.startsWith('wall_') &&
-                          !activeTile.startsWith('divider_') &&
-                          !activeTile.startsWith('glass_wall') &&
-                          activeTile !== 'window' &&
-                          activeTile !== 'window_side'
-                        ) {
-                          setActiveTile('wall_top');
-                        }
+                      if (catalogTab === 'furniture') {
+                        setFurnitureCat(tab.id as FurnitureCategory);
+                      } else {
+                        setTileCat(tab.id as TileCategory);
                       }
                     }}
-                    className={`py-1.5 px-1 rounded border flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition cursor-pointer shrink-0 ${
                       active
-                        ? btn.id === 'delete'
-                          ? 'bg-red-500 border-red-300 text-white font-bold'
-                          : btn.id === 'spawn'
-                          ? 'bg-emerald-500 border-emerald-300 text-slate-950 font-bold'
-                          : 'bg-[#f5c84c] border-amber-200 text-[#1a1405] font-bold'
-                        : 'bg-[#0b101b] border-[#243247] text-slate-200 hover:bg-[#162033]'
+                        ? 'bg-white/15 text-white border border-white/20'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent'
                     }`}
                   >
-                    <span className="font-pixel text-[9px] leading-tight">{btn.label}</span>
-                    {btn.keyHint && (
-                      <span
-                        className={`text-[8px] font-mono ${
-                          active ? 'opacity-80' : 'text-slate-500'
-                        }`}
-                      >
-                        {btn.keyHint}
-                      </span>
-                    )}
+                    {tab.label}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Context Inspector */}
-          <div className="p-3 border-b border-[#243247] bg-[#0d1422] space-y-2">
-            {mode === 'select' && selectedItems.length > 1 ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-pixel text-sky-300">
-                    {selectedItems.length} OBJECTS SELECTED
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelection([])}
-                    className="text-[9px] font-pixel text-slate-400 hover:text-white cursor-pointer"
-                  >
-                    CLEAR SELECTION
-                  </button>
-                </div>
-                <div className="text-[10px] text-slate-400">
-                  Drag any selected item to move all • Del to delete
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleRotateAction()}
-                    className="py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[10px] font-pixel text-amber-200 cursor-pointer"
-                  >
-                    ROTATE [R]
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDuplicateSelected}
-                    className="py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-[10px] font-pixel text-sky-200 cursor-pointer"
-                  >
-                    CLONE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeleteSelected}
-                    className="py-1 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[10px] font-pixel text-red-200 cursor-pointer"
-                  >
-                    DELETE
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAlignSelectedToTile}
-                  className="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9px] font-pixel text-amber-200 cursor-pointer"
-                >
-                  ALIGN TO TILE GRID
-                </button>
+          {/* Contextual Strip: Furniture Placement / Zone Creator / 1F Hint */}
+          {mode === 'place_furniture' && (
+            <div className="p-3 border-b border-white/10 bg-white/[0.03] flex items-center gap-3 shrink-0">
+              <div className="w-12 h-12 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center shrink-0">
+                <img
+                  src={placePreviewThumb}
+                  alt={FURNITURE_SPECS[activeFurniture].label}
+                  className="max-w-10 max-h-10"
+                  style={{ imageRendering: 'pixelated' }}
+                />
               </div>
-            ) : mode === 'select' && selectedItem ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-12 h-9 rounded bg-[#131c2c] border border-sky-400/50 flex items-center justify-center shrink-0">
-                    <img
-                      src={getFurnitureThumbUrl(
-                        selectedItem.type,
-                        selectedItem.dir ?? (selectedItem.type === 'chair' ? 'up' : 'down')
-                      )}
-                      alt=""
-                      className="max-w-full max-h-full"
-                      style={{ imageRendering: 'pixelated' }}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-pixel text-sky-300 truncate">
-                      {FURNITURE_SPECS[selectedItem.type].label}
-                    </div>
-                    <div className="text-[10px] font-mono text-slate-400">
-                      ({selectedItem.x.toFixed(2)}, {selectedItem.y.toFixed(2)}) • {selectedItem.w}×
-                      {selectedItem.h} • {(selectedItem.dir ?? 'down').toUpperCase()}
-                    </div>
-                  </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12px] font-semibold text-white truncate">
+                  {FURNITURE_SPECS[activeFurniture].label}
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleRotateAction()}
-                    className="py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[10px] font-pixel text-amber-200 cursor-pointer"
-                  >
-                    ROTATE [R]
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDuplicateSelected}
-                    className="py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-[10px] font-pixel text-sky-200 cursor-pointer"
-                  >
-                    CLONE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeleteSelected}
-                    className="py-1 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[10px] font-pixel text-red-200 cursor-pointer"
-                  >
-                    DELETE
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAlignSelectedToTile}
-                  className="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9px] font-pixel text-amber-200 cursor-pointer"
-                >
-                  ALIGN TO TILE GRID
-                </button>
-              </div>
-            ) : mode === 'place_furniture' ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-12 h-9 rounded bg-[#131c2c] border border-amber-400/50 flex items-center justify-center shrink-0">
-                    <img
-                      src={placePreviewThumb}
-                      alt=""
-                      className="max-w-full max-h-full"
-                      style={{ imageRendering: 'pixelated' }}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-pixel text-amber-300 truncate">
-                      {FURNITURE_SPECS[activeFurniture].label}
-                    </div>
-                    <div className="text-[10px] text-slate-400">
-                      Click map to place • R to rotate
-                    </div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
+                <div className="flex items-center gap-1 mt-1.5">
                   {DIR_BUTTONS.map((d) => (
                     <button
                       key={d.dir}
                       type="button"
                       onClick={() => setPlaceDir(d.dir)}
-                      className={`py-1 rounded text-[10px] font-pixel border cursor-pointer ${
+                      className={`h-6 w-6 rounded-md text-[10px] font-bold transition cursor-pointer ${
                         placeDir === d.dir
-                          ? 'bg-amber-400 border-amber-200 text-slate-950 font-bold'
-                          : 'bg-[#131c2c] border-[#243247] text-slate-300 hover:bg-[#1e293b]'
+                          ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)]'
+                          : 'bg-white/10 text-slate-300 hover:bg-white/20'
                       }`}
                     >
                       {d.label}
                     </button>
                   ))}
+                  <span className="text-[10px] text-slate-400 ml-1">R rotate</span>
                 </div>
               </div>
-            ) : isTileTool ? (
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded bg-[#131c2c] border border-amber-400/50 flex items-center justify-center shrink-0 overflow-hidden">
-                  <img
-                    src={tileThumbs[activeTile]}
-                    alt=""
-                    className="w-8 h-8"
-                    style={{ imageRendering: 'pixelated' }}
-                  />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-[11px] font-pixel text-amber-300 truncate">
-                      {TILE_CHOICES.find((t) => t.id === activeTile)?.label ?? activeTile}
-                    </div>
-                    {rotateTileOrientation(activeTile) && (
-                      <button
-                        type="button"
-                        onClick={() => handleRotateAction()}
-                        className="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[9px] font-pixel text-amber-200 cursor-pointer shrink-0"
-                      >
-                        ROTATE [R]
-                      </button>
-                    )}
-                  </div>
-                  <div className="text-[10px] text-slate-400">
-                    {mode === 'brush'
-                      ? 'Click & drag to paint floor or walls.'
-                      : mode === 'rect_fill'
-                      ? 'Drag a rectangle to fill tiles.'
-                      : 'Drag a rectangle to draw room walls.'}
-                  </div>
-                </div>
-              </div>
-            ) : mode === 'zone' ? (
-              <div className="space-y-2">
-                <div className="text-[10px] font-pixel text-slate-300">
-                  NEW ZONE LABEL (click map to drop)
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    maxLength={20}
-                    value={zoneName}
-                    onChange={(e) => setZoneName(e.target.value)}
-                    placeholder="Zone label..."
-                    className="flex-1 bg-[#070b13] border border-[#243247] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-amber-400"
-                  />
-                  <RgbColorWheel
-                    value={zoneColor}
-                    onChange={setZoneColor}
-                    size="sm"
-                    label="Zone color"
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="text-[10px] text-slate-400 leading-relaxed">
-                {mode === 'spawn'
-                  ? 'Click any walkable floor tile to move the green SPAWN point.'
-                  : mode === 'rotate'
-                  ? 'Click any furniture, wall, window, or divider on the map to rotate it 90°.'
-                  : mode === 'delete'
-                  ? 'Click or drag across objects to erase them. Tip: Right-click any object in any tool to instant-delete!'
-                  : 'Drag a box on empty floor to multi-select for move/delete • Shift+click to add • Ctrl+A select all • Right-drag or Space+drag to pan.'}
-              </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* Catalog Tabs */}
-          <div className="flex border-b border-[#243247] bg-[#0d1422] shrink-0">
-            <button
-              type="button"
-              onClick={() => setCatalogTab('furniture')}
-              className={`flex-1 py-2 text-[10px] font-pixel cursor-pointer border-b-2 ${
-                catalogTab === 'furniture'
-                  ? 'border-amber-400 text-amber-300 bg-[#131c2c]'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              FURNITURE ({FURNITURE_CHOICES.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setCatalogTab('tiles')}
-              className={`flex-1 py-2 text-[10px] font-pixel cursor-pointer border-b-2 ${
-                catalogTab === 'tiles'
-                  ? 'border-amber-400 text-amber-300 bg-[#131c2c]'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              TILES ({TILE_CHOICES.length})
-            </button>
-          </div>
+          {mode === 'zone' && (
+            <div className="p-3 border-b border-white/10 bg-white/[0.03] space-y-2.5 shrink-0">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                Zone Label ({activeFloor === 1 ? '2F' : '1F'})
+              </div>
+              <input
+                type="text"
+                value={zoneName}
+                onChange={(e) => setZoneName(e.target.value)}
+                placeholder="e.g. ATRIUM CAFE"
+                maxLength={24}
+                className="w-full h-9 rounded-xl bg-black/40 border border-white/15 px-3 text-[12px] text-white uppercase tracking-wide focus:outline-none focus:border-[var(--hud-accent)]"
+              />
+              <RgbColorWheel value={zoneColor} onChange={setZoneColor} />
+              <div className="text-[10px] text-slate-400">
+                Click map to place · Right-click label to delete
+              </div>
+            </div>
+          )}
 
-          {/* Catalog Grid */}
-          <div className="flex-1 overflow-y-auto p-2.5">
+          {activeFloor === 0 && catalogTab === 'tiles' && (
+            <div className="mx-3 mt-2.5 px-2.5 py-2 rounded-xl bg-sky-500/12 border border-sky-400/25 text-[11px] text-sky-200 leading-snug shrink-0">
+              Editing <b>1F Atrium</b>. Dashed cyan outline shows the open <b>2F skylight</b> above.
+            </div>
+          )}
+
+          {/* 2-Column Catalog Grid */}
+          <div className="flex-1 overflow-y-auto p-3">
             {catalogTab === 'furniture' ? (
-              <div className="grid grid-cols-3 gap-1.5">
-                {FURNITURE_CHOICES.map((ft) => {
-                  const selected = mode === 'place_furniture' && activeFurniture === ft;
-                  const defaultDir: Direction = ft === 'chair' ? 'up' : 'down';
-                  return (
-                    <button
-                      key={ft}
-                      type="button"
-                      draggable
-                      onDragStart={(e) => {
-                        const payload: CatalogDragPayload = {
-                          kind: 'furniture',
-                          furniture: ft,
-                          dir: selected ? placeDir : defaultDir,
-                        };
-                        setCatalogDrag(payload);
-                        setPreview25D(false);
-                        e.dataTransfer.setData('application/x-vo-catalog', JSON.stringify(payload));
-                        e.dataTransfer.effectAllowed = 'copy';
-                      }}
-                      onDragEnd={() => setCatalogDrag(null)}
-                      onClick={() => {
-                        setActiveFurniture(ft);
-                        setPlaceDir(defaultDir);
-                        setMode('place_furniture');
-                        setPreview25D(false);
-                      }}
-                      className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
-                        selected
-                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                          : 'bg-[#0b101b] border-[#243247] hover:border-slate-500 text-slate-300'
-                      }`}
-                      title={`${FURNITURE_SPECS[ft].label} — click to place or drag onto map`}
-                    >
-                      <div className="w-full h-10 flex items-center justify-center">
-                        <img
-                          src={furnitureThumbs[ft]}
-                          alt={FURNITURE_SPECS[ft].label}
-                          draggable={false}
-                          className="max-w-full max-h-full pointer-events-none"
-                          style={{ imageRendering: 'pixelated' }}
-                        />
-                      </div>
-                      <span className="text-[9px] leading-tight text-center truncate w-full">
-                        {FURNITURE_SPECS[ft].label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-1.5">
-                {TILE_CHOICES.map((t) => {
+              filteredFurniture.length > 0 ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {filteredFurniture.map((ft) => {
+                    const spec = FURNITURE_SPECS[ft];
+                    const selected = mode === 'place_furniture' && activeFurniture === ft;
+                    return (
+                      <button
+                        key={ft}
+                        type="button"
+                        draggable={!preview25D}
+                        onDragStart={(e) => {
+                          const payload: CatalogDragPayload = {
+                            kind: 'furniture',
+                            furniture: ft,
+                            dir: ft === 'chair' ? 'up' : 'down',
+                          };
+                          setCatalogDrag(payload);
+                          setActiveFurniture(ft);
+                          setPlaceDir(payload.dir);
+                          e.dataTransfer.setData('application/x-vo-catalog', JSON.stringify(payload));
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        onDragEnd={() => setCatalogDrag(null)}
+                        onClick={() => {
+                          setActiveFurniture(ft);
+                          setPlaceDir(ft === 'chair' ? 'up' : 'down');
+                          setMode('place_furniture');
+                          soundEngine.playSfx('uiClick');
+                        }}
+                        className={`p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--hud-accent-soft)] border-[var(--hud-accent)] text-white shadow-sm'
+                            : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.09] hover:border-white/20 text-slate-200'
+                        }`}
+                      >
+                        <div className="w-12 h-12 rounded-lg bg-black/35 flex items-center justify-center">
+                          <img
+                            src={furnitureThumbs[ft]}
+                            alt={spec.label}
+                            className="max-w-11 max-h-11 pointer-events-none"
+                            style={{ imageRendering: 'pixelated' }}
+                          />
+                        </div>
+                        <span className="text-[11px] font-medium leading-tight text-center line-clamp-1 w-full">
+                          {spec.label}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {spec.w}×{spec.h}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-12 text-center text-[12px] text-slate-400">
+                  No furniture matches “{catalogSearch}”
+                </div>
+              )
+            ) : filteredTiles.length > 0 ? (
+              <div className="grid grid-cols-2 gap-2">
+                {filteredTiles.map((t) => {
                   const selected = isTileTool && activeTile === t.id;
                   return (
                     <button
                       key={t.id}
                       type="button"
-                      draggable
+                      draggable={!preview25D}
                       onDragStart={(e) => {
                         const payload: CatalogDragPayload = { kind: 'tile', tile: t.id };
                         setCatalogDrag(payload);
-                        setPreview25D(false);
+                        setActiveTile(t.id);
                         e.dataTransfer.setData('application/x-vo-catalog', JSON.stringify(payload));
                         e.dataTransfer.effectAllowed = 'copy';
                       }}
@@ -2200,143 +2611,318 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                       onClick={() => {
                         setActiveTile(t.id);
                         if (!isTileTool) setMode('brush');
-                        setPreview25D(false);
+                        soundEngine.playSfx('uiClick');
                       }}
-                      className={`p-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
+                      className={`p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition cursor-pointer ${
                         selected
-                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                          : 'bg-[#0b101b] border-[#243247] hover:border-slate-500 text-slate-300'
+                          ? 'bg-[var(--hud-accent-soft)] border-[var(--hud-accent)] text-white shadow-sm'
+                          : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.09] hover:border-white/20 text-slate-200'
                       }`}
-                      title={`${t.label} — click to paint or drag onto map`}
                     >
-                      <div className="w-10 h-10 rounded overflow-hidden border border-slate-700/70">
+                      <div className="w-12 h-12 rounded-lg bg-black/35 flex items-center justify-center overflow-hidden">
                         <img
                           src={tileThumbs[t.id]}
                           alt={t.label}
-                          draggable={false}
-                          className="w-full h-full pointer-events-none"
+                          className="w-11 h-11 pointer-events-none"
                           style={{ imageRendering: 'pixelated' }}
                         />
                       </div>
-                      <span className="text-[9px] leading-tight text-center truncate w-full">
+                      <span className="text-[11px] font-medium leading-tight text-center line-clamp-1 w-full">
                         {t.label}
                       </span>
                     </button>
                   );
                 })}
               </div>
+            ) : (
+              <div className="py-12 text-center text-[12px] text-slate-400">
+                No tiles match “{catalogSearch}”
+              </div>
             )}
           </div>
         </aside>
-
-        {/* Interactive Full-Height Canvas Viewport */}
-        <div
-          ref={containerRef}
-          className={`flex-1 relative min-w-0 min-h-0 overflow-hidden bg-[#070b13] ${
-            preview25D
-              ? 'cursor-grab active:cursor-grabbing'
-              : mode === 'brush' || mode === 'rect_fill' || mode === 'wall_box' || mode === 'place_furniture'
-              ? 'cursor-crosshair'
-              : mode === 'select'
-              ? 'cursor-default'
-              : 'cursor-pointer'
-          }`}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          onWheel={handleWheel}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
-          onContextMenu={(e) => e.preventDefault()}
+      ) : (
+        <button
+          type="button"
+          onClick={() => setCatalogOpen(true)}
+          className="fixed left-4 top-[76px] z-20 h-11 px-4 rounded-xl hud-glass-strong shadow-2xl border border-white/12 flex items-center gap-2 text-[13px] font-semibold text-white hover:bg-white/10 transition cursor-pointer"
         >
-          <canvas ref={canvasRef} className="w-full h-full block" />
+          <IconGrid className="w-4 h-4 text-[var(--hud-accent)]" />
+          Catalog
+        </button>
+      )}
 
-          {/* Floating On-Canvas Quick-Action Bar */}
-          <div
-            ref={floatingBarRef}
-            style={{ display: 'none' }}
-            onPointerDown={(e) => e.stopPropagation()}
-            className="absolute top-0 left-0 z-20 flex items-center gap-1 bg-[#101829]/95 border border-sky-400/70 rounded-md px-1.5 py-1 shadow-xl"
-          >
-            {selectedIds.length > 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/50 font-pixel text-[9px] text-sky-200 leading-none">
-                {selectedIds.length}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => handleRotateAction()}
-              title="Rotate (R)"
-              className="w-6 h-6 rounded bg-amber-500/20 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 text-xs flex items-center justify-center cursor-pointer"
-            >
-              ↻
-            </button>
-            <button
-              type="button"
-              onClick={handleDuplicateSelected}
-              title="Clone (Ctrl+D)"
-              className="w-6 h-6 rounded bg-sky-500/20 hover:bg-sky-500/40 border border-sky-400/50 text-sky-200 text-xs flex items-center justify-center cursor-pointer"
-            >
-              ⧉
-            </button>
-            <button
-              type="button"
-              onClick={handleDeleteSelected}
-              title="Delete (Del)"
-              className="w-6 h-6 rounded bg-red-500/25 hover:bg-red-500/50 border border-red-400/60 text-red-200 text-xs flex items-center justify-center cursor-pointer"
-            >
-              ✕
-            </button>
+      {/* Right Floating Contextual Inspector (appears only when 1+ objects selected) */}
+      {selectedItems.length > 0 && !preview25D && (
+        <aside className="fixed right-4 top-[76px] w-[260px] z-20 hud-glass-strong rounded-xl p-3.5 shadow-2xl border border-white/12 space-y-3">
+          {selectedItem ? (
+            <>
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center shrink-0">
+                  <img
+                    src={getFurnitureThumbUrl(
+                      selectedItem.type,
+                      selectedItem.dir ?? (selectedItem.type === 'chair' ? 'up' : 'down')
+                    )}
+                    alt={FURNITURE_SPECS[selectedItem.type].label}
+                    className="max-w-10 max-h-10"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-semibold text-white truncate">
+                    {FURNITURE_SPECS[selectedItem.type].label}
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-slate-400">
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-semibold">
+                      {activeFloor === 1 ? '2F' : '1F'}
+                    </span>
+                    <span>
+                      ({selectedItem.x.toFixed(selectedItem.x % 1 === 0 ? 0 : 1)},{' '}
+                      {selectedItem.y.toFixed(selectedItem.y % 1 === 0 ? 0 : 1)})
+                    </span>
+                    <span>
+                      · {selectedItem.w}×{selectedItem.h}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Facing
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {DIR_BUTTONS.map((d) => {
+                    const curDir = selectedItem.dir ?? (selectedItem.type === 'chair' ? 'up' : 'down');
+                    return (
+                      <button
+                        key={d.dir}
+                        type="button"
+                        onClick={() => handleSetSelectedDir(d.dir)}
+                        className={`h-8 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          curDir === d.dir
+                            ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)]'
+                            : 'bg-white/5 text-slate-300 hover:bg-white/15 border border-white/10'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleRotateAction()}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Rotate (R)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDuplicateSelected}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Clone (⌘D)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAlignSelectedToTile}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Align Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteSelected}
+                  className="h-9 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 text-[12px] font-medium text-rose-300 transition cursor-pointer"
+                >
+                  Delete
+                </button>
+              </div>
+
+              {selectedItem.type === 'signboard' && (() => {
+                const sb = normalizeSignboardConfig(selectedItem.meta?.signboard);
+                return (
+                  <div className="pt-2 border-t border-white/10 space-y-2">
+                    <div className="rounded-lg bg-black/35 border border-white/10 p-2.5 space-y-1">
+                      <div className="text-[11px] font-semibold text-white truncate">
+                        {sb.text || '(Empty signboard)'}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-400 capitalize">
+                        {sb.widthTiles}t × {sb.heightPx}px · {sb.boardStyle} · {sb.fontFamily} {sb.fontSize}px
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingSignboardId(selectedItem.id)}
+                      className="w-full h-9 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-emerald-950 font-pixel text-[10px] font-bold cursor-pointer transition"
+                    >
+                      CUSTOMIZE SIGNBOARD
+                    </button>
+                  </div>
+                );
+              })()}
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[13px] font-semibold text-white">
+                    {selectedItems.length} items selected
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    On {activeFloor === 1 ? '2F Main' : '1F Atrium'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelection([])}
+                  className="h-7 px-2 rounded-lg text-[11px] text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleDuplicateSelected}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Clone All
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAlignSelectedToTile}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Align All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRotateAction()}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Rotate All
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteSelected}
+                  className="h-9 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 text-[12px] font-medium text-rose-300 transition cursor-pointer"
+                >
+                  Delete All
+                </button>
+              </div>
+            </>
+          )}
+        </aside>
+      )}
+
+      {/* Status Toast Pill */}
+      {statusMsg && (
+        <div className="fixed top-[76px] left-1/2 -translate-x-1/2 z-40 pointer-events-none">
+          <div className="hud-glass-strong rounded-lg px-4 py-1.5 text-[12px] font-semibold text-white shadow-xl border border-white/15">
+            {statusMsg}
           </div>
+        </div>
+      )}
 
-          {preview25D && (
-            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-indigo-950/90 border border-indigo-400/60 font-pixel text-[10px] text-indigo-200 shadow-lg">
-              2.5D PREVIEW ONLY — Switch back to 2D to edit
-            </div>
-          )}
-
-          {statusMsg && (
-            <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded bg-[#101829]/95 border border-amber-400/60 font-pixel text-[11px] text-amber-200 shadow-xl">
-              {statusMsg}
-            </div>
-          )}
+      {/* Bottom-Left Telemetry Pill */}
+      <div className="fixed bottom-4 left-4 z-20 pointer-events-none">
+        <div className="hud-glass rounded-xl px-3.5 py-2 shadow-xl border border-white/10 flex items-center gap-3 text-[12px] font-mono text-slate-300">
+          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/20 text-sky-300 font-bold">
+            {activeFloor === 1 ? '2F' : '1F'}
+          </span>
+          <span>
+            ({cursorReadout.tx}, {cursorReadout.ty})
+          </span>
+          <span className="text-slate-500">·</span>
+          <span>
+            {draft.width}×{draft.height}
+          </span>
+          <span className="text-slate-500">·</span>
+          <span>{activeFloorView.furniture.length} obj</span>
+          <span className="hidden md:inline text-slate-500">·</span>
+          <span className="hidden md:inline text-slate-400 font-sans text-[11px]">
+            Space+Drag pan · Right-click erase · Alt flip snap
+          </span>
         </div>
       </div>
 
-      {/* Bottom Status Bar */}
-      <footer className="h-7 shrink-0 bg-[#0d1422] border-t border-[#243247] px-3 flex items-center justify-between text-[10px] font-mono text-slate-400">
-        <div className="flex items-center gap-3">
-          <span>
-            Tile ({cursorReadout.tx}, {cursorReadout.ty}) • ({cursorReadout.px}px, {cursorReadout.py}
-            px)
-          </span>
-          <span className="text-slate-600">|</span>
-          <span>
-            Map {draft.width}×{draft.height}
-          </span>
-          <span className="text-slate-600">|</span>
-          <span>{draft.furniture.length} objects</span>
-          <span className="text-slate-600">|</span>
-          <span>{draft.zones.length} zones</span>
-          <span className="text-slate-600">|</span>
-          <span className={snapPx === 32 ? 'text-amber-300' : 'text-sky-300'}>
-            Snap: {SNAP_OPTIONS.find((o) => o.px === snapPx)?.label ?? `${snapPx}px`}
-          </span>
-        </div>
-        <div className="hidden md:flex items-center gap-3 text-slate-500">
-          <span>V Select</span>
-          <span>B Brush</span>
-          <span>G Fill</span>
-          <span>S Free/Tile</span>
-          <span>Alt Hold Flip</span>
-          <span>Drag-Box Select</span>
-          <span>Ctrl+A All</span>
-          <span>Del Delete</span>
-          <span>Ctrl+Z/Y Undo/Redo</span>
-          <span>Ctrl+S Publish</span>
-        </div>
-      </footer>
+      {/* Bottom-Right Zoom Pill */}
+      <div className="fixed bottom-4 right-4 z-20 pointer-events-auto hud-glass-strong rounded-xl p-1 shadow-xl border border-white/12 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => handleZoomStep(-1)}
+          disabled={zoomIndex === 0}
+          title="Zoom out"
+          className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-200 hover:bg-white/10 disabled:opacity-35 transition cursor-pointer"
+        >
+          <IconMinus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => fitView()}
+          title="Click to fit map"
+          className="h-9 min-w-[56px] px-2 rounded-lg text-[12px] font-mono font-semibold text-white hover:bg-white/10 transition cursor-pointer"
+        >
+          {zoomLabel}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleZoomStep(1)}
+          disabled={zoomIndex === ZOOM_STEPS.length - 1}
+          title="Zoom in"
+          className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-200 hover:bg-white/10 disabled:opacity-35 transition cursor-pointer"
+        >
+          <IconPlus className="w-4 h-4" />
+        </button>
+        <div className="w-px h-5 bg-white/10 mx-0.5" />
+        <button
+          type="button"
+          onClick={() => fitView()}
+          title="Fit map to screen"
+          className="h-9 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-medium text-slate-200 hover:bg-white/10 transition cursor-pointer"
+        >
+          <IconFit className="w-3.5 h-3.5" />
+          Fit
+        </button>
+      </div>
+
+      {editingSignboardId && (() => {
+        const target = activeFloorView.furniture.find(
+          (f) => f.id === editingSignboardId && f.type === 'signboard'
+        );
+        if (!target) return null;
+        return (
+          <SignboardEditorModal
+            initialConfig={target.meta?.signboard}
+            onSave={(nextCfg: SignboardConfig) => {
+              const floor = activeFloorRef.current;
+              const nextLayout = applyFloorEdit(draftRef.current, floor, (view) => {
+                const nextView = cloneLayout(view);
+                const found = nextView.furniture.find((f) => f.id === target.id);
+                if (found) {
+                  const fp = getSignboardFootprint(nextCfg, found.dir);
+                  found.meta = { ...found.meta, signboard: nextCfg };
+                  found.w = fp.w;
+                  found.h = fp.h;
+                  found.x = Math.max(0, Math.min(nextView.width - fp.w, found.x));
+                  found.y = Math.max(0, Math.min(nextView.height - fp.h, found.y));
+                }
+                return nextView;
+              });
+              commitLayout(nextLayout);
+              soundEngine.playSfx('uiClick');
+              flashStatus('Updated signboard');
+            }}
+            onClose={() => setEditingSignboardId(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

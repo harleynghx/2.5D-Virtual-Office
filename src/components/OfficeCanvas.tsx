@@ -4,6 +4,7 @@ import { FURNITURE_SPECS, getRotatedFootprint } from '../data/defaultOffice';
 import {
   computeFitScale,
   fitCameraToOffice,
+  getCenteredCameraTarget,
   rotateCamera,
   screenDeltaToWorld,
   stepCamera,
@@ -13,6 +14,18 @@ import {
   type CameraState,
   type ViewMode,
 } from '../engine/camera';
+import {
+  angleToDirection,
+  getWeaponForSkin,
+  WEAPON_SPECS,
+  type ActiveProjectile,
+  type ActiveSlashEffect,
+} from '../engine/combat';
+import {
+  getFloorElevation,
+  getFloorFurniture,
+  getStairEntryTile,
+} from '../engine/lowerFloor';
 import {
   findAdjacentWalkableTile,
   findPath,
@@ -39,16 +52,20 @@ import {
   TILE_SIZE,
   type DeskAssignment,
   type DeskCustomization,
+  type FloorLevel,
   type FurnitureItem,
   type LightingMode,
   type OfficeLayout,
 } from '../types/office';
 import type {
+  AttackPayload,
   EmotePayload,
   PresenceState,
+  SoundboardPayload,
   VelocityPayload,
   WalkTargetPayload,
 } from '../types/realtime';
+import { MEME_SOUNDS, type MemeSoundId } from '../types/soundboard';
 import type { AdminToolMode, CatalogDragPayload } from './AdminLayoutPanel';
 import { MapControls } from './MapControls';
 
@@ -59,13 +76,17 @@ export interface OfficeCanvasHandle {
   rotateView: (steps: number) => void;
   toggleView: () => void;
   triggerLocalEmote: (emote: EmoteId) => void;
+  triggerLocalSoundboard: (soundId: MemeSoundId) => void;
+  applyRemoteSoundboard: (payload: SoundboardPayload) => void;
   showLocalSpeech: (text: string) => void;
   showRemoteSpeech: (userId: string, text: string) => void;
   applyRemoteWalk: (payload: WalkTargetPayload) => void;
   applyRemoteVel: (payload: VelocityPayload) => void;
   applyRemoteEmote: (payload: EmotePayload) => void;
+  applyRemoteAttack: (payload: AttackPayload) => void;
   standUpLocal: () => void;
   respawnLocal: () => void;
+  goToFloor: (floor: FloorLevel) => void;
 }
 
 interface OfficeCanvasProps {
@@ -85,11 +106,13 @@ interface OfficeCanvasProps {
   onViewModeChange: (nextMode: ViewMode) => void;
   onBroadcastWalk: (payload: WalkTargetPayload) => void;
   onBroadcastVel: (payload: VelocityPayload) => void;
+  onBroadcastAttack?: (payload: AttackPayload) => void;
   onSyncLocalState: (patch: Partial<PresenceState>) => void;
   onInteractFurniture: (item: FurnitureItem) => void;
   onChallengePlayer?: (player: PresenceState) => void;
   onStandFromChair: () => void;
   onLocalEmoteTriggered: (emote: EmoteId) => void;
+  inputSuspended?: boolean;
   adminEditMode: boolean;
   adminTool: AdminToolMode;
   selectedFurnitureId: string | null;
@@ -124,11 +147,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   onViewModeChange,
   onBroadcastWalk,
   onBroadcastVel,
+  onBroadcastAttack,
   onSyncLocalState,
   onInteractFurniture,
   onChallengePlayer,
   onStandFromChair,
   onLocalEmoteTriggered,
+  inputSuspended = false,
   adminEditMode,
   adminTool,
   selectedFurnitureId,
@@ -156,6 +181,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     floorLampStates,
     lighting,
     jukeboxPlaying,
+    inputSuspended,
     adminEditMode,
     adminTool,
     selectedFurnitureId,
@@ -172,6 +198,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     floorLampStates,
     lighting,
     jukeboxPlaying,
+    inputSuspended,
     adminEditMode,
     adminTool,
     selectedFurnitureId,
@@ -184,6 +211,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onViewModeChange,
     onBroadcastWalk,
     onBroadcastVel,
+    onBroadcastAttack,
     onSyncLocalState,
     onInteractFurniture,
     onChallengePlayer,
@@ -202,6 +230,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onViewModeChange,
     onBroadcastWalk,
     onBroadcastVel,
+    onBroadcastAttack,
     onSyncLocalState,
     onInteractFurniture,
     onChallengePlayer,
@@ -220,6 +249,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const remoteSimsRef = useRef<Map<string, SimPlayer>>(new Map());
   const lastKnownRemoteRef = useRef<Map<string, SimPlayer>>(new Map());
   const particlesRef = useRef<Particle[]>([]);
+  const slashesRef = useRef<ActiveSlashEffect[]>([]);
+  const projectilesRef = useRef<ActiveProjectile[]>([]);
+  const lastAttackAtRef = useRef<number>(0);
+  const hasHoverWorldRef = useRef<boolean>(false);
   const walkMarkerRef = useRef<{ x: number; y: number; until: number } | null>(null);
   const pendingInteractRef = useRef<FurnitureItem | null>(null);
   const hoveredItemRef = useRef<FurnitureItem | null>(null);
@@ -237,22 +270,156 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const lastFootstepRef = useRef(0);
   const lastInputTimeRef = useRef(Date.now());
   const autoIdleSentRef = useRef(false);
-  const cameraFollowRef = useRef(false);
+  const cameraFollowRef = useRef(true);
+  const upperAlphaRef = useRef(1);
+  const lastReportedFloorRef = useRef<FloorLevel>(localPresence.floor ?? 1);
+
+  const getPlayerCenterTarget = (cam: CameraState, p: SimPlayer) =>
+    getCenteredCameraTarget(
+      cam,
+      p.x,
+      p.y,
+      (p.z ?? getFloorElevation(propsRef.current.layout, p.floor ?? 1)) + 12
+    );
 
   const spawnConfetti = (wx: number, wy: number) => {
     const colors = ['#facc15', '#f472b6', '#38bdf8', '#4ade80', '#fb923c'];
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 24; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 30 + Math.random() * 75;
+      const spd = 34 + Math.random() * 82;
       particlesRef.current.push({
         x: wx,
         y: wy - 20,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 40,
+        vy: Math.sin(ang) * spd - 45,
         color: colors[i % colors.length],
-        life: 1.1,
-        maxLife: 1.1,
+        life: 1.25,
+        maxLife: 1.25,
         kind: 'confetti',
+      });
+    }
+  };
+
+  const spawnEmoteBurst = (wx: number, wy: number, emote: EmoteId) => {
+    switch (emote) {
+      case 'wave': {
+        for (let i = 0; i < 7; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 24,
+            y: wy - 26,
+            vx: (Math.random() - 0.5) * 32,
+            vy: -26 - Math.random() * 20,
+            color: i % 2 === 0 ? '#fde047' : '#fef08a',
+            life: 1.0,
+            maxLife: 1.0,
+            kind: 'spark',
+            label: '✦',
+          });
+        }
+        break;
+      }
+      case 'dance': {
+        for (let i = 0; i < 6; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 26,
+            y: wy - 24,
+            vx: (Math.random() - 0.5) * 34,
+            vy: -24 - Math.random() * 22,
+            color: i % 2 === 0 ? '#f472b6' : '#38bdf8',
+            life: 1.25,
+            maxLife: 1.25,
+            kind: 'note',
+            label: i % 2 === 0 ? '♪' : '♫',
+          });
+        }
+        break;
+      }
+      case 'coffee': {
+        for (let i = 0; i < 7; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 14,
+            y: wy - 22,
+            vx: (Math.random() - 0.5) * 10,
+            vy: -18 - Math.random() * 14,
+            color: 'rgba(254, 243, 199, 0.85)',
+            life: 1.1,
+            maxLife: 1.1,
+            kind: 'steam',
+          });
+        }
+        break;
+      }
+      case 'heart': {
+        for (let i = 0; i < 8; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 26,
+            y: wy - 22,
+            vx: (Math.random() - 0.5) * 26,
+            vy: -28 - Math.random() * 24,
+            color: i % 2 === 0 ? '#fb7185' : '#f43f5e',
+            life: 1.2,
+            maxLife: 1.2,
+            kind: 'note',
+            label: '♥',
+          });
+        }
+        break;
+      }
+      case 'sweat': {
+        for (let i = 0; i < 6; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 20,
+            y: wy - 26,
+            vx: (Math.random() - 0.5) * 28,
+            vy: -8 + Math.random() * 12,
+            color: '#60a5fa',
+            life: 0.95,
+            maxLife: 0.95,
+            kind: 'spark',
+            label: '💧',
+          });
+        }
+        break;
+      }
+      case 'party': {
+        spawnConfetti(wx, wy);
+        break;
+      }
+      case 'focus': {
+        for (let i = 0; i < 9; i++) {
+          const ang = (i / 9) * Math.PI * 2;
+          particlesRef.current.push({
+            x: wx + Math.cos(ang) * 8,
+            y: wy - 20 + Math.sin(ang) * 6,
+            vx: Math.cos(ang) * 44,
+            vy: Math.sin(ang) * 32 - 20,
+            color: i % 2 === 0 ? '#facc15' : '#38bdf8',
+            life: 0.9,
+            maxLife: 0.9,
+            kind: 'spark',
+            label: i % 3 === 0 ? '⚡' : undefined,
+          });
+        }
+        break;
+      }
+    }
+  };
+
+  const spawnSoundboardBurst = (wx: number, wy: number, soundId: MemeSoundId) => {
+    const meta = MEME_SOUNDS[soundId];
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const spd = 28 + Math.random() * 52;
+      particlesRef.current.push({
+        x: wx,
+        y: wy - 22,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 24,
+        color: meta.accent,
+        life: 0.95 + Math.random() * 0.25,
+        maxLife: 1.2,
+        kind: 'spark',
+        label: i % 4 === 0 ? meta.icon : undefined,
       });
     }
   };
@@ -357,13 +524,20 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     handleRef.current = {
       recenter: () => {
         cameraFollowRef.current = true;
-        cameraRef.current.x = localSimRef.current.x;
-        cameraRef.current.y = localSimRef.current.y;
+        const tgt = getPlayerCenterTarget(cameraRef.current, localSimRef.current);
+        cameraRef.current.x = tgt.x;
+        cameraRef.current.y = tgt.y;
       },
       focusAt: (wx: number, wy: number) => {
         cameraFollowRef.current = false;
-        cameraRef.current.x = wx;
-        cameraRef.current.y = wy;
+        const tgt = getCenteredCameraTarget(
+          cameraRef.current,
+          wx,
+          wy,
+          getFloorElevation(propsRef.current.layout, 1) + 12
+        );
+        cameraRef.current.x = tgt.x;
+        cameraRef.current.y = tgt.y;
       },
       fitOffice: runFitOffice,
       rotateView: runRotate,
@@ -371,11 +545,30 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       triggerLocalEmote: (emote: EmoteId) => {
         const me = localSimRef.current;
         me.activeEmote = emote;
-        me.emoteExpiresAt = emote === 'dance' ? null : performance.now() + 2400;
-        if (emote === 'party') {
-          spawnConfetti(me.x, me.y);
+        me.emoteExpiresAt = emote === 'dance' ? null : performance.now() + 2600;
+        spawnEmoteBurst(me.x, me.y, emote);
+        soundEngine.playEmoteSfx(emote);
+      },
+      triggerLocalSoundboard: (soundId: MemeSoundId) => {
+        const me = localSimRef.current;
+        const meta = MEME_SOUNDS[soundId];
+        me.sfxText = `${meta.icon} ${meta.caption}`;
+        me.sfxColor = meta.accent;
+        me.sfxExpiresAt = performance.now() + 2400;
+        spawnSoundboardBurst(me.x, me.y, soundId);
+        soundEngine.playMemeSound(soundId);
+      },
+      applyRemoteSoundboard: (payload: SoundboardPayload) => {
+        const meta = MEME_SOUNDS[payload.soundId];
+        if (!meta) return;
+        const r = remoteSimsRef.current.get(payload.userId) ?? lastKnownRemoteRef.current.get(payload.userId);
+        if (r) {
+          r.sfxText = `${meta.icon} ${meta.caption}`;
+          r.sfxColor = meta.accent;
+          r.sfxExpiresAt = performance.now() + 2400;
+          spawnSoundboardBurst(r.x, r.y, payload.soundId);
         }
-        soundEngine.playSfx('emoteChime');
+        soundEngine.playMemeSound(payload.soundId);
       },
       showLocalSpeech: (text: string) => {
         localSimRef.current.speechText = text;
@@ -409,8 +602,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           start.tx,
           start.ty,
           payload.toTileX,
-          payload.toTileY
+          payload.toTileY,
+          payload.floor ?? r.floor,
+          payload.toFloor ?? payload.floor ?? r.floor
         );
+        if (payload.floor === 0 || payload.floor === 1) {
+          r.floor = payload.floor;
+        }
       },
       applyRemoteVel: (payload: VelocityPayload) => {
         let r = remoteSimsRef.current.get(payload.userId);
@@ -428,6 +626,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         r.vx = payload.vx;
         r.vy = payload.vy;
         r.dir = payload.dir;
+        if (payload.floor === 0 || payload.floor === 1) {
+          r.floor = payload.floor;
+        }
         r.sittingChairId = payload.sittingChairId;
         r.targetX = payload.x;
         r.targetY = payload.y;
@@ -445,16 +646,74 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
         r.activeEmote = payload.emote;
         r.emoteExpiresAt =
-          payload.emote && payload.emote !== 'dance' ? performance.now() + 2400 : null;
-        if (payload.emote === 'party') {
-          spawnConfetti(r.x, r.y);
+          payload.emote && payload.emote !== 'dance' ? performance.now() + 2600 : null;
+        if (payload.emote) {
+          spawnEmoteBurst(r.x, r.y, payload.emote);
+          soundEngine.playEmoteSfx(payload.emote);
         }
+      },
+      applyRemoteAttack: (payload: AttackPayload) => {
+        if (payload.duelId || payload.attackerId === propsRef.current.localUserId) return;
+        let r = remoteSimsRef.current.get(payload.attackerId);
+        if (!r) {
+          const cached = lastKnownRemoteRef.current.get(payload.attackerId);
+          if (!cached) return;
+          remoteSimsRef.current.set(payload.attackerId, cached);
+          r = cached;
+        }
+        const weapon = WEAPON_SPECS[payload.weaponId] ?? WEAPON_SPECS.fists;
+        const floor = payload.floor ?? r.floor ?? 1;
+        spawnOfficeAttackVisual(
+          r,
+          weapon,
+          payload.originX,
+          payload.originY,
+          floor,
+          payload.angle,
+          payload.attackId,
+          false
+        );
       },
       standUpLocal: () => {
         localSimRef.current.sittingChairId = null;
       },
+      goToFloor: (targetFloor: FloorLevel) => {
+        const curLayout = propsRef.current.layout;
+        const me = localSimRef.current;
+        if (!curLayout.lowerFloor) return;
+        if (me.floor === targetFloor) {
+          cameraFollowRef.current = true;
+          const tgt = getPlayerCenterTarget(cameraRef.current, me);
+          cameraRef.current.x = tgt.x;
+          cameraRef.current.y = tgt.y;
+          return;
+        }
+        const stair = curLayout.lowerFloor.stairs[0];
+        if (!stair) return;
+        const dest = getStairEntryTile(stair, targetFloor);
+        const myTile = pxToTile(me.x, me.y);
+        const path = findPath(curLayout, myTile.tx, myTile.ty, dest.x, dest.y, me.floor, targetFloor);
+        if (path.length > 0) {
+          pendingInteractRef.current = null;
+          me.path = path;
+          walkMarkerRef.current = { x: dest.x, y: dest.y, until: performance.now() + 1400 };
+          cameraFollowRef.current = true;
+          callbacksRef.current.onBroadcastWalk({
+            userId: propsRef.current.localUserId,
+            fromX: me.x,
+            fromY: me.y,
+            toTileX: dest.x,
+            toTileY: dest.y,
+            floor: me.floor,
+            toFloor: targetFloor,
+            sentAt: Date.now(),
+          });
+        }
+      },
       respawnLocal: () => {
         const curLayout = propsRef.current.layout;
+        localSimRef.current.floor = 1;
+        localSimRef.current.z = getFloorElevation(curLayout, 1);
         const sx = Math.max(1, Math.min(curLayout.width - 2, Math.round(curLayout.spawn.x)));
         const sy = Math.max(1, Math.min(curLayout.height - 2, Math.round(curLayout.spawn.y)));
         let bestX = sx;
@@ -493,8 +752,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         pendingInteractRef.current = null;
         lastVelVectorRef.current = { vx: 0, vy: 0 };
         cameraFollowRef.current = true;
-        cameraRef.current.x = wx;
-        cameraRef.current.y = wy;
+        const tgt = getPlayerCenterTarget(cameraRef.current, me);
+        cameraRef.current.x = tgt.x;
+        cameraRef.current.y = tgt.y;
         if (cameraRef.current.zoomIndex === 0) {
           cameraRef.current.zoomIndex = 1;
           callbacksRef.current.onZoomChange(1);
@@ -551,6 +811,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
   useEffect(() => {
     const isInputFocused = (target: EventTarget | null) => {
+      if (document.querySelector('[data-hud-modal="true"]')) return true;
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName;
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
@@ -574,7 +835,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         else dir = vy < 0 ? 'up' : 'down';
         me.sittingChairId = null;
         pendingInteractRef.current = null;
-        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+        cameraFollowRef.current = true;
       }
 
       const speed = vx !== 0 || vy !== 0 ? 128 / Math.hypot(vx, vy) : 0;
@@ -586,6 +847,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         vx: vx * speed,
         vy: vy * speed,
         dir,
+        floor: me.floor,
         sittingChairId: me.sittingChairId,
         seq: velSeqRef.current,
       });
@@ -594,6 +856,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           x: me.x,
           y: me.y,
           dir: me.dir,
+          floor: me.floor,
           sittingChairId: me.sittingChairId,
         });
       }
@@ -610,6 +873,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (propsRef.current.inputSuspended) return;
       if (isInputFocused(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       markActive();
@@ -675,9 +939,17 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
+      if (e.code === 'Space' || e.code === 'KeyF') {
+        if (!propsRef.current.adminEditMode) {
+          e.preventDefault();
+          triggerLocalAttack();
+        }
+        return;
+      }
+
       if (e.code === 'KeyE') {
         const me = localSimRef.current;
-        const nearest = findNearestInteractiveFurniture(propsRef.current.layout, me.x, me.y);
+        const nearest = findNearestInteractiveFurniture(propsRef.current.layout, me.x, me.y, 1.65, me.floor);
         if (nearest) interactWithFurniture(nearest);
         return;
       }
@@ -744,10 +1016,163 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
   }, [cameraRef, handleRef]);
 
+  useEffect(() => {
+    if (!inputSuspended) return;
+    if (keysDownRef.current.size === 0) return;
+    keysDownRef.current.clear();
+    lastVelVectorRef.current = { vx: 0, vy: 0 };
+    const me = localSimRef.current;
+    me.vx = 0;
+    me.vy = 0;
+    me.isMoving = false;
+    velSeqRef.current += 1;
+    callbacksRef.current.onBroadcastVel({
+      userId: propsRef.current.localUserId,
+      x: me.x,
+      y: me.y,
+      vx: 0,
+      vy: 0,
+      dir: me.dir,
+      floor: me.floor,
+      sittingChairId: me.sittingChairId,
+      seq: velSeqRef.current,
+    });
+    callbacksRef.current.onSyncLocalState({
+      x: me.x,
+      y: me.y,
+      dir: me.dir,
+      floor: me.floor,
+      sittingChairId: me.sittingChairId,
+    });
+  }, [inputSuspended]);
+
+  const spawnOfficeAttackVisual = (
+    attacker: SimPlayer,
+    weapon: ReturnType<typeof getWeaponForSkin>,
+    ox: number,
+    oy: number,
+    floor: FloorLevel,
+    angle: number,
+    attackId: string,
+    isLocalOwned: boolean
+  ) => {
+    const now = performance.now();
+    const z = getFloorElevation(propsRef.current.layout, floor);
+    attacker.dir = angleToDirection(angle);
+    attacker.attackAnimUntil = now + 260;
+    attacker.attackAngle = angle;
+    soundEngine.playSfx(weapon.sfx);
+
+    if (weapon.kind === 'melee' || weapon.kind === 'melee_aoe') {
+      slashesRef.current.push({
+        id: attackId,
+        weaponId: weapon.id,
+        x: ox,
+        y: oy,
+        z,
+        floor,
+        angle,
+        range: weapon.range,
+        arcRad: weapon.arcRad ?? Math.PI * 0.72,
+        color: weapon.color,
+        glow: weapon.glow,
+        kind: weapon.kind === 'melee_aoe' ? 'shockwave' : 'arc',
+        createdAt: now,
+        durationMs: weapon.kind === 'melee_aoe' ? 300 : 210,
+      });
+    } else {
+      const spd = weapon.speed ?? 380;
+      projectilesRef.current.push({
+        id: `${attackId}-p`,
+        attackId,
+        ownerId: attacker.userId,
+        ownerName: attacker.displayName,
+        weaponId: weapon.id,
+        x: ox + Math.cos(angle) * 14,
+        y: oy + Math.sin(angle) * 14,
+        z,
+        floor,
+        startX: ox,
+        startY: oy,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        speed: spd,
+        maxRange: weapon.range,
+        travelled: 0,
+        returning: false,
+        spin: 0,
+        color: weapon.color,
+        glow: weapon.glow,
+        hitIds: new Set<string>(),
+        isLocalOwned,
+      });
+    }
+
+    // Small visual spark burst (no damage)
+    const count = weapon.kind === 'melee_aoe' ? 10 : 6;
+    for (let i = 0; i < count; i++) {
+      const spread = weapon.kind === 'melee_aoe' ? Math.PI * 2 : 1.0;
+      const a = angle + (Math.random() - 0.5) * spread;
+      const spd = 45 + Math.random() * 75;
+      particlesRef.current.push({
+        x: ox + Math.cos(angle) * 12,
+        y: oy + Math.sin(angle) * 12,
+        z,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        color: i % 2 === 0 ? weapon.color : weapon.glow,
+        life: 0.25 + Math.random() * 0.18,
+        maxLife: 0.43,
+        kind: 'spark',
+      });
+    }
+  };
+
+  const triggerLocalAttack = (overrideTargetWorld?: { wx: number; wy: number }) => {
+    if (propsRef.current.inputSuspended || propsRef.current.adminEditMode) return;
+    const me = localSimRef.current;
+    const now = performance.now();
+    const weapon = getWeaponForSkin(me.avatar.skin);
+    if (now - lastAttackAtRef.current < weapon.cooldownMs) return;
+    lastAttackAtRef.current = now;
+
+    let tx: number;
+    let ty: number;
+    if (overrideTargetWorld) {
+      tx = overrideTargetWorld.wx;
+      ty = overrideTargetWorld.wy;
+    } else if (hasHoverWorldRef.current) {
+      tx = hoverWorldRef.current.fx * TILE_SIZE;
+      ty = hoverWorldRef.current.fy * TILE_SIZE;
+    } else {
+      const dirAngle =
+        me.dir === 'right' ? 0 : me.dir === 'down' ? Math.PI / 2 : me.dir === 'left' ? Math.PI : -Math.PI / 2;
+      tx = me.x + Math.cos(dirAngle) * 120;
+      ty = me.y + Math.sin(dirAngle) * 120;
+    }
+
+    const angle = Math.atan2(ty - me.y, tx - me.x);
+    const attackId = `off-atk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    spawnOfficeAttackVisual(me, weapon, me.x, me.y, me.floor, angle, attackId, true);
+    callbacksRef.current.onBroadcastAttack?.({
+      attackId,
+      attackerId: me.userId,
+      attackerName: me.displayName,
+      weaponId: weapon.id,
+      originX: me.x,
+      originY: me.y,
+      targetX: tx,
+      targetY: ty,
+      angle,
+      floor: me.floor,
+      sentAt: Date.now(),
+    });
+  };
+
   const interactWithFurniture = (item: FurnitureItem) => {
     const me = localSimRef.current;
     if (item.type === 'chair') {
-      const anchor = getChairSeatAnchor(item, propsRef.current.layout);
+      const anchor = getChairSeatAnchor(item, propsRef.current.layout, me.floor);
       me.x = anchor.x;
       me.y = anchor.y;
       me.dir = item.dir ?? 'up';
@@ -762,6 +1187,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         vx: 0,
         vy: 0,
         dir: me.dir,
+        floor: me.floor,
         sittingChairId: item.id,
         seq: velSeqRef.current,
       });
@@ -769,6 +1195,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         x: me.x,
         y: me.y,
         dir: me.dir,
+        floor: me.floor,
         sittingChairId: item.id,
       });
     }
@@ -789,24 +1216,85 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     const snapCoord = (tileVal: number, snap: number) =>
       Math.round((tileVal * TILE_SIZE) / snap) * (snap / TILE_SIZE);
 
-    const findTopFurnitureAt = (layoutNow: OfficeLayout, ftx: number, fty: number) => {
-      for (let i = layoutNow.furniture.length - 1; i >= 0; i--) {
-        const f = layoutNow.furniture[i];
+    const findTopFurnitureAt = (layoutNow: OfficeLayout, ftx: number, fty: number, floor: FloorLevel = 1) => {
+      const list = getFloorFurniture(layoutNow, floor);
+      for (let i = list.length - 1; i >= 0; i--) {
+        const f = list[i];
         if (f.type === 'rug_lounge' || f.type === 'rug_entry') continue;
         if (ftx >= f.x && ftx < f.x + f.w && fty >= f.y && fty < f.y + f.h) return f;
       }
-      for (let i = layoutNow.furniture.length - 1; i >= 0; i--) {
-        const f = layoutNow.furniture[i];
+      for (let i = list.length - 1; i >= 0; i--) {
+        const f = list[i];
         if (ftx >= f.x && ftx < f.x + f.w && fty >= f.y && fty < f.y + f.h) return f;
       }
       return null;
     };
 
-    const screenToWorldTile = (clientX: number, clientY: number) => {
+    const screenToWorldTile = (clientX: number, clientY: number): {
+      wx: number;
+      wy: number;
+      fx: number;
+      fy: number;
+      tx: number;
+      ty: number;
+      floor: FloorLevel;
+    } => {
       const rect = canvas.getBoundingClientRect();
       const sx = clientX - rect.left;
       const sy = clientY - rect.top;
-      const { wx, wy } = unprojectScreen(sx, sy, cameraRef.current, rect.width, rect.height, 0);
+      const layoutNow = propsRef.current.layout;
+      const cam = cameraRef.current;
+
+      if (layoutNow.lowerFloor && !propsRef.current.adminEditMode) {
+        if (cam.viewMode === '2.5d') {
+          if (upperAlphaRef.current > 0.35) {
+            const elev = layoutNow.lowerFloor.elevationPx;
+            const u = unprojectScreen(sx, sy, cam, rect.width, rect.height, elev);
+            const utx = Math.floor(u.wx / TILE_SIZE);
+            const uty = Math.floor(u.wy / TILE_SIZE);
+            if (
+              utx >= 0 &&
+              uty >= 0 &&
+              utx < layoutNow.width &&
+              uty < layoutNow.height &&
+              layoutNow.tiles[uty]?.[utx] !== 'void' &&
+              layoutNow.tiles[uty]?.[utx] !== 'empty'
+            ) {
+              return { wx: u.wx, wy: u.wy, fx: u.wx / TILE_SIZE, fy: u.wy / TILE_SIZE, tx: utx, ty: uty, floor: 1 };
+            }
+          }
+          const l = unprojectScreen(sx, sy, cam, rect.width, rect.height, 0);
+          return {
+            wx: l.wx,
+            wy: l.wy,
+            fx: l.wx / TILE_SIZE,
+            fy: l.wy / TILE_SIZE,
+            tx: Math.floor(l.wx / TILE_SIZE),
+            ty: Math.floor(l.wy / TILE_SIZE),
+            floor: 0,
+          };
+        } else {
+          // Flat 2D: clicking inside 'void' while on 2F targets 1F downstairs
+          const d = unprojectScreen(sx, sy, cam, rect.width, rect.height, 0);
+          const dtx = Math.floor(d.wx / TILE_SIZE);
+          const dty = Math.floor(d.wy / TILE_SIZE);
+          const myFloor = localSimRef.current.floor;
+          const upperT = layoutNow.tiles[dty]?.[dtx];
+          const pickFloor: FloorLevel =
+            myFloor === 1 && (upperT === 'void' || upperT === 'empty') ? 0 : myFloor;
+          return {
+            wx: d.wx,
+            wy: d.wy,
+            fx: d.wx / TILE_SIZE,
+            fy: d.wy / TILE_SIZE,
+            tx: dtx,
+            ty: dty,
+            floor: pickFloor,
+          };
+        }
+      }
+
+      const { wx, wy } = unprojectScreen(sx, sy, cam, rect.width, rect.height, 0);
       return {
         wx,
         wy,
@@ -814,6 +1302,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         fy: wy / TILE_SIZE,
         tx: Math.floor(wx / TILE_SIZE),
         ty: Math.floor(wy / TILE_SIZE),
+        floor: 1,
       };
     };
 
@@ -849,6 +1338,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       const { fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
       hoverTileRef.current = { tx, ty };
       hoverWorldRef.current = { fx, fy };
+      hasHoverWorldRef.current = true;
 
       const layoutNow = propsRef.current.layout;
       hoveredItemRef.current = findTopFurnitureAt(layoutNow, fx, fy);
@@ -884,9 +1374,16 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
       if (!dragging) return;
       dragging = false;
-      if (movedDist > 6 || e.button !== 0) return;
+      if (movedDist > 6) return;
 
-      const { wx, wy, fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
+      const { wx, wy, fx, fy, tx, ty, floor: clickedFloor } = screenToWorldTile(e.clientX, e.clientY);
+      if (e.button === 2) {
+        if (!propsRef.current.adminEditMode && !propsRef.current.inputSuspended) {
+          triggerLocalAttack({ wx, wy });
+        }
+        return;
+      }
+      if (e.button !== 0) return;
       const layoutNow = propsRef.current.layout;
       if (tx < 0 || ty < 0 || tx >= layoutNow.width || ty >= layoutNow.height) return;
 
@@ -950,28 +1447,30 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       }
 
-      const clickedItem = findTopFurnitureAt(layoutNow, fx, fy);
+      const clickedItem = findTopFurnitureAt(layoutNow, fx, fy, clickedFloor);
 
       if (clickedItem && clickedItem.type === 'chair') {
         const myTile = pxToTile(me.x, me.y);
         const goalTx = Math.floor(clickedItem.x);
         const goalTy = Math.floor(clickedItem.y);
-        if (myTile.tx === goalTx && myTile.ty === goalTy) {
+        if (myTile.tx === goalTx && myTile.ty === goalTy && me.floor === clickedFloor) {
           interactWithFurniture(clickedItem);
           return;
         }
-        const path = findPath(layoutNow, myTile.tx, myTile.ty, goalTx, goalTy);
+        const path = findPath(layoutNow, myTile.tx, myTile.ty, goalTx, goalTy, me.floor, clickedFloor);
         if (path.length > 0) {
           pendingInteractRef.current = clickedItem;
           me.path = path;
           walkMarkerRef.current = { x: goalTx, y: goalTy, until: performance.now() + 1200 };
-          if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+          cameraFollowRef.current = true;
           callbacksRef.current.onBroadcastWalk({
             userId: propsRef.current.localUserId,
             fromX: me.x,
             fromY: me.y,
             toTileX: goalTx,
             toTileY: goalTy,
+            floor: me.floor,
+            toFloor: clickedFloor,
             sentAt: Date.now(),
           });
         }
@@ -982,24 +1481,26 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         const myTile = pxToTile(me.x, me.y);
         const cx = Math.max(clickedItem.x, Math.min(myTile.tx, clickedItem.x + clickedItem.w - 1));
         const cy = Math.max(clickedItem.y, Math.min(myTile.ty, clickedItem.y + clickedItem.h - 1));
-        if (Math.hypot(myTile.tx - cx, myTile.ty - cy) <= 1.65) {
+        if (me.floor === clickedFloor && Math.hypot(myTile.tx - cx, myTile.ty - cy) <= 1.65) {
           interactWithFurniture(clickedItem);
           return;
         }
-        const adj = findAdjacentWalkableTile(layoutNow, clickedItem, myTile.tx, myTile.ty);
+        const adj = findAdjacentWalkableTile(layoutNow, clickedItem, myTile.tx, myTile.ty, clickedFloor);
         if (adj) {
-          const path = findPath(layoutNow, myTile.tx, myTile.ty, adj.x, adj.y);
+          const path = findPath(layoutNow, myTile.tx, myTile.ty, adj.x, adj.y, me.floor, clickedFloor);
           if (path.length > 0) {
             pendingInteractRef.current = clickedItem;
             me.path = path;
             walkMarkerRef.current = { x: adj.x, y: adj.y, until: performance.now() + 1200 };
-            if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+            cameraFollowRef.current = true;
             callbacksRef.current.onBroadcastWalk({
               userId: propsRef.current.localUserId,
               fromX: me.x,
               fromY: me.y,
               toTileX: adj.x,
               toTileY: adj.y,
+              floor: me.floor,
+              toFloor: clickedFloor,
               sentAt: Date.now(),
             });
           }
@@ -1008,18 +1509,20 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
 
       const myTile = pxToTile(me.x, me.y);
-      const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty);
+      const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty, me.floor, clickedFloor);
       if (path.length > 0) {
         pendingInteractRef.current = null;
         me.path = path;
         walkMarkerRef.current = { x: tx, y: ty, until: performance.now() + 1200 };
-        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+        cameraFollowRef.current = true;
         callbacksRef.current.onBroadcastWalk({
           userId: propsRef.current.localUserId,
           fromX: me.x,
           fromY: me.y,
           toTileX: tx,
           toTileY: ty,
+          floor: me.floor,
+          toFloor: clickedFloor,
           sentAt: Date.now(),
         });
       }
@@ -1035,12 +1538,20 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
     };
 
+    const onContextMenu = (e: MouseEvent) => {
+      if (!propsRef.current.adminEditMode && !propsRef.current.inputSuspended) {
+        e.preventDefault();
+      }
+    };
+
     canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('contextmenu', onContextMenu);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('wheel', onWheel);
@@ -1086,6 +1597,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       viewW,
       viewH
     );
+    const initTgt = getPlayerCenterTarget(cameraRef.current, localSimRef.current);
+    cameraRef.current.x = initTgt.x;
+    cameraRef.current.y = initTgt.y;
+    cameraFollowRef.current = true;
     callbacksRef.current.onZoomChange(0);
 
     const ro = new ResizeObserver(resize);
@@ -1151,8 +1666,20 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           vx: me.vx,
           vy: me.vy,
           dir: me.dir,
+          floor: me.floor,
           sittingChairId: me.sittingChairId,
           seq: velSeqRef.current,
+        });
+      }
+
+      if (me.floor !== lastReportedFloorRef.current) {
+        lastReportedFloorRef.current = me.floor;
+        callbacksRef.current.onSyncLocalState({
+          x: me.x,
+          y: me.y,
+          dir: me.dir,
+          floor: me.floor,
+          sittingChairId: me.sittingChairId,
         });
       }
 
@@ -1160,7 +1687,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         const arrivedChair = getChairAtTile(
           curLayout,
           stepRes.arrivedTile.x,
-          stepRes.arrivedTile.y
+          stepRes.arrivedTile.y,
+          me.floor
         );
         if (arrivedChair) {
           interactWithFurniture(arrivedChair);
@@ -1174,13 +1702,21 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
             x: me.x,
             y: me.y,
             dir: me.dir,
+            floor: me.floor,
             sittingChairId: me.sittingChairId,
           });
         }
       }
 
+      if (me.sfxText && me.sfxExpiresAt && now >= me.sfxExpiresAt) {
+        me.sfxText = null;
+      }
+
       for (const r of remoteSimsRef.current.values()) {
         stepRemotePlayer(r, curLayout, dt, now);
+        if (r.sfxText && r.sfxExpiresAt && now >= r.sfxExpiresAt) {
+          r.sfxText = null;
+        }
       }
 
       ambientTimer += dt;
@@ -1227,10 +1763,86 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         if (pt.kind === 'confetti') pt.vy += 120 * dt;
       }
 
+      // Step visual-only office slashes & projectiles (no damage)
+      const slashes = slashesRef.current;
+      for (let i = slashes.length - 1; i >= 0; i--) {
+        if (now - slashes[i].createdAt >= slashes[i].durationMs) {
+          slashes.splice(i, 1);
+        }
+      }
+
+      const projs = projectilesRef.current;
+      for (let i = projs.length - 1; i >= 0; i--) {
+        const proj = projs[i];
+        const weapon = WEAPON_SPECS[proj.weaponId] ?? WEAPON_SPECS.fists;
+        proj.spin += dt * 18;
+        if (weapon.kind === 'boomerang' && proj.returning) {
+          const owner =
+            proj.ownerId === me.userId ? me : remoteSimsRef.current.get(proj.ownerId);
+          if (!owner) {
+            projs.splice(i, 1);
+            continue;
+          }
+          const dx = owner.x - proj.x;
+          const dy = owner.y - proj.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 18) {
+            projs.splice(i, 1);
+            continue;
+          }
+          proj.vx = (dx / dist) * proj.speed;
+          proj.vy = (dy / dist) * proj.speed;
+        }
+
+        const sx = proj.vx * dt;
+        const sy = proj.vy * dt;
+        proj.x += sx;
+        proj.y += sy;
+        proj.travelled += Math.hypot(sx, sy);
+
+        const ptx = Math.floor(proj.x / TILE_SIZE);
+        const pty = Math.floor(proj.y / TILE_SIZE);
+        const hitWall =
+          ptx < 0 ||
+          pty < 0 ||
+          ptx >= curLayout.width ||
+          pty >= curLayout.height ||
+          isTileSolid(curLayout, ptx, pty, { floor: proj.floor ?? 1 });
+
+        if (weapon.kind === 'boomerang') {
+          if (!proj.returning && (proj.travelled >= proj.maxRange || hitWall)) {
+            proj.returning = true;
+          } else if (proj.returning && proj.travelled >= proj.maxRange * 2.5) {
+            projs.splice(i, 1);
+            continue;
+          }
+        } else if (hitWall || proj.travelled >= proj.maxRange) {
+          if (hitWall) {
+            for (let k = 0; k < 4; k++) {
+              const a = Math.random() * Math.PI * 2;
+              particlesRef.current.push({
+                x: proj.x,
+                y: proj.y,
+                z: proj.z ?? 0,
+                vx: Math.cos(a) * 55,
+                vy: Math.sin(a) * 55,
+                color: proj.color,
+                life: 0.22,
+                maxLife: 0.22,
+                kind: 'spark',
+              });
+            }
+          }
+          projs.splice(i, 1);
+          continue;
+        }
+      }
+
       if (cameraFollowRef.current) {
-        const alpha = 1 - Math.exp(-8 * dt);
-        cameraRef.current.x += (me.x - cameraRef.current.x) * alpha;
-        cameraRef.current.y += (me.y - cameraRef.current.y) * alpha;
+        const tgt = getPlayerCenterTarget(cameraRef.current, me);
+        const alpha = 1 - Math.exp(-14 * dt);
+        cameraRef.current.x += (tgt.x - cameraRef.current.x) * alpha;
+        cameraRef.current.y += (tgt.y - cameraRef.current.y) * alpha;
       }
 
       if (
@@ -1242,7 +1854,21 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         callbacksRef.current.onSyncLocalState({ status: 'idle' });
       }
 
-      const nearest = findNearestInteractiveFurniture(curLayout, me.x, me.y);
+      // Smooth Sims-style auto-cutaway when player walks underneath the 2F overhang
+      let targetUpperAlpha = 1;
+      if (curLayout.lowerFloor && !editMode) {
+        if (me.floor === 1) {
+          targetUpperAlpha = 1;
+        } else {
+          const mtx = Math.floor(me.x / TILE_SIZE);
+          const mty = Math.floor(me.y / TILE_SIZE);
+          const aboveTile = curLayout.tiles[mty]?.[mtx];
+          targetUpperAlpha = aboveTile === 'void' || aboveTile === 'empty' ? 0.86 : 0.18;
+        }
+      }
+      upperAlphaRef.current += (targetUpperAlpha - upperAlphaRef.current) * Math.min(1, dt * 8);
+
+      const nearest = findNearestInteractiveFurniture(curLayout, me.x, me.y, 1.65, me.floor);
       const nearestPrompt = nearest
         ? {
             item: nearest,
@@ -1333,6 +1959,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         nearestPrompt,
         jukeboxPlaying: jbPlaying,
         particles: pts,
+        slashes: slashesRef.current,
+        projectiles: projectilesRef.current,
+        upperFloorAlpha: upperAlphaRef.current,
         editorPreview,
       });
 
@@ -1450,19 +2079,21 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           adminEditMode && adminTool.kind === 'move' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         }`}
       />
-      <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 bg-[#0d1422]/88 border border-[#243247] rounded-full px-3.5 py-1 text-[11px] text-slate-300 hidden md:flex items-center gap-3">
-        <span>WASD / Click to Walk</span>
-        <span className="text-slate-600">•</span>
-        <span>Q/R Turn • V 2D/2.5D</span>
-        <span className="text-slate-600">•</span>
-        <span>E / Click Props</span>
-        <span className="text-slate-600">•</span>
-        <span>Click Player to Duel</span>
-      </div>
       <MapControls
         zoomIndex={zoomIndex}
         viewMode={viewMode}
         adminEditMode={adminEditMode}
+        hasLowerFloor={Boolean(layout.lowerFloor)}
+        localFloor={localPresence.floor ?? 1}
+        floorCounts={Object.values(peers).reduce(
+          (acc, p) => {
+            if ((p.floor ?? 1) === 0) acc.f1 += 1;
+            else acc.f2 += 1;
+            return acc;
+          },
+          { f1: 0, f2: 0 }
+        )}
+        onGoToFloor={(fl) => handleRef.current?.goToFloor(fl)}
         onZoomIn={() => {
           const next = Math.min(ZOOM_STEPS.length - 1, cameraRef.current.zoomIndex + 1);
           cameraRef.current.zoomIndex = next;
@@ -1476,8 +2107,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         onFitOffice={runFitOffice}
         onRecenter={() => {
           cameraFollowRef.current = true;
-          cameraRef.current.x = localSimRef.current.x;
-          cameraRef.current.y = localSimRef.current.y;
+          const tgt = getPlayerCenterTarget(cameraRef.current, localSimRef.current);
+          cameraRef.current.x = tgt.x;
+          cameraRef.current.y = tgt.y;
           if (cameraRef.current.zoomIndex === 0) {
             cameraRef.current.zoomIndex = 1;
             onZoomChange(1);

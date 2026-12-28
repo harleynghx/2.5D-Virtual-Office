@@ -1,4 +1,5 @@
 import type { AvatarConfig, AvatarSkin } from './avatar';
+import type { KrustyKashConfig } from './krustyKash';
 import type {
   DeskAssignment,
   DeskCustomization,
@@ -13,10 +14,19 @@ import type {
   DuelInvitePayload,
   DuelResponsePayload,
   EmotePayload,
+  GolfBumpPayload,
+  GolfChaosPayload,
+  GolfHoleAdvancePayload,
+  GolfJoinPayload,
+  GolfRoomAnnouncePayload,
+  GolfScore,
+  GolfStartPayload,
+  GolfStatePayload,
   HealthPackPickupPayload,
   HealthPackSpawnPayload,
   PresenceState,
   RespawnPayload,
+  SoundboardPayload,
   VelocityPayload,
   WalkTargetPayload,
   WhiteboardBatchPayload,
@@ -42,6 +52,7 @@ export interface UserProfile {
   roleTitle: string;
   role: UserRole;
   avatar: AvatarConfig;
+  krustyKash: number;
 }
 
 export interface AuthCredentials {
@@ -61,6 +72,8 @@ export interface OfficeSnapshot {
   whiteboardStrokes: WhiteboardStroke[];
   whiteboardStickies: WhiteboardSticky[];
   dartScores: DartScore[];
+  golfScores: GolfScore[];
+  krustyKashConfig: KrustyKashConfig;
 }
 
 export interface OfficeEventHandlers {
@@ -68,6 +81,7 @@ export interface OfficeEventHandlers {
   onWalkTarget?: (payload: WalkTargetPayload) => void;
   onVelocityUpdate?: (payload: VelocityPayload) => void;
   onEmote?: (payload: EmotePayload) => void;
+  onSoundboard?: (payload: SoundboardPayload) => void;
   onWhiteboardBatch?: (payload: WhiteboardBatchPayload) => void;
   onWhiteboardCleared?: () => void;
   onLayoutUpdated?: (layout: OfficeLayout) => void;
@@ -78,9 +92,19 @@ export interface OfficeEventHandlers {
   onChatMessageDeleted?: (messageId: string) => void;
   onProfileRoleUpdated?: (userId: string, role: UserRole) => void;
   onProfileSkinUpdated?: (userId: string, skin: AvatarSkin) => void;
+  onProfileKrustyKashUpdated?: (userId: string, krustyKash: number) => void;
+  onKrustyKashConfigUpdated?: (config: KrustyKashConfig) => void;
   onWhiteboardStrokeSaved?: (stroke: WhiteboardStroke) => void;
   onWhiteboardStickiesUpdated?: (stickies: WhiteboardSticky[]) => void;
   onDartScoresUpdated?: (scores: DartScore[]) => void;
+  onGolfScoresUpdated?: (scores: GolfScore[]) => void;
+  onGolfRoomAnnounce?: (payload: GolfRoomAnnouncePayload) => void;
+  onGolfJoin?: (payload: GolfJoinPayload) => void;
+  onGolfStart?: (payload: GolfStartPayload) => void;
+  onGolfState?: (payload: GolfStatePayload) => void;
+  onGolfBump?: (payload: GolfBumpPayload) => void;
+  onGolfChaos?: (payload: GolfChaosPayload) => void;
+  onGolfHoleAdvance?: (payload: GolfHoleAdvancePayload) => void;
   onJukeboxState?: (state: { playing: boolean; trackIndex: number; updatedBy: string }) => void;
   onAttack?: (payload: AttackPayload) => void;
   onDamage?: (payload: DamagePayload) => void;
@@ -109,6 +133,11 @@ export interface OfficeBackend {
   listProfiles(): Promise<UserProfile[]>;
   setUserRole(userId: string, role: 'admin' | 'member'): Promise<UserProfile>;
   setUserSkin(userId: string, skin: AvatarSkin): Promise<UserProfile>;
+  awardDuelKrustyKash(
+    duelId: string,
+    reason: 'ko' | 'forfeit' | 'disconnect'
+  ): Promise<{ awarded: boolean; amount: number; balance: number }>;
+  saveKrustyKashConfig(config: KrustyKashConfig): Promise<KrustyKashConfig>;
   getInviteCode(): Promise<string | null>;
   setInviteCode(code: string | null): Promise<string | null>;
 
@@ -124,6 +153,7 @@ export interface OfficeBackend {
   broadcastWalkTarget(payload: WalkTargetPayload): void;
   broadcastVelocity(payload: VelocityPayload): void;
   broadcastEmote(payload: EmotePayload): void;
+  broadcastSoundboard(payload: SoundboardPayload): void;
   broadcastWhiteboardBatch(payload: WhiteboardBatchPayload): void;
   broadcastJukeboxState(state: { playing: boolean; trackIndex: number; updatedBy: string }): void;
   broadcastAttack(payload: AttackPayload): void;
@@ -134,6 +164,13 @@ export interface OfficeBackend {
   broadcastDuelEnd(payload: DuelEndPayload): void;
   broadcastHealthPackSpawn(payload: HealthPackSpawnPayload): void;
   broadcastHealthPackPickup(payload: HealthPackPickupPayload): void;
+  broadcastGolfRoomAnnounce(payload: GolfRoomAnnouncePayload): void;
+  broadcastGolfJoin(payload: GolfJoinPayload): void;
+  broadcastGolfStart(payload: GolfStartPayload): void;
+  broadcastGolfState(payload: GolfStatePayload): void;
+  broadcastGolfBump(payload: GolfBumpPayload): void;
+  broadcastGolfChaos(payload: GolfChaosPayload): void;
+  broadcastGolfHoleAdvance(payload: GolfHoleAdvancePayload): void;
 
   // Path 3: Persistent Cold Path
   saveLayout(layout: OfficeLayout): Promise<void>;
@@ -148,4 +185,5 @@ export interface OfficeBackend {
   upsertWhiteboardSticky(sticky: Omit<WhiteboardSticky, 'updatedAt'>): Promise<WhiteboardSticky[]>;
   deleteWhiteboardSticky(stickyId: string): Promise<WhiteboardSticky[]>;
   submitDartScore(score: number, playerName: string): Promise<DartScore[]>;
+  submitGolfScore(entry: Omit<GolfScore, 'id' | 'userId' | 'createdAt'>): Promise<GolfScore[]>;
 }

@@ -6,9 +6,12 @@ import {
 } from '../types/avatar';
 import {
   DEFAULT_CHAIR_COLOR,
+  DEFAULT_SIGNBOARD_CONFIG,
+  normalizeSignboardConfig,
   TILE_SIZE,
   type DeskAssignment,
   type DeskCustomization,
+  type FloorLevel,
   type FurnitureItem,
   type LightingMode,
   type OfficeLayout,
@@ -28,13 +31,22 @@ import {
   type ViewMode,
 } from './camera';
 import {
+  findStairAtTile,
+  getFloorElevation,
+  getFloorFurniture,
+  getFloorTiles,
+} from './lowerFloor';
+import {
   getAutoWallFamily,
   getAutoWallMask,
   getWallFaceBridgeMask,
 } from './mapEditorUtils';
 import { getAutoWallSprite, getChairSpritePair, getOfficeSpriteAtlas } from './officeSprites';
-import { getOfficePetSpriteSet } from './officePetSprite';
-import { getRoamingPetPose } from './roamingPet';
+import {
+  drawSignboard25D,
+  drawSignboard2D,
+  hexToRgba,
+} from './signboardRenderer';
 import { getChairSeatAnchor, type Particle, type SimPlayer } from './simulation';
 import { createSurface, get2DContext, type SpriteSurface } from './spriteCompiler';
 import {
@@ -51,6 +63,7 @@ export { getZoomScale, ZOOM_STEPS, type CameraState, type ViewMode };
 
 export interface EditorPreview {
   active: boolean;
+  editorFloor?: FloorLevel;
   hoverTileX: number;
   hoverTileY: number;
   placeType?: FurnitureItem['type'];
@@ -97,6 +110,7 @@ export interface RenderSceneInput {
   nearestPrompt: { item: FurnitureItem; label: string } | null;
   jukeboxPlaying: boolean;
   particles: Particle[];
+  upperFloorAlpha?: number;
   showCombat?: boolean;
   slashes?: ActiveSlashEffect[];
   projectiles?: ActiveProjectile[];
@@ -208,26 +222,6 @@ function drawAvatarBillboard(
     const hy = dy + Math.round(17 * spriteScale);
     ctx.drawImage(heldSpr as CanvasImageSource, hx, hy, heldSz, heldSz);
   }
-}
-
-function drawPetBillboard(
-  ctx: CanvasRenderingContext2D,
-  sprite: SpriteSurface,
-  footX: number,
-  footY: number,
-  scale: number,
-  bob: number
-): void {
-  ctx.save();
-  ctx.translate(Math.round(footX), Math.round(footY));
-  ctx.fillStyle = 'rgba(15,23,42,0.24)';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 11 * scale, 4 * scale, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.imageSmoothingEnabled = false;
-  const size = Math.round(30 * scale);
-  ctx.drawImage(sprite as CanvasImageSource, -Math.floor(size / 2), -size - Math.round(bob * scale), size, size);
-  ctx.restore();
 }
 
 function drawCombatSlashAtScreen(
@@ -404,6 +398,11 @@ function getFurnitureDrawAnchor(item: FurnitureItem): {
 
 let floorCacheKey = '';
 let floorCacheSurface: SpriteSurface | null = null;
+let lowerFloorCacheKey = '';
+let lowerFloorCacheSurface: SpriteSurface | null = null;
+let upperRimCacheKey = '';
+let upperRimCacheSurface: SpriteSurface | null = null;
+const slabCache = new Map<string, { key: string; surface: SpriteSurface }>();
 
 function getCachedFloorSurface(
   layout: OfficeLayout,
@@ -430,6 +429,7 @@ function getCachedFloorSurface(
     if (!row) continue;
     for (let tx = 0; tx < layout.width; tx++) {
       const tile = row[tx];
+      if (tile === 'empty' || tile === 'void' || tile === 'wall_top') continue;
       const baseTile =
         tile === 'wall_front' ||
         tile === 'wall_side' ||
@@ -442,8 +442,6 @@ function getCachedFloorSurface(
         tile === 'glass_wall' ||
         tile === 'glass_wall_v'
           ? atlas.tiles.floor_check
-          : tile === 'wall_top'
-          ? null
           : atlas.tiles[tile] ?? atlas.tiles.floor_check;
       if (baseTile) {
         c.drawImage(baseTile as CanvasImageSource, tx * TILE_SIZE, ty * TILE_SIZE);
@@ -488,6 +486,127 @@ function getCachedFloorSurface(
 
   floorCacheKey = key;
   floorCacheSurface = s;
+  return s;
+}
+
+function getCachedLowerFloorSurface(layout: OfficeLayout): SpriteSurface | null {
+  const lower = layout.lowerFloor;
+  if (!lower) return null;
+  const key = `${layout.width}x${layout.height}|${JSON.stringify(lower.tiles)}|${JSON.stringify(
+    lower.furniture.filter((f) => f.type === 'rug_lounge' || f.type === 'rug_entry')
+  )}`;
+  if (lowerFloorCacheSurface && lowerFloorCacheKey === key) {
+    return lowerFloorCacheSurface;
+  }
+
+  const atlas = getOfficeSpriteAtlas();
+  const s = createSurface(layout.width * TILE_SIZE, layout.height * TILE_SIZE);
+  const c = get2DContext(s);
+
+  for (let ty = 0; ty < layout.height; ty++) {
+    const row = lower.tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      const tile = row[tx];
+      if (tile === 'empty' || tile === 'wall_top' || tile === 'void') continue;
+      const baseTile =
+        tile === 'wall_front' ||
+        tile === 'wall_side' ||
+        tile === 'window' ||
+        tile === 'window_side' ||
+        tile === 'divider_blue' ||
+        tile === 'divider_blue_v' ||
+        tile === 'divider_amber' ||
+        tile === 'divider_amber_v' ||
+        tile === 'glass_wall' ||
+        tile === 'glass_wall_v'
+          ? atlas.tiles.floor_check
+          : atlas.tiles[tile] ?? atlas.tiles.floor_check;
+      if (baseTile) {
+        c.drawImage(baseTile as CanvasImageSource, tx * TILE_SIZE, ty * TILE_SIZE);
+      }
+    }
+  }
+
+  for (const item of lower.furniture) {
+    if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
+      const spr = atlas.furniture[item.type];
+      if (spr) {
+        c.drawImage(spr as CanvasImageSource, item.x * TILE_SIZE, item.y * TILE_SIZE);
+      }
+    }
+  }
+
+  // Subtle shadow tint under solid 2F overhang so the sunlit atrium well pops!
+  for (let ty = 0; ty < layout.height; ty++) {
+    const upperRow = layout.tiles[ty];
+    const lowerRow = lower.tiles[ty];
+    if (!upperRow || !lowerRow) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      if (
+        lowerRow[tx] === 'wall_top' ||
+        lowerRow[tx] === 'void' ||
+        lowerRow[tx] === 'empty'
+      ) {
+        continue;
+      }
+      if (upperRow[tx] !== 'void' && upperRow[tx] !== 'empty') {
+        c.fillStyle = 'rgba(8, 12, 22, 0.20)';
+        c.fillRect(tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+      }
+    }
+  }
+
+  lowerFloorCacheKey = key;
+  lowerFloorCacheSurface = s;
+  return s;
+}
+
+function getCachedUpperRimSurface(layout: OfficeLayout): SpriteSurface {
+  const key = `${layout.width}x${layout.height}|${JSON.stringify(layout.tiles)}`;
+  if (upperRimCacheSurface && upperRimCacheKey === key) {
+    return upperRimCacheSurface;
+  }
+
+  const s = createSurface(layout.width * TILE_SIZE, layout.height * TILE_SIZE);
+  const c = get2DContext(s);
+  c.fillStyle = '#273144';
+  for (let ty = 0; ty < layout.height; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      if (row[tx] !== 'void' && row[tx] !== 'empty') {
+        c.fillRect(tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+      }
+    }
+  }
+  upperRimCacheKey = key;
+  upperRimCacheSurface = s;
+  return s;
+}
+
+function getCachedSlabSurface(layout: OfficeLayout, fillColor: string): SpriteSurface {
+  const tiles = layout.lowerFloor ? layout.lowerFloor.tiles : layout.tiles;
+  const key = `${layout.width}x${layout.height}|${JSON.stringify(tiles)}`;
+  const cached = slabCache.get(fillColor);
+  if (cached && cached.key === key) {
+    return cached.surface;
+  }
+
+  const s = createSurface(layout.width * TILE_SIZE, layout.height * TILE_SIZE);
+  const c = get2DContext(s);
+  c.fillStyle = fillColor;
+  for (let ty = 0; ty < layout.height; ty++) {
+    const row = tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < layout.width; tx++) {
+      const tile = row[tx];
+      if (tile !== 'empty' && tile !== 'void') {
+        c.fillRect(tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+      }
+    }
+  }
+  slabCache.set(fillColor, { key, surface: s });
   return s;
 }
 
@@ -571,37 +690,6 @@ function wrapSpeechLines(
   return lines.length > 0 ? lines.slice(0, 2) : ['...'];
 }
 
-function drawWallClockOverlay(
-  ctx: CanvasRenderingContext2D,
-  sx: number,
-  sy: number,
-  zoom: number
-): void {
-  const r = Math.max(7, Math.round(7 * Math.min(2, zoom * 0.75)));
-  const d = new Date();
-  const minAng = (d.getMinutes() / 60) * Math.PI * 2 - Math.PI / 2;
-  const hrAng = (((d.getHours() % 12) + d.getMinutes() / 60) / 12) * Math.PI * 2 - Math.PI / 2;
-
-  ctx.save();
-  ctx.fillStyle = '#f8fafc';
-  ctx.strokeStyle = '#1e293b';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(sx, sy, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(sx, sy);
-  ctx.lineTo(sx + Math.cos(hrAng) * (r * 0.55), sy + Math.sin(hrAng) * (r * 0.55));
-  ctx.moveTo(sx, sy);
-  ctx.lineTo(sx + Math.cos(minAng) * (r * 0.78), sy + Math.sin(minAng) * (r * 0.78));
-  ctx.stroke();
-  ctx.restore();
-}
-
 export function renderOfficeScene(input: RenderSceneInput): void {
   const {
     ctx,
@@ -683,45 +771,76 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     return { sx: Math.round(p.sx), sy: Math.round(p.sy) };
   };
 
-  // Real-time analog wall clock centered on north wall (keep on Old Office in side-by-side layout)
-  const clockTileX = layout.width >= 38 ? 14 : layout.width / 2;
-  const clockPos = toScreen(clockTileX * TILE_SIZE, 1.45 * TILE_SIZE, flat ? 0 : 28);
-  if (clockPos.sx > -30 && clockPos.sx < width + 30 && clockPos.sy > -30 && clockPos.sy < height + 30) {
-    drawWallClockOverlay(ctx, clockPos.sx, clockPos.sy, zoom);
-  }
+  const upperElev = getFloorElevation(layout, 1);
+  const localPlayer = players.find((p) => p.userId === input.localUserId);
+  const localFloor = editorPreview?.active
+    ? editorPreview.editorFloor ?? 1
+    : localPlayer?.floor ?? 1;
+  const upperAlpha = input.upperFloorAlpha ?? 1;
 
-  // Zone headers
+  // Zone headers (2F zones when visible, 1F zones when downstairs or peeking into atrium)
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-  for (const z of layout.zones) {
-    const pos = toScreen(z.x * TILE_SIZE + 16, z.y * TILE_SIZE - 8, flat ? 0 : 12);
-    if (pos.sx < -120 || pos.sx > width + 120 || pos.sy < -40 || pos.sy > height + 40) continue;
-    const textW = ctx.measureText(z.label).width + 14;
-    const cx = Math.max(textW / 2 + 6, Math.min(width - textW / 2 - 6, pos.sx));
-    const cy = Math.max(14, Math.min(height - 14, pos.sy));
-    ctx.fillStyle = 'rgba(13, 20, 34, 0.82)';
-    ctx.fillRect(cx - textW / 2, cy - 9, textW, 18);
-    ctx.strokeStyle = z.color;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(cx - textW / 2 + 0.5, cy - 8.5, textW - 1, 17);
-    ctx.fillStyle = z.color;
-    ctx.fillText(z.label, cx, cy + 0.5);
+  if ((!layout.lowerFloor || upperAlpha > 0.45) && (!flat || !editorPreview?.active || localFloor === 1)) {
+    for (const z of layout.zones) {
+      const pos = toScreen(z.x * TILE_SIZE + 16, z.y * TILE_SIZE - 8, flat ? 0 : upperElev + 12);
+      if (pos.sx < -120 || pos.sx > width + 120 || pos.sy < -40 || pos.sy > height + 40) continue;
+      const textW = ctx.measureText(z.label).width + 14;
+      const cx = Math.max(textW / 2 + 6, Math.min(width - textW / 2 - 6, pos.sx));
+      const cy = Math.max(14, Math.min(height - 14, pos.sy));
+      ctx.globalAlpha = layout.lowerFloor ? Math.min(1, upperAlpha) : 1;
+      ctx.fillStyle = 'rgba(13, 20, 34, 0.82)';
+      ctx.fillRect(cx - textW / 2, cy - 9, textW, 18);
+      ctx.strokeStyle = z.color;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - textW / 2 + 0.5, cy - 8.5, textW - 1, 17);
+      ctx.fillStyle = z.color;
+      ctx.fillText(z.label, cx, cy + 0.5);
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (layout.lowerFloor && (localFloor === 0 || !flat)) {
+    for (const z of layout.lowerFloor.zones) {
+      if (flat && localFloor === 1) continue;
+      const pos = toScreen(z.x * TILE_SIZE + 16, z.y * TILE_SIZE - 8, flat ? 0 : 12);
+      if (pos.sx < -120 || pos.sx > width + 120 || pos.sy < -40 || pos.sy > height + 40) continue;
+      const textW = ctx.measureText(z.label).width + 14;
+      const cx = Math.max(textW / 2 + 6, Math.min(width - textW / 2 - 6, pos.sx));
+      const cy = Math.max(14, Math.min(height - 14, pos.sy));
+      ctx.globalAlpha = localFloor === 0 ? 1 : 0.72;
+      ctx.fillStyle = 'rgba(13, 20, 34, 0.82)';
+      ctx.fillRect(cx - textW / 2, cy - 9, textW, 18);
+      ctx.strokeStyle = z.color;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - textW / 2 + 0.5, cy - 8.5, textW - 1, 17);
+      ctx.fillStyle = z.color;
+      ctx.fillText(z.label, cx, cy + 0.5);
+    }
+    ctx.globalAlpha = 1;
   }
 
-  // Desk owner plaques
-  ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
-  for (const item of layout.furniture) {
-    if (item.type !== 'desk_slot') continue;
-    const assign = assignmentByDesk.get(item.id);
-    const label = assign ? assign.ownerName : item.meta?.deskLabel ?? 'Open Desk';
-    const pos = toScreen((item.x + item.w / 2) * TILE_SIZE, (item.y + item.h) * TILE_SIZE + 4, 0);
-    if (pos.sx < -80 || pos.sx > width + 80 || pos.sy < -30 || pos.sy > height + 30) continue;
-    const w = ctx.measureText(label).width + 10;
-    ctx.fillStyle = assign ? 'rgba(13, 20, 34, 0.88)' : 'rgba(27, 38, 56, 0.72)';
-    ctx.fillRect(pos.sx - w / 2, pos.sy - 7, w, 14);
-    ctx.fillStyle = assign ? '#f5c84c' : '#94a3b8';
-    ctx.fillText(label, pos.sx, pos.sy + 0.5);
+  // Desk owner plaques (2F)
+  if (!layout.lowerFloor || !flat || localFloor === 1) {
+    ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif';
+    ctx.globalAlpha = layout.lowerFloor ? Math.max(0.2, upperAlpha) : 1;
+    for (const item of layout.furniture) {
+      if (item.type !== 'desk_slot') continue;
+      const assign = assignmentByDesk.get(item.id);
+      const label = assign ? assign.ownerName : item.meta?.deskLabel ?? 'Open Desk';
+      const pos = toScreen(
+        (item.x + item.w / 2) * TILE_SIZE,
+        (item.y + item.h) * TILE_SIZE + 4,
+        flat ? 0 : upperElev
+      );
+      if (pos.sx < -80 || pos.sx > width + 80 || pos.sy < -30 || pos.sy > height + 30) continue;
+      const w = ctx.measureText(label).width + 10;
+      ctx.fillStyle = assign ? 'rgba(13, 20, 34, 0.88)' : 'rgba(27, 38, 56, 0.72)';
+      ctx.fillRect(pos.sx - w / 2, pos.sy - 7, w, 14);
+      ctx.fillStyle = assign ? '#f5c84c' : '#94a3b8';
+      ctx.fillText(label, pos.sx, pos.sy + 0.5);
+    }
+    ctx.globalAlpha = 1;
   }
 
   // Players: nameplates (with overlap separation), HP bars, status dots, custom status, emotes, speech bubbles
@@ -729,16 +848,32 @@ export function renderOfficeScene(input: RenderSceneInput): void {
 
   for (const p of players) {
     if (p.isDead) continue;
+    const pFloor = p.floor ?? 1;
+    const pZ = flat ? 0 : p.z ?? getFloorElevation(layout, pFloor);
+    const otherFloor = Boolean(layout.lowerFloor && pFloor !== localFloor);
+    if (flat && otherFloor) {
+      // In flat 2D on 2F, only show 1F peers standing inside the open void well
+      const ptx = Math.floor(p.x / TILE_SIZE);
+      const pty = Math.floor(p.y / TILE_SIZE);
+      if (!(localFloor === 1 && layout.tiles[pty]?.[ptx] === 'void')) continue;
+    }
+
     const headScreen = toScreen(
       p.x,
       p.y - (flat ? 32 : 0),
-      flat ? 0 : p.sittingChairId ? 36 : 33
+      flat ? 0 : pZ + (p.sittingChairId ? 36 : 33)
     );
     const statusMeta = STATUS_META[p.status];
     const isMe = p.userId === localUserId;
 
+    ctx.save();
+    if (!isMe && otherFloor && localFloor === 0 && upperAlpha < 0.45) {
+      ctx.globalAlpha = 0.35;
+    }
+
     ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
-    const nameText = p.displayName + (isMe ? ' (You)' : '');
+    const floorTag = otherFloor ? ` · ${pFloor === 1 ? '2F' : '1F'}` : '';
+    const nameText = p.displayName + (isMe ? ' (You)' : '') + floorTag;
     const nameW = ctx.measureText(nameText).width;
     const pillW = nameW + 20;
     let pillX = Math.round(headScreen.sx - pillW / 2);
@@ -831,6 +966,48 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       }
     }
 
+    if (p.sfxText && p.sfxExpiresAt && p.sfxExpiresAt > now) {
+      ctx.save();
+      const remaining = Math.max(0, p.sfxExpiresAt - now);
+      const t = Math.min(1, remaining / 2400);
+      const age = 2400 - remaining;
+      const popScale =
+        age < 170
+          ? 0.65 + Math.sin((age / 170) * (Math.PI * 0.62)) * 0.45
+          : 1;
+      const fadeAlpha = Math.max(0, Math.min(1, remaining / 420));
+      const floatOffset = (1 - t) * 20;
+      const color = p.sfxColor || '#f5c84c';
+
+      ctx.font = 'bold 11px Silkscreen, ui-monospace, monospace';
+      const tw = ctx.measureText(p.sfxText).width;
+      const bw = Math.ceil(tw + 18);
+      const bh = 22;
+      const cx = Math.max(bw / 2 + 8, Math.min(width - bw / 2 - 8, anchorX));
+      const cy = Math.max(24, pillY - (p.customStatus ? 46 : 32) - floatOffset);
+
+      ctx.translate(cx, cy);
+      ctx.scale(popScale, popScale);
+      ctx.globalAlpha = fadeAlpha;
+
+      const rx = -bw / 2;
+      const ry = -bh / 2;
+      const rad = 11;
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, bw, bh, rad);
+      ctx.fillStyle = 'rgba(11, 16, 27, 0.94)';
+      ctx.fill();
+      ctx.lineWidth = 1.75;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = color;
+      ctx.fillText(p.sfxText, 0, 1);
+      ctx.restore();
+    }
+
     if (p.speechText) {
       ctx.save();
       ctx.font = '600 11.5px ui-sans-serif, system-ui, sans-serif';
@@ -899,6 +1076,8 @@ export function renderOfficeScene(input: RenderSceneInput): void {
       }
       ctx.restore();
     }
+
+    ctx.restore();
   }
 
   // Floating combat damage & heal numbers
@@ -928,7 +1107,7 @@ export function renderOfficeScene(input: RenderSceneInput): void {
     const pos = toScreen(
       (item.x + item.w / 2) * TILE_SIZE,
       item.y * TILE_SIZE - 8,
-      flat ? 0 : 28
+      flat ? 0 : getFloorElevation(layout, localFloor) + 28
     );
     const text = `[E] ${label}`;
     ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -989,28 +1168,125 @@ function renderClassic2D(
   const minTy = Math.max(0, Math.floor(camTop / TILE_SIZE) - 1);
   const maxTy = Math.min(layout.height - 1, Math.ceil((camTop + height / zoom) / TILE_SIZE) + 1);
 
+  const localPlayer2D = players.find((p) => p.userId === input.localUserId);
+  const activeFloor2D: FloorLevel = editorPreview?.active
+    ? editorPreview.editorFloor ?? 1
+    : localPlayer2D?.floor ?? 1;
+  const activeTiles2D = getFloorTiles(layout, activeFloor2D);
+  const activeFurniture2D = getFloorFurniture(layout, activeFloor2D);
+  const wallLayoutView =
+    activeFloor2D === 0 ? { ...layout, tiles: activeTiles2D } : layout;
+
   for (let ty = minTy; ty <= maxTy; ty++) {
-    const row = layout.tiles[ty];
+    const row = activeTiles2D[ty];
     if (!row) continue;
     for (let tx = minTx; tx <= maxTx; tx++) {
       const tile = row[tx];
+      if (tile === 'empty') {
+        if (editorPreview?.active) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+          ctx.fillRect(tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+        }
+        continue;
+      }
+      if (activeFloor2D === 1 && tile === 'void' && layout.lowerFloor) {
+        const lowerTile = layout.lowerFloor.tiles[ty]?.[tx] ?? 'floor_wood';
+        if (lowerTile === 'empty' || lowerTile === 'void') continue;
+        const lowerSpr = atlas.tiles[lowerTile] ?? atlas.tiles.floor_wood;
+        ctx.drawImage(lowerSpr as CanvasImageSource, tx * TILE_SIZE, ty * TILE_SIZE);
+        ctx.fillStyle = 'rgba(8, 12, 22, 0.28)';
+        ctx.fillRect(tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+        continue;
+      }
       const autoFam = getAutoWallFamily(tile);
       const sprite = autoFam
-        ? getAutoWallSprite(autoFam, getAutoWallMask(layout, tx, ty, tile))
+        ? getAutoWallSprite(autoFam, getAutoWallMask(wallLayoutView, tx, ty, tile))
         : atlas.tiles[tile] ?? atlas.tiles.floor_check;
       ctx.drawImage(sprite as CanvasImageSource, tx * TILE_SIZE, ty * TILE_SIZE);
     }
   }
 
+  // Draw top-down grand staircase treads in classic 2D mode
+  if (layout.lowerFloor) {
+    for (const stair of layout.lowerFloor.stairs) {
+      const sx = stair.x * TILE_SIZE;
+      const sy = stair.y * TILE_SIZE;
+      const sw = stair.w * TILE_SIZE;
+      const sh = stair.h * TILE_SIZE;
+      const steps = 6;
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        ctx.fillStyle = i % 2 === 0 ? '#9f7b58' : '#856444';
+        if (stair.downDir === 'up' || stair.downDir === 'down') {
+          ctx.fillRect(sx, sy + t * sh, sw, sh / steps);
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+          ctx.fillRect(sx, sy + t * sh, sw, 1.5);
+        } else {
+          ctx.fillRect(sx + t * sw, sy, sw / steps, sh);
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+          ctx.fillRect(sx + t * sw, sy, 1.5, sh);
+        }
+      }
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+    }
+  }
+
+  // When editing 1F in 2D, draw a faint skylight footprint showing the 2F atrium cutout
+  if (editorPreview?.active && activeFloor2D === 0) {
+    ctx.save();
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      const upperRow = layout.tiles[ty];
+      if (!upperRow) continue;
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        if (upperRow[tx] !== 'void') continue;
+        const ox = tx * TILE_SIZE;
+        const oy = ty * TILE_SIZE;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+        ctx.fillRect(ox, oy, TILE_SIZE, TILE_SIZE);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        if (layout.tiles[ty - 1]?.[tx] !== 'void') {
+          ctx.beginPath();
+          ctx.moveTo(ox, oy + 0.75);
+          ctx.lineTo(ox + TILE_SIZE, oy + 0.75);
+          ctx.stroke();
+        }
+        if (layout.tiles[ty + 1]?.[tx] !== 'void') {
+          ctx.beginPath();
+          ctx.moveTo(ox, oy + TILE_SIZE - 0.75);
+          ctx.lineTo(ox + TILE_SIZE, oy + TILE_SIZE - 0.75);
+          ctx.stroke();
+        }
+        if (layout.tiles[ty]?.[tx - 1] !== 'void') {
+          ctx.beginPath();
+          ctx.moveTo(ox + 0.75, oy);
+          ctx.lineTo(ox + 0.75, oy + TILE_SIZE);
+          ctx.stroke();
+        }
+        if (layout.tiles[ty]?.[tx + 1] !== 'void') {
+          ctx.beginPath();
+          ctx.moveTo(ox + TILE_SIZE - 0.75, oy);
+          ctx.lineTo(ox + TILE_SIZE - 0.75, oy + TILE_SIZE);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   // Cross-type wall face bridges (drawn after base tiles so they sit flush on neighbor wall faces)
   for (let ty = minTy; ty <= maxTy; ty++) {
-    const row = layout.tiles[ty];
+    const row = activeTiles2D[ty];
     if (!row) continue;
     for (let tx = minTx; tx <= maxTx; tx++) {
       const tile = row[tx];
       const fam = getAutoWallFamily(tile);
       if (fam !== 'glass' && fam !== 'divider_blue' && fam !== 'divider_amber') continue;
-      const bMask = getWallFaceBridgeMask(layout, tx, ty, tile);
+      const bMask = getWallFaceBridgeMask(wallLayoutView, tx, ty, tile);
       if (bMask === 0) continue;
 
       const ox = tx * TILE_SIZE;
@@ -1047,7 +1323,7 @@ function renderClassic2D(
     }
   }
 
-  for (const item of layout.furniture) {
+  for (const item of activeFurniture2D) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') {
       const spr = atlas.furniture[item.type];
       if (spr) {
@@ -1164,7 +1440,7 @@ function renderClassic2D(
       ctx.restore();
     }
 
-    if (editorPreview.showSpawn) {
+    if (editorPreview.showSpawn && activeFloor2D === 1) {
       const spx = layout.spawn.x * TILE_SIZE;
       const spy = layout.spawn.y * TILE_SIZE;
       ctx.save();
@@ -1200,8 +1476,21 @@ function renderClassic2D(
         const { seat, back } = getChairSpritePair(atlas, DEFAULT_CHAIR_COLOR, pDir);
         ctx.drawImage(seat as CanvasImageSource, px, py);
         ctx.drawImage(back as CanvasImageSource, px, py);
-      } else if (pType === 'spark_pet') {
-        drawPetBillboard(ctx, getOfficePetSpriteSet().frames[`${pDir}_idle`], px + pw / 2, py + ph / 2, 1, 0);
+      } else if (pType === 'signboard') {
+        drawSignboard2D(
+          ctx,
+          {
+            id: '__preview_signboard__',
+            type: 'signboard',
+            x: editorPreview.hoverTileX,
+            y: editorPreview.hoverTileY,
+            w: editorPreview.w ?? 3,
+            h: editorPreview.h ?? 1,
+            dir: pDir,
+            meta: { signboard: DEFAULT_SIGNBOARD_CONFIG },
+          },
+          now
+        );
       } else {
         const spr = atlas.furniture[pType];
         if (spr) {
@@ -1240,18 +1529,15 @@ function renderClassic2D(
 
   const entities: RenderableEntity[] = [];
 
-  for (const item of layout.furniture) {
+  for (const item of activeFurniture2D) {
     if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
 
-    if (item.type === 'spark_pet') {
-      const pose = editorPreview?.active ? { item, bob: 0, pose: 'idle' as const } : getRoamingPetPose(layout, item, Date.now());
-      const petX = (pose.item.x + 0.5) * TILE_SIZE;
-      const petY = (pose.item.y + 0.5) * TILE_SIZE;
-      const sprite = getOfficePetSpriteSet().frames[`${pose.item.dir ?? 'down'}_${pose.pose}`];
+    if (item.type === 'signboard') {
+      const footY = Math.round((item.y + item.h) * TILE_SIZE);
       entities.push({
-        sortY: petY,
+        sortY: footY,
         subLayer: 2,
-        draw: (c) => drawPetBillboard(c, sprite, petX, petY, 1, pose.bob),
+        draw: (c) => drawSignboard2D(c, item, now),
       });
       continue;
     }
@@ -1373,7 +1659,7 @@ function renderClassic2D(
     const pose = resolveAvatarPose(p, now);
     const sprite = spriteSet.frames[`${p.dir}_${pose}`];
     const isSit = Boolean(p.sittingChairId);
-    const lunge = input.showCombat && now < p.attackAnimUntil ? 4 : 0;
+    const lunge = now < p.attackAnimUntil ? 5 : 0;
     const lx = lunge ? Math.round(Math.cos(p.attackAngle) * lunge) : 0;
     const ly = lunge ? Math.round(Math.sin(p.attackAngle) * lunge) : 0;
     const drawX = Math.round(p.x - 12 + lx);
@@ -1435,7 +1721,7 @@ function renderClassic2D(
       : [];
     if (selIds.length > 0) {
       const selSet = new Set(selIds);
-      const selItems = layout.furniture.filter((f) => selSet.has(f.id));
+      const selItems = activeFurniture2D.filter((f) => selSet.has(f.id));
       if (selItems.length > 0) {
         let minX = Infinity;
         let minY = Infinity;
@@ -1482,7 +1768,7 @@ function renderClassic2D(
   }
 
   if (editorPreview?.active && editorPreview.dangerHoverId) {
-    const target = layout.furniture.find((f) => f.id === editorPreview.dangerHoverId);
+    const target = activeFurniture2D.find((f) => f.id === editorPreview.dangerHoverId);
     if (target) {
       const dx = Math.round(target.x * TILE_SIZE);
       const dy = Math.round(target.y * TILE_SIZE);
@@ -1526,9 +1812,10 @@ function renderClassic2D(
   for (const pt of particles) {
     const alpha = Math.max(0, pt.life / pt.maxLife);
     ctx.globalAlpha = alpha;
-    if ((pt.kind === 'note' || pt.kind === 'heal') && pt.label) {
+    if ((pt.kind === 'note' || pt.kind === 'heal' || pt.kind === 'spark') && pt.label) {
       ctx.fillStyle = pt.color;
-      ctx.font = 'bold 9px monospace';
+      ctx.font = 'bold 11px ui-sans-serif, system-ui, monospace';
+      ctx.textAlign = 'center';
       ctx.fillText(pt.label, Math.round(pt.x), Math.round(pt.y));
     } else {
       ctx.fillStyle = pt.color;
@@ -1539,9 +1826,11 @@ function renderClassic2D(
   }
 
   for (const slash of input.slashes ?? []) {
+    if ((slash.floor ?? 1) !== activeFloor2D) continue;
     drawCombatSlashAtScreen(ctx, slash, slash.x, slash.y - 10, 1, now, 0, 1);
   }
   for (const proj of input.projectiles ?? []) {
+    if ((proj.floor ?? 1) !== activeFloor2D) continue;
     drawCombatProjectileAtScreen(ctx, proj, proj.x, proj.y - 12, 1, 0);
   }
 
@@ -1578,7 +1867,7 @@ function renderClassic2D(
     };
     const intensity = lighting === 'night' ? 0.34 : 0.16;
 
-    for (const item of layout.furniture) {
+    for (const item of activeFurniture2D) {
       if (item.type === 'desk_slot') {
         const custom = deskCustomizations[item.id];
         const isLit = deskOccupied.get(item.id) || assignmentByDesk.has(item.id);
@@ -1630,6 +1919,16 @@ function renderClassic2D(
           76,
           `rgba(235, 245, 255, ${intensity * 0.95})`
         );
+      } else if (item.type === 'signboard') {
+        const sc = normalizeSignboardConfig(item.meta?.signboard);
+        if (sc.boardStyle === 'neon' || sc.boardStyle === 'marquee' || sc.glow) {
+          drawGlow(
+            (item.x + item.w / 2) * TILE_SIZE,
+            (item.y + item.h / 2) * TILE_SIZE - sc.standHeight * 0.45 - sc.heightPx * 0.35,
+            Math.max(48, sc.widthTiles * 22),
+            hexToRgba(sc.borderColor, intensity * 1.15)
+          );
+        }
       }
     }
     ctx.restore();
@@ -1669,40 +1968,24 @@ function renderDiorama25D(
 
   const worldW = layout.width * TILE_SIZE;
   const worldH = layout.height * TILE_SIZE;
-  const floorSurface = getCachedFloorSurface(layout, deskCustomizations);
+  const lower = layout.lowerFloor;
+  const hasLower = Boolean(lower);
+  const elev = lower?.elevationPx ?? 0;
+  const upperAlpha = hasLower ? Math.max(0.12, Math.min(1, input.upperFloorAlpha ?? 1)) : 1;
 
-  const slabDepth = 12;
-  for (let s = slabDepth; s >= 1; s -= 2) {
-    const p = projectWorld(worldW / 2, worldH / 2, -s, camera, width, height);
-    ctx.save();
-    ctx.translate(Math.round(p.sx), Math.round(p.sy));
-    ctx.scale(zoom, zoom * camera.squash);
-    ctx.rotate(camera.yaw);
-    ctx.fillStyle = s > 6 ? '#1b2130' : '#2b3448';
-    ctx.fillRect(-worldW / 2, -worldH / 2, worldW, worldH);
-    ctx.restore();
-  }
-
-  const floorCenter = projectWorld(worldW / 2, worldH / 2, 0, camera, width, height);
-  ctx.save();
-  ctx.translate(Math.round(floorCenter.sx), Math.round(floorCenter.sy));
-  ctx.scale(zoom, zoom * camera.squash);
-  ctx.rotate(camera.yaw);
-  ctx.drawImage(floorSurface as CanvasImageSource, -worldW / 2, -worldH / 2);
-  ctx.restore();
-
-  const drawFloorQuad = (
+  const drawFloorQuadAtZ = (
     x0: number,
     y0: number,
     w: number,
     h: number,
+    wz: number,
     stroke: string,
     fill?: string
   ) => {
-    const a = projectWorld(x0, y0, 0, camera, width, height);
-    const b = projectWorld(x0 + w, y0, 0, camera, width, height);
-    const c = projectWorld(x0 + w, y0 + h, 0, camera, width, height);
-    const d = projectWorld(x0, y0 + h, 0, camera, width, height);
+    const a = projectWorld(x0, y0, wz, camera, width, height);
+    const b = projectWorld(x0 + w, y0, wz, camera, width, height);
+    const c = projectWorld(x0 + w, y0 + h, wz, camera, width, height);
+    const d = projectWorld(x0, y0 + h, wz, camera, width, height);
     ctx.beginPath();
     ctx.moveTo(a.sx, a.sy);
     ctx.lineTo(b.sx, b.sy);
@@ -1718,47 +2001,411 @@ function renderDiorama25D(
     ctx.stroke();
   };
 
-  if (walkMarker && now < walkMarker.until) {
-    const pulse = 0.5 + 0.5 * Math.sin(now * 0.015);
-    drawFloorQuad(
-      walkMarker.x * TILE_SIZE + 4,
-      walkMarker.y * TILE_SIZE + 4,
-      TILE_SIZE - 8,
-      TILE_SIZE - 8,
-      `rgba(96, 165, 250, ${0.5 + pulse * 0.45})`
-    );
-  }
-
-  if (hoveredItem) {
-    drawFloorQuad(
-      hoveredItem.x * TILE_SIZE,
-      hoveredItem.y * TILE_SIZE,
-      hoveredItem.w * TILE_SIZE,
-      hoveredItem.h * TILE_SIZE,
-      'rgba(245, 200, 76, 0.85)',
-      'rgba(245, 200, 76, 0.14)'
-    );
-  }
-
   interface StackedDrawItem {
     depth: number;
     subLayer: number;
     draw: () => void;
   }
 
-  const stackItems: StackedDrawItem[] = [];
   const cs = Math.cos(camera.yaw);
   const sn = Math.sin(camera.yaw);
   const floorDepth = (wx: number, wy: number) =>
     (wx - camera.x) * sn + (wy - camera.y) * cs;
 
   const backCutMaxZ = cs < -0.15 ? 16 : undefined;
+  const atlas = getOfficeSpriteAtlas();
+
+  const pushLayerFurniture = (
+    target: StackedDrawItem[],
+    items: FurnitureItem[],
+    baseZ: number,
+    isUpper: boolean
+  ) => {
+    for (const item of items) {
+      if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
+
+      const wx = (item.x + item.w / 2) * TILE_SIZE;
+      const wy = (item.y + item.h / 2) * TILE_SIZE;
+
+      if (item.type === 'chair') {
+        const dir = item.dir ?? 'up';
+        const pairedDeskId = item.meta?.pairedDeskId;
+        const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
+        const chairColor = custom?.chairColor ?? DEFAULT_CHAIR_COLOR;
+        const stack = getChairStack(chairColor, dir);
+        const anchor = getChairSeatAnchor(item, layout, isUpper ? 1 : 0);
+        target.push({
+          depth: floorDepth(anchor.x, anchor.y) - 2,
+          subLayer: 0,
+          draw: () => drawSpriteStack(ctx, stack, anchor.x, anchor.y, baseZ, 0, camera, width, height),
+        });
+        continue;
+      }
+
+      if (item.type === 'desk_slot') {
+        const custom = deskCustomizations[item.id];
+        const lit = Boolean(deskOccupied.get(item.id) || assignmentByDesk.has(item.id));
+        const stack = getDeskStack(custom, lit);
+        const turn = dirToTurnRad(item.dir ?? 'down');
+        target.push({
+          depth: floorDepth(wx, wy),
+          subLayer: 2,
+          draw: () => drawSpriteStack(ctx, stack, wx, wy, baseZ, turn, camera, width, height),
+        });
+        continue;
+      }
+
+      if (item.type === 'signboard') {
+        target.push({
+          depth: floorDepth(wx, wy),
+          subLayer: 2,
+          draw: () =>
+            drawSignboard25D(ctx, item, baseZ, now, camera, width, height, zoom),
+        });
+        continue;
+      }
+
+      const lampLit = item.type === 'floor_lamp' ? floorLampStates[item.id] !== false : true;
+      const stack = getFurnitureStack(item, { lampLit });
+      if (!stack) continue;
+      const furnTurn = dirToTurnRad(item.dir ?? 'down');
+      target.push({
+        depth: floorDepth(wx, wy),
+        subLayer: 2,
+        draw: () => drawSpriteStack(ctx, stack, wx, wy, baseZ, furnTurn, camera, width, height),
+      });
+    }
+  };
+
+  const pushLayerPlayers = (
+    target: StackedDrawItem[],
+    layerPlayers: SimPlayer[],
+    furnitureList: FurnitureItem[],
+    floorNum: 0 | 1
+  ) => {
+    for (const p of layerPlayers) {
+      if (p.isDead) continue;
+      const pZ = p.z ?? getFloorElevation(layout, floorNum);
+      const spriteSet = getAvatarSpriteSet(p.avatar);
+      const pose = resolveAvatarPose(p, now);
+      const heldSpr = p.heldItem !== 'none' ? atlas.heldItems[p.heldItem] ?? null : null;
+      const hitFlash = Boolean(input.showCombat && now < p.hitFlashUntil);
+      const spawnProtected = Boolean(input.showCombat && now < p.spawnProtectedUntil);
+      const lunge = now < p.attackAnimUntil ? 5 : 0;
+      const lx = lunge ? Math.cos(p.attackAngle) * lunge : 0;
+      const ly = lunge ? Math.sin(p.attackAngle) * lunge : 0;
+
+      if (p.sittingChairId) {
+        const chair = furnitureList.find((f) => f.id === p.sittingChairId);
+        if (chair) {
+          const chairDir = chair.dir ?? 'up';
+          const anchor = getChairSeatAnchor(chair, layout, floorNum);
+          const screenDir = projectDirToScreen(chairDir, camera.yaw);
+          const sitPose: 'sit1' | 'sit2' = pose === 'sit2' ? 'sit2' : 'sit1';
+          const sprite = spriteSet.frames[`${screenDir}_${sitPose}`];
+          target.push({
+            depth: floorDepth(anchor.x, anchor.y) + 1,
+            subLayer: 2,
+            draw: () =>
+              drawAvatarBillboard(
+                ctx,
+                sprite,
+                heldSpr,
+                screenDir,
+                anchor.x + lx,
+                anchor.y + ly,
+                pZ + 5,
+                true,
+                hitFlash,
+                spawnProtected,
+                now,
+                camera,
+                width,
+                height
+              ),
+          });
+          continue;
+        }
+      }
+      const screenDir = projectDirToScreen(p.dir, camera.yaw);
+      const sprite = spriteSet.frames[`${screenDir}_${pose}`];
+      target.push({
+        depth: floorDepth(p.x, p.y) + 1,
+        subLayer: 3,
+        draw: () =>
+          drawAvatarBillboard(
+            ctx,
+            sprite,
+            heldSpr,
+            screenDir,
+            p.x + lx,
+            p.y + ly,
+            pZ,
+            false,
+            hitFlash,
+            spawnProtected,
+            now,
+            camera,
+            width,
+            height
+          ),
+      });
+    }
+  };
+
+  // ========================================================================
+  // PASS 1: 1ST FLOOR GROUND LEVEL (wz = 0) — Visible beneath the 2F atrium!
+  // ========================================================================
+  const slabDepth = 12;
+  for (let s = slabDepth; s >= 1; s -= 2) {
+    const p = projectWorld(worldW / 2, worldH / 2, -s, camera, width, height);
+    ctx.save();
+    ctx.translate(Math.round(p.sx), Math.round(p.sy));
+    ctx.scale(zoom, zoom * camera.squash);
+    ctx.rotate(camera.yaw);
+    const slabSurface = getCachedSlabSurface(layout, s > 6 ? '#1b2130' : '#2b3448');
+    ctx.drawImage(slabSurface as CanvasImageSource, -worldW / 2, -worldH / 2);
+    ctx.restore();
+  }
+
+  if (hasLower && lower) {
+    const lowerFloorSurface = getCachedLowerFloorSurface(layout);
+    if (lowerFloorSurface) {
+      const f0Center = projectWorld(worldW / 2, worldH / 2, 0, camera, width, height);
+      ctx.save();
+      ctx.translate(Math.round(f0Center.sx), Math.round(f0Center.sy));
+      ctx.scale(zoom, zoom * camera.squash);
+      ctx.rotate(camera.yaw);
+      ctx.drawImage(lowerFloorSurface as CanvasImageSource, -worldW / 2, -worldH / 2);
+      ctx.restore();
+    }
+
+    const lowerItems: StackedDrawItem[] = [];
+    for (let ty = 0; ty < layout.height; ty++) {
+      const row = lower.tiles[ty];
+      if (!row) continue;
+      for (let tx = 0; tx < layout.width; tx++) {
+        const tile = row[tx];
+        if (tile === 'empty' || tile === 'void') continue;
+        const st = getTileStack(tile);
+        if (!st) continue;
+        const wx = tx * TILE_SIZE + TILE_SIZE / 2;
+        const wy =
+          tile === 'wall_front' || tile === 'window'
+            ? ty * TILE_SIZE + 12
+            : ty * TILE_SIZE + TILE_SIZE / 2;
+        const isBackWall = ty <= 1 && (tile === 'wall_top' || tile === 'wall_front' || tile === 'window');
+        lowerItems.push({
+          depth: floorDepth(wx, wy),
+          subLayer: 1,
+          draw: () =>
+            drawSpriteStack(ctx, st, wx, wy, 0, 0, camera, width, height, {
+              maxZ: isBackWall ? backCutMaxZ : undefined,
+              shadow: tile !== 'wall_top',
+            }),
+        });
+      }
+    }
+
+    pushLayerFurniture(lowerItems, lower.furniture, 0, false);
+    const f0Players = players.filter((p) => (p.z ?? getFloorElevation(layout, p.floor ?? 1)) < elev * 0.5);
+    pushLayerPlayers(lowerItems, f0Players, lower.furniture, 0);
+
+    lowerItems.sort((a, b) => a.depth - b.depth || a.subLayer - b.subLayer);
+    for (let i = 0; i < lowerItems.length; i++) lowerItems[i].draw();
+
+    // Draw walk marker on 1F if local player is targeting downstairs
+    const localPlayer = players.find((p) => p.userId === input.localUserId);
+    if (walkMarker && now < walkMarker.until && localPlayer?.floor === 0) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.015);
+      drawFloorQuadAtZ(
+        walkMarker.x * TILE_SIZE + 4,
+        walkMarker.y * TILE_SIZE + 4,
+        TILE_SIZE - 8,
+        TILE_SIZE - 8,
+        0,
+        `rgba(56, 189, 248, ${0.5 + pulse * 0.45})`
+      );
+    }
+
+    // ========================================================================
+    // PASS 2: GRAND 3D STEPPED STAIRCASE (wz = 0 → elev)
+    // ========================================================================
+    const stepCount = 8;
+    for (const stair of lower.stairs) {
+      const sx0 = stair.x * TILE_SIZE;
+      const sy0 = stair.y * TILE_SIZE;
+      const sw = stair.w * TILE_SIZE;
+      const sh = stair.h * TILE_SIZE;
+
+      for (let i = 0; i < stepCount; i++) {
+        const t0 = i / stepCount;
+        const t1 = (i + 1) / stepCount;
+        const stepZ = ((i + 1) / stepCount) * elev;
+        let rx = sx0;
+        let ry = sy0;
+        let rw = sw;
+        let rh = sh;
+        if (stair.downDir === 'up') {
+          ry = sy0 + t0 * sh;
+          rh = (t1 - t0) * sh;
+        } else if (stair.downDir === 'down') {
+          ry = sy0 + (1 - t1) * sh;
+          rh = (t1 - t0) * sh;
+        } else if (stair.downDir === 'left') {
+          rx = sx0 + t0 * sw;
+          rw = (t1 - t0) * sw;
+        } else {
+          rx = sx0 + (1 - t1) * sw;
+          rw = (t1 - t0) * sw;
+        }
+        drawFloorQuadAtZ(rx, ry, rw, rh, stepZ, 'rgba(30,20,12,0.5)', i % 2 === 0 ? '#a9815a' : '#8f6b47');
+        // Vertical riser lip underneath each step
+        const rA = projectWorld(rx, ry + rh, stepZ, camera, width, height);
+        const rB = projectWorld(rx + rw, ry + rh, stepZ, camera, width, height);
+        const rC = projectWorld(rx + rw, ry + rh, Math.max(0, stepZ - elev / stepCount), camera, width, height);
+        const rD = projectWorld(rx, ry + rh, Math.max(0, stepZ - elev / stepCount), camera, width, height);
+        ctx.beginPath();
+        ctx.moveTo(rA.sx, rA.sy);
+        ctx.lineTo(rB.sx, rB.sy);
+        ctx.lineTo(rC.sx, rC.sy);
+        ctx.lineTo(rD.sx, rD.sy);
+        ctx.closePath();
+        ctx.fillStyle = '#5a4028';
+        ctx.fill();
+      }
+      // Subtle amber-gold top rail line along staircase sides
+      const railL0 = projectWorld(sx0, sy0, 8, camera, width, height);
+      const railL1 = projectWorld(sx0, sy0 + sh, elev + 12, camera, width, height);
+      const railR0 = projectWorld(sx0 + sw, sy0, 8, camera, width, height);
+      const railR1 = projectWorld(sx0 + sw, sy0 + sh, elev + 12, camera, width, height);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(245, 200, 76, 0.8)';
+      ctx.lineWidth = Math.max(1.5, 2 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(railL0.sx, railL0.sy);
+      ctx.lineTo(railL1.sx, railL1.sy);
+      ctx.moveTo(railR0.sx, railR0.sy);
+      ctx.lineTo(railR1.sx, railR1.sy);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // ========================================================================
+  // PASS 3: 2ND FLOOR MEZZANINE (wz = elev) WITH OPEN ATRIUM 'void' CUTOUT
+  // ========================================================================
+  ctx.save();
+  if (hasLower) ctx.globalAlpha = upperAlpha;
+
+  const upperFloorSurface = getCachedFloorSurface(layout, deskCustomizations);
+
+  // Extruded 2F slab rim around the open atrium cutout so the mezzanine reads with real thickness!
+  if (hasLower) {
+    const rimSurface = getCachedUpperRimSurface(layout);
+    for (const offsetZ of [-6, -4, -2]) {
+      const rp = projectWorld(worldW / 2, worldH / 2, elev + offsetZ, camera, width, height);
+      ctx.save();
+      ctx.translate(Math.round(rp.sx), Math.round(rp.sy));
+      ctx.scale(zoom, zoom * camera.squash);
+      ctx.rotate(camera.yaw);
+      ctx.drawImage(rimSurface as CanvasImageSource, -worldW / 2, -worldH / 2);
+      ctx.restore();
+    }
+  }
+
+  const floorCenter = projectWorld(worldW / 2, worldH / 2, elev, camera, width, height);
+  ctx.save();
+  ctx.translate(Math.round(floorCenter.sx), Math.round(floorCenter.sy));
+  ctx.scale(zoom, zoom * camera.squash);
+  ctx.rotate(camera.yaw);
+  ctx.drawImage(upperFloorSurface as CanvasImageSource, -worldW / 2, -worldH / 2);
+  ctx.restore();
+
+  // Auto-drawn Glass & Wood Balcony Railings around every 2F edge bordering 'void'
+  if (hasLower) {
+    const drawRailing = (x0: number, y0: number, x1: number, y1: number) => {
+      const b0 = projectWorld(x0, y0, elev, camera, width, height);
+      const b1 = projectWorld(x1, y1, elev, camera, width, height);
+      const t0 = projectWorld(x0, y0, elev + 13, camera, width, height);
+      const t1 = projectWorld(x1, y1, elev + 13, camera, width, height);
+      ctx.beginPath();
+      ctx.moveTo(b0.sx, b0.sy);
+      ctx.lineTo(b1.sx, b1.sy);
+      ctx.lineTo(t1.sx, t1.sy);
+      ctx.lineTo(t0.sx, t0.sy);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.24)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.5)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(t0.sx, t0.sy);
+      ctx.lineTo(t1.sx, t1.sy);
+      ctx.strokeStyle = '#c8a276';
+      ctx.lineWidth = Math.max(1.5, 2.1 * zoom);
+      ctx.stroke();
+    };
+
+    const isSolidUpper = (t?: OfficeLayout['tiles'][number][number]): boolean =>
+      Boolean(t && t !== 'void' && t !== 'empty');
+
+    for (let ty = 1; ty < layout.height - 1; ty++) {
+      for (let tx = 1; tx < layout.width - 1; tx++) {
+        if (layout.tiles[ty]?.[tx] !== 'void') continue;
+        if (findStairAtTile(layout, tx, ty)) continue;
+        // Draw railing along each solid neighbor edge bordering this 'void' tile
+        if (isSolidUpper(layout.tiles[ty - 1]?.[tx]) && !findStairAtTile(layout, tx, ty - 1)) {
+          drawRailing(tx * TILE_SIZE, ty * TILE_SIZE, (tx + 1) * TILE_SIZE, ty * TILE_SIZE);
+        }
+        if (isSolidUpper(layout.tiles[ty + 1]?.[tx]) && !findStairAtTile(layout, tx, ty + 1)) {
+          drawRailing(tx * TILE_SIZE, (ty + 1) * TILE_SIZE, (tx + 1) * TILE_SIZE, (ty + 1) * TILE_SIZE);
+        }
+        if (isSolidUpper(layout.tiles[ty]?.[tx - 1]) && !findStairAtTile(layout, tx - 1, ty)) {
+          drawRailing(tx * TILE_SIZE, ty * TILE_SIZE, tx * TILE_SIZE, (ty + 1) * TILE_SIZE);
+        }
+        if (isSolidUpper(layout.tiles[ty]?.[tx + 1]) && !findStairAtTile(layout, tx + 1, ty)) {
+          drawRailing((tx + 1) * TILE_SIZE, ty * TILE_SIZE, (tx + 1) * TILE_SIZE, (ty + 1) * TILE_SIZE);
+        }
+      }
+    }
+  }
+
+  const localP = players.find((p) => p.userId === input.localUserId);
+  if (walkMarker && now < walkMarker.until && (!hasLower || (localP?.floor ?? 1) === 1)) {
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.015);
+    drawFloorQuadAtZ(
+      walkMarker.x * TILE_SIZE + 4,
+      walkMarker.y * TILE_SIZE + 4,
+      TILE_SIZE - 8,
+      TILE_SIZE - 8,
+      elev,
+      `rgba(96, 165, 250, ${0.5 + pulse * 0.45})`
+    );
+  }
+
+  if (hoveredItem) {
+    drawFloorQuadAtZ(
+      hoveredItem.x * TILE_SIZE,
+      hoveredItem.y * TILE_SIZE,
+      hoveredItem.w * TILE_SIZE,
+      hoveredItem.h * TILE_SIZE,
+      elev,
+      'rgba(245, 200, 76, 0.85)',
+      'rgba(245, 200, 76, 0.14)'
+    );
+  }
+
+  const stackItems: StackedDrawItem[] = [];
 
   for (let ty = 0; ty < layout.height; ty++) {
     const row = layout.tiles[ty];
     if (!row) continue;
     for (let tx = 0; tx < layout.width; tx++) {
       const tile = row[tx];
+      if (tile === 'void' || tile === 'empty') continue;
       const autoFam = getAutoWallFamily(tile);
       const st = autoFam
         ? getAutoWallStack(autoFam, getAutoWallMask(layout, tx, ty, tile))
@@ -1774,7 +2421,7 @@ function renderDiorama25D(
         depth: floorDepth(wx, wy),
         subLayer: 1,
         draw: () =>
-          drawSpriteStack(ctx, st, wx, wy, 0, 0, camera, width, height, {
+          drawSpriteStack(ctx, st, wx, wy, elev, 0, camera, width, height, {
             maxZ: isBackWall ? backCutMaxZ : undefined,
             shadow: tile !== 'wall_top',
           }),
@@ -1796,7 +2443,7 @@ function renderDiorama25D(
               depth: floorDepth(br.bx, br.by),
               subLayer: 1,
               draw: () =>
-                drawSpriteStack(ctx, bridgeStack, br.bx, br.by, 0, 0, camera, width, height, {
+                drawSpriteStack(ctx, bridgeStack, br.bx, br.by, elev, 0, camera, width, height, {
                   shadow: false,
                 }),
             });
@@ -1806,146 +2453,24 @@ function renderDiorama25D(
     }
   }
 
-  const atlas = getOfficeSpriteAtlas();
-
-  for (const item of layout.furniture) {
-    if (item.type === 'rug_lounge' || item.type === 'rug_entry') continue;
-
-    if (item.type === 'spark_pet') {
-      const pose = input.editorPreview?.active ? { item, bob: 0, pose: 'idle' as const } : getRoamingPetPose(layout, item, Date.now());
-      const petX = (pose.item.x + 0.5) * TILE_SIZE;
-      const petY = (pose.item.y + 0.5) * TILE_SIZE;
-      const screen = projectWorld(petX, petY, 0, camera, width, height);
-      const screenDir = projectDirToScreen(pose.item.dir ?? 'down', camera.yaw);
-      const sprite = getOfficePetSpriteSet().frames[`${screenDir}_${pose.pose}`];
-      stackItems.push({
-        depth: floorDepth(petX, petY),
-        subLayer: 2,
-        draw: () => drawPetBillboard(ctx, sprite, screen.sx, screen.sy, zoom, pose.bob),
-      });
-      continue;
-    }
-
-    const wx = (item.x + item.w / 2) * TILE_SIZE;
-    const wy = (item.y + item.h / 2) * TILE_SIZE;
-
-    if (item.type === 'chair') {
-      const dir = item.dir ?? 'up';
-      const pairedDeskId = item.meta?.pairedDeskId;
-      const custom = pairedDeskId ? deskCustomizations[pairedDeskId] : undefined;
-      const chairColor = custom?.chairColor ?? DEFAULT_CHAIR_COLOR;
-      const stack = getChairStack(chairColor, dir);
-      const anchor = getChairSeatAnchor(item, layout);
-      stackItems.push({
-        depth: floorDepth(anchor.x, anchor.y) - 2,
-        subLayer: 0,
-        draw: () => drawSpriteStack(ctx, stack, anchor.x, anchor.y, 0, 0, camera, width, height),
-      });
-      continue;
-    }
-
-    if (item.type === 'desk_slot') {
-      const custom = deskCustomizations[item.id];
-      const lit = Boolean(deskOccupied.get(item.id) || assignmentByDesk.has(item.id));
-      const stack = getDeskStack(custom, lit);
-      const turn = dirToTurnRad(item.dir ?? 'down');
-      stackItems.push({
-        depth: floorDepth(wx, wy),
-        subLayer: 2,
-        draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, turn, camera, width, height),
-      });
-      continue;
-    }
-
-    const lampLit = item.type === 'floor_lamp' ? floorLampStates[item.id] !== false : true;
-    const stack = getFurnitureStack(item, { lampLit });
-    if (!stack) continue;
-    const furnTurn = dirToTurnRad(item.dir ?? 'down');
-    stackItems.push({
-      depth: floorDepth(wx, wy),
-      subLayer: 2,
-      draw: () => drawSpriteStack(ctx, stack, wx, wy, 0, furnTurn, camera, width, height),
-    });
-  }
-
-  for (const p of players) {
-    if (p.isDead) continue;
-    const spriteSet = getAvatarSpriteSet(p.avatar);
-    const pose = resolveAvatarPose(p, now);
-    const heldSpr = p.heldItem !== 'none' ? atlas.heldItems[p.heldItem] ?? null : null;
-    const hitFlash = Boolean(input.showCombat && now < p.hitFlashUntil);
-    const spawnProtected = Boolean(input.showCombat && now < p.spawnProtectedUntil);
-    const lunge = input.showCombat && now < p.attackAnimUntil ? 4 : 0;
-    const lx = lunge ? Math.cos(p.attackAngle) * lunge : 0;
-    const ly = lunge ? Math.sin(p.attackAngle) * lunge : 0;
-
-    if (p.sittingChairId) {
-      const chair = layout.furniture.find((f) => f.id === p.sittingChairId);
-      if (chair) {
-        const chairDir = chair.dir ?? 'up';
-        const anchor = getChairSeatAnchor(chair, layout);
-        const screenDir = projectDirToScreen(chairDir, camera.yaw);
-        const sitPose: 'sit1' | 'sit2' = pose === 'sit2' ? 'sit2' : 'sit1';
-        const sprite = spriteSet.frames[`${screenDir}_${sitPose}`];
-        stackItems.push({
-          depth: floorDepth(anchor.x, anchor.y) + 1,
-          subLayer: 2,
-          draw: () =>
-            drawAvatarBillboard(
-              ctx,
-              sprite,
-              heldSpr,
-              screenDir,
-              anchor.x + lx,
-              anchor.y + ly,
-              5,
-              true,
-              hitFlash,
-              spawnProtected,
-              now,
-              camera,
-              width,
-              height
-            ),
-        });
-        continue;
-      }
-    }
-    const screenDir = projectDirToScreen(p.dir, camera.yaw);
-    const sprite = spriteSet.frames[`${screenDir}_${pose}`];
-    stackItems.push({
-      depth: floorDepth(p.x, p.y) + 1,
-      subLayer: 3,
-      draw: () =>
-        drawAvatarBillboard(
-          ctx,
-          sprite,
-          heldSpr,
-          screenDir,
-          p.x + lx,
-          p.y + ly,
-          0,
-          false,
-          hitFlash,
-          spawnProtected,
-          now,
-          camera,
-          width,
-          height
-        ),
-    });
-  }
+  pushLayerFurniture(stackItems, layout.furniture, elev, true);
+  const f1Players = hasLower
+    ? players.filter((p) => (p.z ?? getFloorElevation(layout, p.floor ?? 1)) >= elev * 0.5)
+    : players;
+  pushLayerPlayers(stackItems, f1Players, layout.furniture, 1);
 
   stackItems.sort((a, b) => a.depth - b.depth || a.subLayer - b.subLayer);
   for (let i = 0; i < stackItems.length; i++) {
     stackItems[i].draw();
   }
 
+  ctx.restore();
+
   for (const slash of input.slashes ?? []) {
     const pos = projectWorld(
       slash.x,
       slash.y,
-      slash.kind === 'shockwave' ? 2 : 14,
+      (slash.z ?? 0) + (slash.kind === 'shockwave' ? 2 : 14),
       camera,
       width,
       height
@@ -1953,17 +2478,18 @@ function renderDiorama25D(
     drawCombatSlashAtScreen(ctx, slash, pos.sx, pos.sy, zoom, now, camera.yaw, camera.squash);
   }
   for (const proj of input.projectiles ?? []) {
-    const pos = projectWorld(proj.x, proj.y, 16, camera, width, height);
+    const pos = projectWorld(proj.x, proj.y, (proj.z ?? 0) + 16, camera, width, height);
     drawCombatProjectileAtScreen(ctx, proj, pos.sx, pos.sy, zoom, camera.yaw);
   }
 
   for (const pt of particles) {
     const alpha = Math.max(0, pt.life / pt.maxLife);
-    const pos = projectWorld(pt.x, pt.y, 26, camera, width, height);
+    const pos = projectWorld(pt.x, pt.y, (pt.z ?? elev) + 26, camera, width, height);
     ctx.globalAlpha = alpha;
-    if ((pt.kind === 'note' || pt.kind === 'heal') && pt.label) {
+    if ((pt.kind === 'note' || pt.kind === 'heal' || pt.kind === 'spark') && pt.label) {
       ctx.fillStyle = pt.color;
-      ctx.font = `bold ${Math.round(10 * zoom)}px monospace`;
+      ctx.font = `bold ${Math.round(11 * Math.max(0.9, zoom))}px ui-sans-serif, system-ui, monospace`;
+      ctx.textAlign = 'center';
       ctx.fillText(pt.label, Math.round(pos.sx), Math.round(pos.sy));
     } else {
       ctx.fillStyle = pt.color;
@@ -2006,7 +2532,7 @@ function renderDiorama25D(
           drawGlow3D(
             (item.x + item.w / 2) * TILE_SIZE,
             (item.y + item.h / 2) * TILE_SIZE - 4,
-            24,
+            elev + 24,
             isBattlestation ? 66 : 46,
             `rgba(56, 189, 248, ${isBattlestation ? intensity * 1.35 : intensity})`
           );
@@ -2018,13 +2544,13 @@ function renderDiorama25D(
               : custom.lampStyle === 'neon'
               ? `rgba(244, 114, 182, ${intensity * 1.15})`
               : `rgba(251, 191, 36, ${intensity * 1.25})`;
-          drawGlow3D(item.x * TILE_SIZE + 8, item.y * TILE_SIZE + 8, 26, 40, lc);
+          drawGlow3D(item.x * TILE_SIZE + 8, item.y * TILE_SIZE + 8, elev + 26, 40, lc);
         }
       } else if (item.type === 'floor_lamp' && floorLampStates[item.id] !== false) {
         drawGlow3D(
           item.x * TILE_SIZE + 16,
           item.y * TILE_SIZE + 16,
-          32,
+          elev + 32,
           68,
           `rgba(251, 191, 36, ${intensity * 1.35})`
         );
@@ -2032,7 +2558,7 @@ function renderDiorama25D(
         drawGlow3D(
           item.x * TILE_SIZE + 16,
           item.y * TILE_SIZE + 16,
-          24,
+          elev + 24,
           jukeboxPlaying ? 56 : 36,
           `rgba(244, 114, 182, ${intensity * 1.1})`
         );
@@ -2040,7 +2566,7 @@ function renderDiorama25D(
         drawGlow3D(
           item.x * TILE_SIZE + 16,
           item.y * TILE_SIZE + 16,
-          24,
+          elev + 24,
           44,
           `rgba(186, 230, 253, ${intensity * 0.9})`
         );
@@ -2048,10 +2574,63 @@ function renderDiorama25D(
         drawGlow3D(
           (item.x + item.w / 2) * TILE_SIZE,
           (item.y + item.h / 2) * TILE_SIZE,
-          48,
+          elev + 48,
           76,
           `rgba(235, 245, 255, ${intensity * 0.95})`
         );
+      } else if (item.type === 'signboard') {
+        const sc = normalizeSignboardConfig(item.meta?.signboard);
+        if (sc.boardStyle === 'neon' || sc.boardStyle === 'marquee' || sc.glow) {
+          drawGlow3D(
+            (item.x + item.w / 2) * TILE_SIZE,
+            (item.y + item.h / 2) * TILE_SIZE,
+            elev + sc.standHeight + sc.heightPx * 0.45,
+            Math.max(54, sc.widthTiles * 24),
+            hexToRgba(sc.borderColor, intensity * 1.2)
+          );
+        }
+      }
+    }
+
+    // Also cast warm evening/night glows from 1st-floor lamps, jukebox & sunlit atrium tree!
+    if (lower) {
+      for (const item of lower.furniture) {
+        if (item.type === 'floor_lamp' && floorLampStates[item.id] !== false) {
+          drawGlow3D(
+            item.x * TILE_SIZE + 16,
+            item.y * TILE_SIZE + 16,
+            32,
+            78,
+            `rgba(251, 191, 36, ${intensity * 1.45})`
+          );
+        } else if (item.type === 'jukebox') {
+          drawGlow3D(
+            item.x * TILE_SIZE + 16,
+            item.y * TILE_SIZE + 16,
+            24,
+            52,
+            `rgba(244, 114, 182, ${intensity * 1.1})`
+          );
+        } else if (item.type === 'atrium_tree') {
+          drawGlow3D(
+            (item.x + item.w / 2) * TILE_SIZE,
+            (item.y + item.h / 2) * TILE_SIZE,
+            48,
+            92,
+            `rgba(254, 243, 199, ${intensity * 1.25})`
+          );
+        } else if (item.type === 'signboard') {
+          const sc = normalizeSignboardConfig(item.meta?.signboard);
+          if (sc.boardStyle === 'neon' || sc.boardStyle === 'marquee' || sc.glow) {
+            drawGlow3D(
+              (item.x + item.w / 2) * TILE_SIZE,
+              (item.y + item.h / 2) * TILE_SIZE,
+              sc.standHeight + sc.heightPx * 0.45,
+              Math.max(54, sc.widthTiles * 24),
+              hexToRgba(sc.borderColor, intensity * 1.2)
+            );
+          }
+        }
       }
     }
     ctx.restore();

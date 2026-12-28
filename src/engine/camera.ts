@@ -1,4 +1,4 @@
-export const ZOOM_STEPS = [1, 1.35, 1.75, 2.25, 3] as const;
+export const ZOOM_STEPS = [1.55, 1.95, 2.4, 2.95, 3.55, 4.2] as const;
 
 export type ViewMode = '2d' | '2.5d';
 
@@ -77,7 +77,8 @@ export function computeFitScale(
   layoutWidthPx: number,
   layoutHeightPx: number,
   viewW: number,
-  viewH: number
+  viewH: number,
+  minScale = 1.25
 ): number {
   if (viewW <= 0 || viewH <= 0) return 1;
   const cs = Math.abs(Math.cos(cam.yaw));
@@ -85,11 +86,11 @@ export function computeFitScale(
   const boundW = layoutWidthPx * cs + layoutHeightPx * sn;
   const boundH = (layoutWidthPx * sn + layoutHeightPx * cs) * cam.squash + 64;
 
-  const availW = Math.max(200, viewW - 56);
-  const availH = Math.max(180, viewH - 76);
+  const availW = Math.max(200, viewW - 24);
+  const availH = Math.max(180, viewH - 36);
   const raw = Math.min(availW / Math.max(1, boundW), availH / Math.max(1, boundH));
-  const clamped = Math.max(0.3, Math.min(2.5, raw));
-  return clamped >= 1 ? Math.floor(clamped * 4) / 4 : clamped;
+  const clamped = Math.max(minScale, Math.min(2.5, raw));
+  return Math.round(clamped * 20) / 20;
 }
 
 export function stepCamera(cam: CameraState, forceFlat: boolean, dtMs: number): boolean {
@@ -211,14 +212,31 @@ export function screenDeltaToWorld(
   };
 }
 
+/** Compute world camera (x, y) so a point at world (wx, wy, wz) renders at exact screen center. */
+export function getCenteredCameraTarget(
+  cam: CameraState,
+  wx: number,
+  wy: number,
+  wz = 0
+): { x: number; y: number } {
+  const elevBlend = Math.max(0, Math.min(1, (1 - cam.squash) / 0.3));
+  const effectiveWz = wz * elevBlend;
+  const vy = (effectiveWz * cam.spacing) / Math.max(0.1, cam.squash);
+  return {
+    x: wx - vy * Math.sin(cam.yaw),
+    y: wy - vy * Math.cos(cam.yaw),
+  };
+}
+
 export function fitCameraToOffice(
   cam: CameraState,
   layoutWidthPx: number,
   layoutHeightPx: number,
   viewW: number,
-  viewH: number
+  viewH: number,
+  minScale = 1.25
 ): number {
-  cam.baseScale = computeFitScale(cam, layoutWidthPx, layoutHeightPx, viewW, viewH);
+  cam.baseScale = computeFitScale(cam, layoutWidthPx, layoutHeightPx, viewW, viewH, minScale);
   cam.x = layoutWidthPx / 2;
   cam.y = layoutHeightPx / 2;
   cam.zoomIndex = 0;

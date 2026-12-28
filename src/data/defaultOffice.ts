@@ -23,7 +23,6 @@ export const FURNITURE_SPECS: Record<FurnitureType, FurnitureFootprintSpec> = {
   cabinet: { w: 2, h: 1, walkable: false, label: 'Cabinet', interactive: false },
   plant: { w: 1, h: 1, walkable: false, label: 'Potted Plant', interactive: false },
   atrium_tree: { w: 3, h: 3, walkable: false, label: 'Atrium Tree Bench', interactive: true },
-  spark_pet: { w: 1, h: 1, walkable: true, label: 'Pikachu', interactive: false },
   whiteboard: { w: 2, h: 1, walkable: false, label: 'Shared Whiteboard', interactive: true },
   jukebox: { w: 1, h: 1, walkable: false, label: 'Lo-fi Jukebox', interactive: true },
   ping_pong: { w: 3, h: 2, walkable: false, label: 'Ping-Pong Table', interactive: true },
@@ -34,6 +33,7 @@ export const FURNITURE_SPECS: Record<FurnitureType, FurnitureFootprintSpec> = {
   cafe_table: { w: 1, h: 1, walkable: false, label: 'Cafe Table', interactive: false },
   filing_cabinet: { w: 1, h: 1, walkable: false, label: 'Filing Cabinet', interactive: false },
   floor_lamp: { w: 1, h: 1, walkable: false, label: 'Floor Lamp', interactive: true },
+  signboard: { w: 3, h: 1, walkable: false, label: 'Signboard', interactive: true },
 };
 
 const DIR_CW: Record<Direction, Direction> = {
@@ -102,7 +102,6 @@ export function createDefaultOfficeLayout(): OfficeLayout {
     { id: 'cafe-lounge-1', type: 'cafe_table', x: 6, y: 4, w: 1, h: 1 },
     { id: 'lamp-lounge-1', type: 'floor_lamp', x: 1, y: 5, w: 1, h: 1 },
     { id: 'plant-lounge-1', type: 'plant', x: 8, y: 2, w: 1, h: 1 },
-    { id: 'spark-pet-1', type: 'spark_pet', x: 2, y: 4, w: 1, h: 1 },
 
     // Meeting Room (top-center)
     { id: 'whiteboard-1', type: 'whiteboard', x: 16, y: 2, w: 2, h: 1 },

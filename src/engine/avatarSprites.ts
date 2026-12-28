@@ -1,4 +1,5 @@
 import type { AvatarConfig, Direction } from '../types/avatar';
+import { getOfficePetSpriteSet, type OfficePetPose } from './officePetSprite';
 import { createSurface, get2DContext, shadeHex, type SpriteSurface } from './spriteCompiler';
 
 export type AvatarPose = 'idle' | 'walk1' | 'walk2' | 'sit1' | 'sit2' | 'dance1' | 'dance2' | 'wave';
@@ -57,7 +58,8 @@ function hashAvatar(cfg: AvatarConfig): string {
 function drawSuperheroSkinFrame(
   skinId: Exclude<NonNullable<AvatarConfig['skin']>, 'none'>,
   dir: Direction,
-  pose: AvatarPose
+  pose: AvatarPose,
+  hideLightsaber = false
 ): SpriteSurface {
   const s = createSurface(24, 32);
   const ctx = get2DContext(s);
@@ -757,9 +759,11 @@ function drawSuperheroSkinFrame(
     }
 
     // Iconic glowing Red Lightsaber
-    const saberX = dir === 'left' ? 3 : 20;
-    const saberY = isSit ? ty + 1 : rightArmY + 1;
-    drawLightsaber(saberX, saberY, '#ef4444', 'rgba(239, 68, 68, 0.45)', 14);
+    if (!hideLightsaber) {
+      const saberX = dir === 'left' ? 3 : 20;
+      const saberY = isSit ? ty + 1 : rightArmY + 1;
+      drawLightsaber(saberX, saberY, '#ef4444', 'rgba(239, 68, 68, 0.45)', 14);
+    }
     return s;
   }
 
@@ -854,9 +858,11 @@ function drawSuperheroSkinFrame(
     ctx.fillRect(8, hy + 1, 8, 1);
 
     // Iconic glowing Blue Lightsaber
-    const saberX = dir === 'left' ? 3 : 20;
-    const saberY = isSit ? ty + 1 : rightArmY + 1;
-    drawLightsaber(saberX, saberY, '#38bdf8', 'rgba(56, 189, 248, 0.45)', 14);
+    if (!hideLightsaber) {
+      const saberX = dir === 'left' ? 3 : 20;
+      const saberY = isSit ? ty + 1 : rightArmY + 1;
+      drawLightsaber(saberX, saberY, '#38bdf8', 'rgba(56, 189, 248, 0.45)', 14);
+    }
     return s;
   }
 
@@ -946,9 +952,11 @@ function drawSuperheroSkinFrame(
     }
 
     // Iconic glowing Green Mini-Lightsaber
-    const saberX = dir === 'left' ? 3 : 20;
-    const saberY = isSit ? ty + 2 : rightArmY + 2;
-    drawLightsaber(saberX, saberY, '#22c55e', 'rgba(34, 197, 94, 0.45)', 10);
+    if (!hideLightsaber) {
+      const saberX = dir === 'left' ? 3 : 20;
+      const saberY = isSit ? ty + 2 : rightArmY + 2;
+      drawLightsaber(saberX, saberY, '#22c55e', 'rgba(34, 197, 94, 0.45)', 10);
+    }
     return s;
   }
 
@@ -1217,16 +1225,66 @@ function drawCartoonSkinFrame(
   return s;
 }
 
-function drawAvatarFrame(
-  cfg: AvatarConfig,
+function drawPikachuSkinFrame(
   dir: Direction,
   pose: AvatarPose
 ): SpriteSurface {
+  const s = createSurface(24, 32);
+  const ctx = get2DContext(s);
+  const sitting = pose === 'sit1' || pose === 'sit2';
+  const bob =
+    pose === 'dance1'
+      ? -2
+      : pose === 'dance2'
+      ? 1
+      : pose === 'walk1' || pose === 'walk2'
+      ? -1
+      : 0;
+  const petPose: OfficePetPose =
+    pose === 'walk1'
+      ? 'walk1'
+      : pose === 'walk2'
+      ? 'walk3'
+      : pose === 'dance1'
+      ? 'walk2'
+      : pose === 'dance2'
+      ? 'walk4'
+      : pose === 'wave'
+      ? 'walk1'
+      : 'idle';
+
+  if (!sitting) {
+    fillRoundedRect(ctx, 6, 29, 12, 2, 'rgba(15,23,42,0.24)');
+  }
+
+  const sprite = getOfficePetSpriteSet().frames[`${dir}_${petPose}`];
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(sprite as CanvasImageSource, 1, (sitting ? 7 : 9) + bob);
+
+  if (pose === 'wave' || pose === 'dance1') {
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(19, 6 + bob, 2, 2);
+    ctx.fillRect(21, 4 + bob, 2, 2);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(20, 5 + bob, 1, 1);
+  }
+  return s;
+}
+
+function drawAvatarFrame(
+  cfg: AvatarConfig,
+  dir: Direction,
+  pose: AvatarPose,
+  hideLightsaber = false
+): SpriteSurface {
+  if (cfg.skin === 'pikachu') {
+    return drawPikachuSkinFrame(dir, pose);
+  }
   if (cfg.skin === 'spongebob' || cfg.skin === 'patrick_star') {
     return drawCartoonSkinFrame(cfg.skin, dir, pose);
   }
   if (cfg.skin && cfg.skin !== 'none') {
-    return drawSuperheroSkinFrame(cfg.skin, dir, pose);
+    return drawSuperheroSkinFrame(cfg.skin, dir, pose, hideLightsaber);
   }
   // 24x32 logical sprite size (drawn crisp onto 32px tiles)
   const s = createSurface(24, 32);
@@ -1501,8 +1559,12 @@ function drawAvatarFrame(
   return s;
 }
 
-export function getAvatarSpriteSet(cfg: AvatarConfig): AvatarSpriteSet {
-  const key = hashAvatar(cfg);
+export function getAvatarSpriteSet(
+  cfg: AvatarConfig,
+  opts?: { hideLightsaber?: boolean }
+): AvatarSpriteSet {
+  const hideLightsaber = Boolean(opts?.hideLightsaber);
+  const key = hashAvatar(cfg) + (hideLightsaber ? ':nosaber' : '');
   const existing = avatarCache.get(key);
   if (existing) return existing;
 
@@ -1521,7 +1583,7 @@ export function getAvatarSpriteSet(cfg: AvatarConfig): AvatarSpriteSet {
   const frames = {} as Record<`${Direction}_${AvatarPose}`, SpriteSurface>;
   for (const dir of dirs) {
     for (const pose of poses) {
-      frames[`${dir}_${pose}`] = drawAvatarFrame(cfg, dir, pose);
+      frames[`${dir}_${pose}`] = drawAvatarFrame(cfg, dir, pose, hideLightsaber);
     }
   }
 

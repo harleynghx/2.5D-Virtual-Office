@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { soundEngine } from '../audio/soundEngine';
 import type { DartScore } from '../types/realtime';
+import { IconClose } from './PixelIcons';
 
 interface DartboardModalProps {
   playerName: string;
@@ -144,106 +146,125 @@ export const DartboardModal: React.FC<DartboardModalProps> = ({
   const totalScore = throws.reduce((a, b) => a + b.pts, 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-[#161b26] border-2 border-amber-500/50 rounded-lg shadow-2xl overflow-hidden">
-        <div className="px-5 py-3 bg-[#1d2434] border-b border-slate-700 flex items-center justify-between">
-          <div>
-            <h2 className="font-pixel text-sm font-bold text-amber-300">
-              GAME CORNER — OFFICE DARTS (3-DART ROUND)
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              Time your throw when the reticle crosses the bullseye!
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
-          >
-            CLOSE
-          </button>
-        </div>
-
-        <div className="p-5 grid grid-cols-1 md:grid-cols-[280px_1fr] gap-5">
-          <div className="flex flex-col items-center space-y-3">
-            <canvas
-              ref={canvasRef}
-              width={280}
-              height={280}
-              onClick={handleThrow}
-              className="rounded border-2 border-slate-700 cursor-pointer"
-            />
-            <div className="w-full flex gap-2">
-              {!roundDone ? (
-                <button
-                  type="button"
-                  onClick={handleThrow}
-                  className="flex-1 py-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
-                >
-                  THROW DART ({throws.length + 1}/3)
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={resetRound}
-                  className="flex-1 py-2 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
-                >
-                  PLAY AGAIN
-                </button>
-              )}
+    <Dialog.Root open onOpenChange={(next) => !next && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[3px]" />
+        <Dialog.Content
+          data-hud-modal="true"
+          className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(42rem,calc(100vw-2rem))] max-h-[90vh] hud-glass-strong rounded-3xl overflow-hidden flex flex-col focus:outline-none text-slate-100"
+        >
+          {/* Header */}
+          <div className="px-6 py-4 bg-white/[0.03] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+            <div className="min-w-0">
+              <Dialog.Title className="font-pixel text-sm font-bold text-[var(--hud-accent)] truncate">
+                OFFICE DARTS (3-DART ROUND)
+              </Dialog.Title>
+              <Dialog.Description className="text-xs text-slate-400 mt-0.5 truncate">
+                Time your throw when the reticle crosses the bullseye
+              </Dialog.Description>
             </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="Close dartboard"
+                className="hud-focus-ring w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer transition shrink-0"
+              >
+                <IconClose className="w-4 h-4" />
+              </button>
+            </Dialog.Close>
           </div>
 
-          <div className="space-y-4">
-            <div className="bg-[#11151f] border border-slate-800 rounded p-3">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-pixel text-slate-400">CURRENT ROUND</span>
-                <span className="text-sm font-pixel font-bold text-amber-300">
-                  TOTAL: {totalScore}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {[0, 1, 2].map((i) => (
-                  <div
-                    key={i}
-                    className="bg-[#181f2e] border border-slate-700 rounded p-2 text-center"
+          <div className="p-6 grid grid-cols-1 md:grid-cols-[280px_1fr] gap-5 overflow-y-auto">
+            <div className="flex flex-col items-center space-y-3">
+              <canvas
+                ref={canvasRef}
+                width={280}
+                height={280}
+                onClick={handleThrow}
+                className="rounded-2xl border border-white/15 shadow-inner cursor-pointer"
+              />
+              <div className="w-full flex gap-2">
+                {!roundDone ? (
+                  <button
+                    type="button"
+                    onClick={handleThrow}
+                    className="hud-focus-ring flex-1 py-2.5 rounded-full font-pixel font-bold text-[11px] cursor-pointer transition"
+                    style={{
+                      backgroundColor: 'var(--hud-accent)',
+                      color: 'var(--hud-accent-ink)',
+                    }}
                   >
-                    <div className="text-[10px] text-slate-400">DART {i + 1}</div>
-                    <div className="text-xs font-pixel font-bold text-white mt-0.5">
-                      {throws[i] ? throws[i].pts : '—'}
-                    </div>
-                  </div>
-                ))}
+                    THROW DART ({throws.length + 1}/3)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={resetRound}
+                    className="hud-focus-ring flex-1 py-2.5 rounded-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-pixel font-bold text-[11px] cursor-pointer disabled:opacity-50 transition"
+                  >
+                    PLAY AGAIN
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="bg-[#11151f] border border-slate-800 rounded p-3">
-              <div className="text-xs font-pixel text-emerald-300 mb-2">
-                TEAM HIGH SCORES
-              </div>
-              {scores.length === 0 ? (
-                <p className="text-xs text-slate-500">No scores recorded yet. Set the record!</p>
-              ) : (
-                <div className="space-y-1 max-h-44 overflow-y-auto">
-                  {scores.slice(0, 8).map((s, idx) => (
+            <div className="space-y-4">
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[10px] font-pixel text-slate-400">CURRENT ROUND</span>
+                  <span className="text-sm font-pixel font-bold text-[var(--hud-accent)]">
+                    TOTAL: {totalScore}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[0, 1, 2].map((i) => (
                     <div
-                      key={s.id}
-                      className="flex items-center justify-between text-xs py-1 px-2 rounded bg-[#171d2b]"
+                      key={i}
+                      className="rounded-xl bg-black/25 border border-white/10 p-2.5 text-center"
                     >
-                      <span className="text-slate-200">
-                        <span className="font-pixel text-slate-500 mr-2">#{idx + 1}</span>
-                        {s.playerName}
-                      </span>
-                      <span className="font-pixel font-bold text-amber-300">{s.score}</span>
+                      <div className="text-[10px] text-slate-400">DART {i + 1}</div>
+                      <div className="text-sm font-pixel font-bold text-white mt-0.5">
+                        {throws[i] ? throws[i].pts : '—'}
+                      </div>
                     </div>
                   ))}
                 </div>
-              )}
+              </div>
+
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4">
+                <div className="text-[10px] font-pixel text-emerald-300 mb-2.5">
+                  TEAM HIGH SCORES
+                </div>
+                {scores.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    No scores recorded yet. Set the record!
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {scores.slice(0, 8).map((s, idx) => (
+                      <div
+                        key={s.id}
+                        className="flex items-center justify-between text-[13px] py-1.5 px-3 rounded-xl bg-black/25 border border-white/[0.06]"
+                      >
+                        <span className="text-slate-200 truncate">
+                          <span className="font-pixel text-[10px] text-slate-400 mr-2">
+                            #{idx + 1}
+                          </span>
+                          {s.playerName}
+                        </span>
+                        <span className="font-pixel text-xs font-bold text-[var(--hud-accent)] shrink-0 ml-2">
+                          {s.score}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };

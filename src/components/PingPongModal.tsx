@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { soundEngine } from '../audio/soundEngine';
+import { IconClose } from './PixelIcons';
 
 interface PingPongModalProps {
   onClose: () => void;
@@ -154,39 +156,54 @@ export const PingPongModal: React.FC<PingPongModalProps> = ({ onClose }) => {
   }, []);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="w-full max-w-xl bg-[#161b26] border-2 border-emerald-500/50 rounded-lg shadow-2xl overflow-hidden">
-        <div className="px-5 py-3 bg-[#1d2434] border-b border-slate-700 flex items-center justify-between">
-          <div>
-            <h2 className="font-pixel text-sm font-bold text-emerald-300">
-              GAME CORNER — PING-PONG RALLY
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              Move your mouse/finger up & down to keep the rally alive!
-            </p>
+    <Dialog.Root open onOpenChange={(next) => !next && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[3px]" />
+        <Dialog.Content
+          data-hud-modal="true"
+          className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(36rem,calc(100vw-2rem))] max-h-[90vh] hud-glass-strong rounded-3xl overflow-hidden flex flex-col focus:outline-none text-slate-100 border-emerald-400/30"
+        >
+          {/* Header */}
+          <div className="px-6 py-4 bg-white/[0.03] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+            <div className="min-w-0">
+              <Dialog.Title className="font-pixel text-sm font-bold text-emerald-300 truncate">
+                PING-PONG RALLY
+              </Dialog.Title>
+              <Dialog.Description className="text-xs text-slate-400 mt-0.5 truncate">
+                Move your mouse or finger up &amp; down to keep the rally alive
+              </Dialog.Description>
+            </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="Close ping-pong"
+                className="hud-focus-ring w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer transition shrink-0"
+              >
+                <IconClose className="w-4 h-4" />
+              </button>
+            </Dialog.Close>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
-          >
-            CLOSE
-          </button>
-        </div>
 
-        <div className="p-4 space-y-3">
-          <div className="flex items-center justify-between text-xs font-pixel bg-[#11151f] border border-slate-800 px-3 py-2 rounded">
-            <span className="text-amber-300">CURRENT RALLY: {rally}</span>
-            <span className="text-emerald-300">PERSONAL BEST: {best}</span>
+          <div className="p-5 space-y-3.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-2.5 flex items-center justify-between">
+                <span className="text-[10px] font-pixel text-slate-400">RALLY</span>
+                <span className="text-sm font-pixel font-bold text-[var(--hud-accent)]">{rally}</span>
+              </div>
+              <div className="rounded-2xl bg-white/[0.04] border border-emerald-400/25 px-4 py-2.5 flex items-center justify-between">
+                <span className="text-[10px] font-pixel text-slate-400">BEST</span>
+                <span className="text-sm font-pixel font-bold text-emerald-300">{best}</span>
+              </div>
+            </div>
+            <canvas
+              ref={canvasRef}
+              width={520}
+              height={300}
+              className="w-full rounded-2xl border border-white/15 shadow-inner cursor-none touch-none"
+            />
           </div>
-          <canvas
-            ref={canvasRef}
-            width={520}
-            height={300}
-            className="w-full rounded border border-slate-700 cursor-none touch-none"
-          />
-        </div>
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };

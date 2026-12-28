@@ -1,12 +1,16 @@
 import { cloneLayout, getRotatedFootprint } from '../data/defaultOffice';
 import type { Direction } from '../types/avatar';
 import {
+  DEFAULT_SIGNBOARD_CONFIG,
   TILE_SIZE,
+  type FloorLevel,
   type FurnitureItem,
   type FurnitureType,
+  type LowerFloorLayout,
   type OfficeLayout,
   type TileType,
 } from '../types/office';
+import { ensureLowerFloor } from './lowerFloor';
 
 export const MIN_MAP_WIDTH = 14;
 export const MAX_MAP_WIDTH = 96;
@@ -82,7 +86,142 @@ export function resizeOfficeLayout(
     y: Math.max(2, Math.min(nextH - 2, layout.spawn.y)),
   };
 
-  return { width: nextW, height: nextH, tiles, furniture, zones, spawn };
+  let nextLowerFloor: LowerFloorLayout | undefined;
+  if (layout.lowerFloor) {
+    const lf = layout.lowerFloor;
+    const lfTiles: TileType[][] = Array.from({ length: nextH }, (_, y) =>
+      Array.from({ length: nextW }, (_, x): TileType => {
+        if (y === 0 || y === nextH - 1 || x === 0 || x === nextW - 1) {
+          return 'wall_top';
+        }
+        if (y < oldH && x < oldW) {
+          const prevTile = lf.tiles[y]?.[x] ?? 'floor_wood';
+          const wasOuterBorder = x === 0 || x === oldW - 1 || y === 0 || y === oldH - 1;
+          if (wasOuterBorder && prevTile === 'wall_top') {
+            return y === 1 ? 'wall_front' : 'floor_wood';
+          }
+          if (y === 1 && prevTile !== 'wall_front' && prevTile !== 'window') {
+            return 'wall_front';
+          }
+          return prevTile;
+        }
+        if (y === 1) {
+          return 'wall_front';
+        }
+        return 'floor_wood';
+      })
+    );
+
+    const lfFurniture: FurnitureItem[] = [];
+    for (const f of lf.furniture) {
+      if (f.w > nextW || f.h > nextH) continue;
+      const minX = f.x >= 1 && f.w <= nextW - 2 ? 1 : 0;
+      const maxX = f.x >= 1 && f.w <= nextW - 2 ? nextW - 1 - f.w : nextW - f.w;
+      const minY = f.y >= 2 && f.h <= nextH - 3 ? 2 : 0;
+      const maxY = f.y >= 2 && f.h <= nextH - 3 ? nextH - 1 - f.h : nextH - f.h;
+      lfFurniture.push({
+        ...f,
+        meta: f.meta ? { ...f.meta } : undefined,
+        x: Math.max(minX, Math.min(Math.max(minX, maxX), f.x)),
+        y: Math.max(minY, Math.min(Math.max(minY, maxY), f.y)),
+      });
+    }
+
+    const lfZones = lf.zones.map((z) => ({
+      ...z,
+      x: Math.max(1, Math.min(nextW - 2, z.x)),
+      y: Math.max(2, Math.min(nextH - 2, z.y)),
+    }));
+
+    const lfStairs = lf.stairs
+      .filter((s) => s.w <= nextW - 2 && s.h <= nextH - 3)
+      .map((s) => ({
+        ...s,
+        x: Math.max(1, Math.min(nextW - 1 - s.w, s.x)),
+        y: Math.max(2, Math.min(nextH - 1 - s.h, s.y)),
+      }));
+
+    nextLowerFloor = {
+      elevationPx: lf.elevationPx,
+      tiles: lfTiles,
+      furniture: lfFurniture,
+      zones: lfZones,
+      stairs: lfStairs,
+    };
+  }
+
+  return {
+    width: nextW,
+    height: nextH,
+    tiles,
+    furniture,
+    zones,
+    spawn,
+    ...(nextLowerFloor ? { lowerFloor: nextLowerFloor } : {}),
+  };
+}
+
+export function getEditableFloorView(
+  layout: OfficeLayout,
+  floor: FloorLevel
+): OfficeLayout {
+  if (floor === 1) return layout;
+  const ensured = layout.lowerFloor ? layout : ensureLowerFloor(layout);
+  const lf = ensured.lowerFloor!;
+  return {
+    width: ensured.width,
+    height: ensured.height,
+    tiles: lf.tiles,
+    furniture: lf.furniture,
+    zones: lf.zones,
+    spawn: ensured.spawn,
+  };
+}
+
+export function applyFloorEdit(
+  layout: OfficeLayout,
+  floor: FloorLevel,
+  updater: (floorView: OfficeLayout) => OfficeLayout
+): OfficeLayout {
+  if (floor === 1) {
+    const next = updater(layout);
+    if (next === layout) return layout;
+    return {
+      ...next,
+      lowerFloor: next.lowerFloor ?? layout.lowerFloor,
+    };
+  }
+
+  const ensured = layout.lowerFloor ? cloneLayout(layout) : ensureLowerFloor(layout);
+  const lf = ensured.lowerFloor!;
+  const view: OfficeLayout = {
+    width: ensured.width,
+    height: ensured.height,
+    tiles: lf.tiles,
+    furniture: lf.furniture,
+    zones: lf.zones,
+    spawn: ensured.spawn,
+  };
+  const prevIds = new Set(lf.furniture.map((f) => f.id));
+  const updated = updater(view);
+  if (updated === view) return layout;
+
+  const fixedFurniture = updated.furniture.map((item) => {
+    if (!prevIds.has(item.id) && !item.id.startsWith('f1-')) {
+      return { ...item, id: `f1-${item.id}` };
+    }
+    return item;
+  });
+
+  return {
+    ...ensured,
+    lowerFloor: {
+      ...lf,
+      tiles: updated.tiles,
+      furniture: fixedFurniture,
+      zones: updated.zones,
+    },
+  };
 }
 
 export function createBlankOfficeShell(
@@ -232,6 +371,8 @@ export function createPlacedFurniture(
         ? { deskLabel: `Desk ${next.furniture.filter((f) => f.type === 'desk_slot').length + 1}` }
         : type === 'chair'
         ? { seatKind: 'lounge' }
+        : type === 'signboard'
+        ? { signboard: { ...DEFAULT_SIGNBOARD_CONFIG } }
         : undefined,
   };
   next.furniture.push(item);
@@ -286,6 +427,106 @@ export function hasOldOfficeOnLeft(layout: OfficeLayout): boolean {
     layout.furniture.some((f) => f.id === 'reception-1' && f.x <= 20) &&
     layout.zones.some((z) => z.id === 'zone-lounge' && z.x <= 10)
   );
+}
+
+export function removeLeftOldOffice(layout: OfficeLayout): OfficeLayout {
+  const seamX = 27;
+  if (layout.width <= seamX + 6) return layout;
+
+  const nextW = layout.width - seamX;
+  const nextH = layout.height;
+
+  const sliceTiles = (tiles: TileType[][]): TileType[][] =>
+    tiles.map((row) => {
+      const sliced = row.slice(seamX);
+      if (sliced.length > 0 && sliced[0] !== 'empty') {
+        sliced[0] = 'wall_top';
+      }
+      return sliced;
+    });
+
+  const nextTiles = sliceTiles(layout.tiles);
+
+  const nextFurniture: FurnitureItem[] = layout.furniture
+    .filter((f) => f.x + f.w / 2 >= seamX)
+    .map((f) => ({
+      ...f,
+      meta: f.meta ? { ...f.meta } : undefined,
+      x: Math.max(0, Math.min(nextW - f.w, f.x - seamX)),
+    }));
+
+  const nextZones = layout.zones
+    .filter((z) => z.x >= seamX)
+    .map((z) => ({
+      ...z,
+      x: Math.max(1, Math.min(nextW - 2, z.x - seamX)),
+    }));
+
+  const isWalkableFloor = (t?: TileType) =>
+    Boolean(t && t.startsWith('floor_'));
+
+  let spawn = {
+    x: layout.spawn.x - seamX,
+    y: layout.spawn.y,
+  };
+  if (
+    spawn.x < 1 ||
+    spawn.x >= nextW - 1 ||
+    spawn.y < 2 ||
+    spawn.y >= nextH - 1 ||
+    !isWalkableFloor(nextTiles[spawn.y]?.[spawn.x])
+  ) {
+    let found: { x: number; y: number } | null = null;
+    for (let y = nextH - 2; y >= 2 && !found; y--) {
+      for (let x = 1; x < nextW - 1; x++) {
+        if (isWalkableFloor(nextTiles[y]?.[x])) {
+          found = { x, y };
+          break;
+        }
+      }
+    }
+    spawn = found ?? { x: Math.floor(nextW / 2), y: Math.max(2, nextH - 3) };
+  }
+
+  let nextLowerFloor: LowerFloorLayout | undefined;
+  if (layout.lowerFloor) {
+    const lf = layout.lowerFloor;
+    const lfTiles = sliceTiles(lf.tiles);
+    const lfFurniture: FurnitureItem[] = lf.furniture
+      .filter((f) => f.x + f.w / 2 >= seamX)
+      .map((f) => ({
+        ...f,
+        meta: f.meta ? { ...f.meta } : undefined,
+        x: Math.max(0, Math.min(nextW - f.w, f.x - seamX)),
+      }));
+    const lfZones = lf.zones
+      .filter((z) => z.x >= seamX)
+      .map((z) => ({
+        ...z,
+        x: Math.max(1, Math.min(nextW - 2, z.x - seamX)),
+      }));
+    const lfStairs = lf.stairs
+      .map((s) => ({ ...s, x: s.x - seamX }))
+      .filter((s) => s.x >= 1 && s.x <= nextW - 1 - s.w);
+
+    nextLowerFloor = {
+      elevationPx: lf.elevationPx,
+      tiles: lfTiles,
+      furniture: lfFurniture,
+      zones: lfZones,
+      stairs: lfStairs,
+    };
+  }
+
+  return {
+    width: nextW,
+    height: nextH,
+    tiles: nextTiles,
+    furniture: nextFurniture,
+    zones: nextZones,
+    spawn,
+    ...(nextLowerFloor ? { lowerFloor: nextLowerFloor } : {}),
+  };
 }
 
 export function mergeSideBySideLayout(

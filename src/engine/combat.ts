@@ -1,5 +1,6 @@
 import type { SfxName } from '../audio/soundEngine';
 import type { AvatarSkin, Direction } from '../types/avatar';
+import type { FloorLevel } from '../types/office';
 import type { WeaponId } from '../types/realtime';
 import type { SimPlayer } from './simulation';
 
@@ -179,6 +180,7 @@ export function getWeaponForSkin(skin?: AvatarSkin): WeaponSpec {
       return WEAPON_SPECS.blaster;
     case 'spongebob':
     case 'patrick_star':
+    case 'pikachu':
     case 'none':
     default:
       return WEAPON_SPECS.fists;
@@ -190,6 +192,8 @@ export interface ActiveSlashEffect {
   weaponId: WeaponId;
   x: number;
   y: number;
+  z?: number;
+  floor?: FloorLevel;
   angle: number;
   range: number;
   arcRad: number;
@@ -208,6 +212,8 @@ export interface ActiveProjectile {
   weaponId: WeaponId;
   x: number;
   y: number;
+  z?: number;
+  floor?: FloorLevel;
   startX: number;
   startY: number;
   vx: number;

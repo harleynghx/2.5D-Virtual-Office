@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import type {
   WhiteboardBatchPayload,
   WhiteboardPoint,
   WhiteboardSticky,
   WhiteboardStroke,
 } from '../types/realtime';
+import { IconClose, IconEdit } from './PixelIcons';
 import { RgbColorWheel } from './RgbColorWheel';
 
 interface WhiteboardModalProps {
@@ -210,161 +212,193 @@ export const WhiteboardModal: React.FC<WhiteboardModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl bg-[#161b26] border-2 border-slate-700 rounded-lg shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        <div className="px-5 py-3 bg-[#1d2434] border-b border-slate-700 flex items-center justify-between">
-          <div>
-            <h2 className="font-pixel text-sm font-bold text-amber-300">
-              SHARED MEETING WHITEBOARD
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              Live strokes + synced sticky notes ({strokes.length}/500 strokes stored)
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer"
-          >
-            CLOSE
-          </button>
-        </div>
-
-        {/* Drawing Toolbar */}
-        <div className="px-4 py-2 bg-[#121620] border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            {COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setColor(c)}
-                className={`w-6 h-6 rounded border-2 cursor-pointer ${
-                  color === c ? 'border-amber-400 scale-110' : 'border-slate-600'
-                }`}
-                style={{ backgroundColor: c }}
-                title={c === '#ffffff' ? 'Eraser' : c}
-              />
-            ))}
-            <RgbColorWheel
-              size="md"
-              label="Marker"
-              value={color}
-              isCustomActive={!COLORS.includes(color)}
-              onChange={(c) => setColor(c)}
-            />
-            <div className="h-5 w-px bg-slate-700 mx-1" />
-            {[2, 4, 8, 16].map((sz) => (
-              <button
-                key={sz}
-                type="button"
-                onClick={() => setWidth(sz)}
-                className={`px-2 py-1 rounded text-[10px] font-pixel border cursor-pointer ${
-                  width === sz
-                    ? 'bg-sky-500 text-slate-950 border-sky-400 font-bold'
-                    : 'bg-[#1a2030] border-slate-700 text-slate-300'
-                }`}
-              >
-                {sz}px
-              </button>
-            ))}
-          </div>
-
-          {canClear ? (
-            <button
-              type="button"
-              onClick={onClearBoard}
-              className="px-3 py-1 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-pixel cursor-pointer"
-            >
-              CLEAR BOARD
-            </button>
-          ) : (
-            <span className="text-[10px] font-pixel text-slate-500">
-              CLEAR: ADMIN ONLY
-            </span>
-          )}
-        </div>
-
-        {/* Canvas + Stickies Overlay */}
-        <div className="relative bg-slate-900 p-3 flex-1 overflow-auto flex justify-center">
-          <div className="relative inline-block border-2 border-slate-700 rounded overflow-hidden">
-            <canvas
-              ref={canvasRef}
-              width={820}
-              height={420}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={finishStroke}
-              onPointerCancel={finishStroke}
-              className="block cursor-crosshair touch-none max-w-full h-auto"
-            />
-            {stickies.map((st) => (
-              <div
-                key={st.id}
-                style={{
-                  left: `${(st.x / 820) * 100}%`,
-                  top: `${(st.y / 420) * 100}%`,
-                  backgroundColor: st.color,
-                }}
-                className="absolute w-36 p-2 rounded shadow-md text-slate-900 text-xs border border-black/15"
-              >
-                <div className="flex items-center justify-between text-[9px] font-bold text-slate-700 mb-0.5">
-                  <span className="truncate">{st.authorName}</span>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteSticky(st.id)}
-                    className="text-slate-600 hover:text-red-700 font-bold cursor-pointer"
-                  >
-                    ×
-                  </button>
-                </div>
-                <div className="break-words leading-snug">{st.text}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Add Sticky Note */}
-        <form
-          onSubmit={handleAddSticky}
-          className="px-4 py-2.5 bg-[#121620] border-t border-slate-800 flex flex-wrap items-center gap-2"
+    <Dialog.Root open onOpenChange={(next) => !next && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[3px]" />
+        <Dialog.Content
+          data-hud-modal="true"
+          className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(60rem,calc(100vw-2rem))] max-h-[92vh] hud-glass-strong rounded-3xl overflow-hidden flex flex-col focus:outline-none text-slate-100"
         >
-          <span className="text-[10px] font-pixel text-slate-400">ADD STICKY:</span>
-          <div className="flex items-center gap-1">
-            {STICKY_COLORS.map((c) => (
+          {/* Header */}
+          <div className="px-6 py-4 bg-white/[0.03] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-2xl bg-[var(--hud-accent-soft)] border border-[var(--hud-border-strong)] flex items-center justify-center text-[var(--hud-accent)] shrink-0">
+                <IconEdit className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Dialog.Title className="font-pixel text-sm font-bold text-[var(--hud-accent)]">
+                    SHARED WHITEBOARD
+                  </Dialog.Title>
+                  <span className="text-[10px] font-pixel px-2 py-0.5 rounded-full bg-white/[0.08] border border-white/12 text-slate-300">
+                    {strokes.length}/500
+                  </span>
+                </div>
+                <Dialog.Description className="text-xs text-slate-400 mt-0.5 truncate">
+                  Live collaborative strokes + synced sticky notes
+                </Dialog.Description>
+              </div>
+            </div>
+            <Dialog.Close asChild>
               <button
-                key={c}
                 type="button"
-                onClick={() => setStickyColor(c)}
-                className={`w-5 h-5 rounded border cursor-pointer ${
-                  stickyColor === c ? 'border-white scale-110' : 'border-slate-600'
-                }`}
-                style={{ backgroundColor: c }}
-              />
-            ))}
-            <RgbColorWheel
-              size="sm"
-              label="Sticky"
-              value={stickyColor}
-              isCustomActive={!STICKY_COLORS.includes(stickyColor)}
-              onChange={(c) => setStickyColor(c)}
-            />
+                aria-label="Close whiteboard"
+                className="hud-focus-ring w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer transition shrink-0"
+              >
+                <IconClose className="w-4 h-4" />
+              </button>
+            </Dialog.Close>
           </div>
-          <input
-            type="text"
-            maxLength={120}
-            value={stickyDraft}
-            onChange={(e) => setStickyDraft(e.target.value)}
-            placeholder="Pin a team note..."
-            className="flex-1 min-w-[180px] bg-[#1a2030] border border-slate-700 rounded px-2.5 py-1 text-xs text-white"
-          />
-          <button
-            type="submit"
-            className="px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-pixel font-bold text-xs cursor-pointer"
+
+          {/* Floating-style Drawing Toolbar */}
+          <div className="px-5 py-2.5 bg-white/[0.02] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 bg-black/25 border border-white/10 rounded-full px-2.5 py-1.5">
+                {COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setColor(c)}
+                    className={`w-6 h-6 rounded-full border-2 cursor-pointer transition ${
+                      color === c
+                        ? 'border-[var(--hud-accent)] scale-110 shadow'
+                        : 'border-white/20 hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: c }}
+                    title={c === '#ffffff' ? 'Eraser' : c}
+                    aria-label={c === '#ffffff' ? 'Eraser' : `Color ${c}`}
+                  />
+                ))}
+                <RgbColorWheel
+                  size="md"
+                  label="Marker"
+                  value={color}
+                  isCustomActive={!COLORS.includes(color)}
+                  onChange={(c) => setColor(c)}
+                />
+              </div>
+
+              <div className="flex items-center gap-1 bg-black/25 border border-white/10 rounded-full p-1">
+                {[2, 4, 8, 16].map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setWidth(sz)}
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-pixel cursor-pointer transition ${
+                      width === sz
+                        ? 'bg-sky-500 text-slate-950 font-bold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {sz}px
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {canClear ? (
+              <button
+                type="button"
+                onClick={onClearBoard}
+                className="hud-focus-ring rounded-full px-4 py-1.5 bg-rose-500/18 hover:bg-rose-500/28 border border-rose-400/40 text-rose-200 text-[10px] font-pixel cursor-pointer transition"
+              >
+                CLEAR BOARD
+              </button>
+            ) : (
+              <span className="text-[10px] font-pixel px-3 py-1 rounded-full bg-white/[0.04] border border-white/10 text-slate-400">
+                CLEAR: ADMIN ONLY
+              </span>
+            )}
+          </div>
+
+          {/* Canvas + Stickies Overlay */}
+          <div className="relative bg-black/30 p-4 flex-1 overflow-auto flex justify-center">
+            <div className="relative inline-block rounded-2xl border border-white/15 shadow-2xl overflow-hidden">
+              <canvas
+                ref={canvasRef}
+                width={820}
+                height={420}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={finishStroke}
+                onPointerCancel={finishStroke}
+                className="block cursor-crosshair touch-none max-w-full h-auto"
+              />
+              {stickies.map((st) => (
+                <div
+                  key={st.id}
+                  style={{
+                    left: `${(st.x / 820) * 100}%`,
+                    top: `${(st.y / 420) * 100}%`,
+                    backgroundColor: st.color,
+                  }}
+                  className="absolute w-36 p-2.5 rounded-xl shadow-lg text-slate-900 text-xs border border-black/15"
+                >
+                  <div className="flex items-center justify-between text-[9px] font-bold text-slate-700 mb-1">
+                    <span className="truncate">{st.authorName}</span>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSticky(st.id)}
+                      aria-label="Delete sticky note"
+                      className="text-slate-600 hover:text-rose-700 font-bold cursor-pointer p-0.5"
+                    >
+                      <IconClose className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                  <div className="break-words leading-snug">{st.text}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Add Sticky Note */}
+          <form
+            onSubmit={handleAddSticky}
+            className="px-5 py-3 bg-white/[0.03] border-t border-white/10 flex flex-wrap items-center gap-2.5 shrink-0"
           >
-            PIN NOTE
-          </button>
-        </form>
-      </div>
-    </div>
+            <span className="text-[10px] font-pixel text-slate-400">STICKY:</span>
+            <div className="flex items-center gap-1.5">
+              {STICKY_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setStickyColor(c)}
+                  className={`w-5 h-5 rounded-full border-2 cursor-pointer transition ${
+                    stickyColor === c ? 'border-white scale-110' : 'border-white/25'
+                  }`}
+                  style={{ backgroundColor: c }}
+                  aria-label={`Sticky color ${c}`}
+                />
+              ))}
+              <RgbColorWheel
+                size="sm"
+                label="Sticky"
+                value={stickyColor}
+                isCustomActive={!STICKY_COLORS.includes(stickyColor)}
+                onChange={(c) => setStickyColor(c)}
+              />
+            </div>
+            <input
+              type="text"
+              maxLength={120}
+              value={stickyDraft}
+              onChange={(e) => setStickyDraft(e.target.value)}
+              placeholder="Pin a team note..."
+              className="flex-1 min-w-[180px] bg-black/30 border border-white/15 rounded-full px-4 py-1.5 text-[13px] text-white placeholder-slate-400 focus:outline-none focus:border-[var(--hud-accent)]"
+            />
+            <button
+              type="submit"
+              className="hud-focus-ring rounded-full px-4 py-2 font-pixel font-bold text-[10px] cursor-pointer transition"
+              style={{
+                backgroundColor: 'var(--hud-accent)',
+                color: 'var(--hud-accent-ink)',
+              }}
+            >
+              PIN NOTE
+            </button>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };

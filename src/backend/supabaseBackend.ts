@@ -1,5 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
+import { ensureLowerFloor } from '../engine/lowerFloor';
 import {
   DEFAULT_AVATAR_CONFIG,
   type AvatarConfig,
@@ -23,6 +24,10 @@ import type {
   DeskCustomization,
   OfficeLayout,
 } from '../types/office';
+import {
+  normalizeKrustyKashConfig,
+  type KrustyKashConfig,
+} from '../types/krustyKash';
 import type {
   AttackPayload,
   ChatMessage,
@@ -32,10 +37,19 @@ import type {
   DuelInvitePayload,
   DuelResponsePayload,
   EmotePayload,
+  GolfBumpPayload,
+  GolfChaosPayload,
+  GolfHoleAdvancePayload,
+  GolfJoinPayload,
+  GolfRoomAnnouncePayload,
+  GolfScore,
+  GolfStartPayload,
+  GolfStatePayload,
   HealthPackPickupPayload,
   HealthPackSpawnPayload,
   PresenceState,
   RespawnPayload,
+  SoundboardPayload,
   VelocityPayload,
   WalkTargetPayload,
   WhiteboardBatchPayload,
@@ -49,6 +63,7 @@ interface DbProfileRow {
   role_title: string;
   role: UserRole;
   avatar: AvatarConfig;
+  krusty_kash?: number;
 }
 
 function mapProfileRow(row: DbProfileRow): UserProfile {
@@ -58,6 +73,7 @@ function mapProfileRow(row: DbProfileRow): UserProfile {
     roleTitle: row.role_title,
     role: row.role,
     avatar: { ...DEFAULT_AVATAR_CONFIG, ...(row.avatar ?? {}) },
+    krustyKash: typeof row.krusty_kash === 'number' ? row.krusty_kash : 0,
   };
 }
 
@@ -74,12 +90,14 @@ interface CompactPresenceWire {
     e: EmoteId | null;
     hp?: number;
     dead?: boolean;
+    kk?: number;
   };
   p: {
     x: number;
     y: number;
     d: Direction;
     ch: string | null;
+    fl?: 0 | 1;
   };
   t: number;
 }
@@ -98,12 +116,14 @@ function encodePresenceWire(state: PresenceState): CompactPresenceWire {
       e: state.activeEmote,
       hp: state.hp ?? 100,
       dead: state.isDead ?? false,
+      kk: state.krustyKash ?? 0,
     },
     p: {
       x: Math.round(state.x),
       y: Math.round(state.y),
       d: state.dir,
       ch: state.sittingChairId,
+      fl: state.floor === 0 ? 0 : 1,
     },
     t: state.lastSeen,
   };
@@ -130,9 +150,11 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
       hp: typeof st.hp === 'number' ? st.hp : 100,
       maxHp: 100,
       isDead: typeof st.dead === 'boolean' ? st.dead : false,
+      krustyKash: typeof st.kk === 'number' ? st.kk : 0,
       x: typeof p.x === 'number' ? p.x : 0,
       y: typeof p.y === 'number' ? p.y : 0,
       dir: (p.d as Direction) ?? 'down',
+      floor: p.fl === 0 ? 0 : 1,
       sittingChairId: typeof p.ch === 'string' ? p.ch : null,
       lastSeen: typeof obj.t === 'number' ? obj.t : Date.now(),
     };
@@ -153,6 +175,7 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
       hp: typeof obj.hp === 'number' ? obj.hp : 100,
       maxHp: typeof obj.maxHp === 'number' ? obj.maxHp : 100,
       isDead: typeof obj.isDead === 'boolean' ? obj.isDead : false,
+      krustyKash: typeof obj.krustyKash === 'number' ? obj.krustyKash : 0,
       x: typeof obj.x === 'number' ? obj.x : 0,
       y: typeof obj.y === 'number' ? obj.y : 0,
       dir: (obj.dir as Direction) ?? 'down',
@@ -182,7 +205,8 @@ export class SupabaseBackend implements OfficeBackend {
   private lastTrackAt = 0;
   private trackFlushTimer: number | null = null;
   private trackDirty = false;
-  private readonly MIN_TRACK_INTERVAL_MS = 2500;
+  private trackInFlight = false;
+  private readonly MIN_TRACK_INTERVAL_MS = 5000;
 
   // Reconnection & channel lifecycle
   private connectionStatus: ConnectionStatus = 'connected';
@@ -236,10 +260,15 @@ export class SupabaseBackend implements OfficeBackend {
       this.trackDirty = true;
       return;
     }
+    if (this.trackInFlight) {
+      this.trackDirty = true;
+      return;
+    }
     if (this.trackFlushTimer !== null) {
       window.clearTimeout(this.trackFlushTimer);
       this.trackFlushTimer = null;
     }
+    this.trackInFlight = true;
     this.trackDirty = false;
     this.lastTrackAt = Date.now();
     try {
@@ -248,6 +277,8 @@ export class SupabaseBackend implements OfficeBackend {
       );
     } catch {
       this.trackDirty = true;
+    } finally {
+      this.trackInFlight = false;
     }
   }
 
@@ -573,15 +604,13 @@ export class SupabaseBackend implements OfficeBackend {
     }
   }
 
-  private async fetchSnapshot(): Promise<OfficeSnapshot> {
+  private async fetchCoreSnapshot(): Promise<OfficeSnapshot> {
     const [
       layoutRes,
       assignRes,
       customRes,
       chatRes,
-      strokesRes,
-      stickiesRes,
-      scoresRes,
+      kkConfigRes,
     ] = await Promise.all([
       this.client.from('office_layouts').select('layout').eq('id', 'main').maybeSingle(),
       this.client.from('desk_assignments').select('*'),
@@ -590,22 +619,17 @@ export class SupabaseBackend implements OfficeBackend {
         .from('chat_messages')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(80),
+        .limit(60),
       this.client
-        .from('whiteboard_strokes')
-        .select('*')
-        .order('created_at', { ascending: true })
-        .limit(500),
-      this.client.from('whiteboard_stickies').select('*'),
-      this.client
-        .from('dart_scores')
-        .select('*')
-        .order('score', { ascending: false })
-        .limit(15),
+        .from('krusty_kash_config')
+        .select('config, updated_at')
+        .eq('id', 1)
+        .maybeSingle(),
     ]);
 
-    const layout =
+    const rawLayout =
       (layoutRes.data?.layout as OfficeLayout | undefined) ?? createDefaultOfficeLayout();
+    const layout = ensureLowerFloor(rawLayout);
 
     const deskAssignments: DeskAssignment[] = (assignRes.data ?? []).map((r) => ({
       deskId: r.desk_id,
@@ -635,49 +659,109 @@ export class SupabaseBackend implements OfficeBackend {
       }))
       .reverse();
 
-    const whiteboardStrokes: WhiteboardStroke[] = (strokesRes.data ?? []).map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      color: r.color,
-      width: r.width,
-      points: r.points,
-      createdAt: r.created_at,
-    }));
-
-    const whiteboardStickies: WhiteboardSticky[] = (stickiesRes.data ?? []).map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      authorName: r.author_name,
-      text: r.text,
-      color: r.color,
-      x: r.x,
-      y: r.y,
-      updatedAt: r.updated_at,
-    }));
-
-    const dartScores: DartScore[] = (scoresRes.data ?? []).map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      playerName: r.player_name,
-      score: r.score,
-      createdAt: r.created_at,
-    }));
+    const kkRaw = kkConfigRes.data?.config as Partial<KrustyKashConfig> | undefined;
+    const krustyKashConfig = normalizeKrustyKashConfig(
+      kkRaw
+        ? { ...kkRaw, updatedAt: kkConfigRes.data?.updated_at ?? kkRaw.updatedAt ?? '' }
+        : null
+    );
 
     return {
       layout,
       deskAssignments,
       deskCustomizations,
       chatMessages,
-      whiteboardStrokes,
-      whiteboardStickies,
-      dartScores,
+      whiteboardStrokes: [],
+      whiteboardStickies: [],
+      dartScores: [],
+      golfScores: [],
+      krustyKashConfig,
     };
+  }
+
+  private async hydrateSecondarySnapshot(): Promise<void> {
+    if (this.intentionalDisconnect || !this.profile) return;
+    try {
+      const [strokesRes, stickiesRes, scoresRes, golfScoresRes] = await Promise.all([
+        this.client
+          .from('whiteboard_strokes')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .limit(500),
+        this.client.from('whiteboard_stickies').select('*'),
+        this.client
+          .from('dart_scores')
+          .select('*')
+          .order('score', { ascending: false })
+          .limit(15),
+        this.client
+          .from('golf_scores')
+          .select('*')
+          .order('total_strokes', { ascending: true })
+          .order('hole_in_ones', { ascending: false })
+          .order('created_at', { ascending: true })
+          .limit(50),
+      ]);
+
+      if (this.intentionalDisconnect) return;
+
+      const whiteboardStrokes: WhiteboardStroke[] = (strokesRes.data ?? []).map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        color: r.color,
+        width: r.width,
+        points: r.points,
+        createdAt: r.created_at,
+      }));
+      for (const stroke of whiteboardStrokes) {
+        this.handlers.onWhiteboardStrokeSaved?.(stroke);
+      }
+
+      const whiteboardStickies: WhiteboardSticky[] = (stickiesRes.data ?? []).map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        authorName: r.author_name,
+        text: r.text,
+        color: r.color,
+        x: r.x,
+        y: r.y,
+        updatedAt: r.updated_at,
+      }));
+      this.handlers.onWhiteboardStickiesUpdated?.(whiteboardStickies);
+
+      const dartScores: DartScore[] = (scoresRes.data ?? []).map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        playerName: r.player_name,
+        score: r.score,
+        createdAt: r.created_at,
+      }));
+      this.handlers.onDartScoresUpdated?.(dartScores);
+
+      if (!golfScoresRes.error) {
+        const golfScores: GolfScore[] = (golfScoresRes.data ?? []).map((r) => ({
+          id: r.id,
+          userId: r.user_id,
+          playerName: r.player_name,
+          totalStrokes: r.total_strokes,
+          parTotal: r.par_total,
+          holesPlayed: (r.holes_played === 3 ? 3 : 9) as 3 | 9,
+          holeInOnes: r.hole_in_ones,
+          chaosMode: Boolean(r.chaos_mode),
+          multiplayer: Boolean(r.multiplayer),
+          createdAt: r.created_at,
+        }));
+        this.handlers.onGolfScoresUpdated?.(golfScores);
+      }
+    } catch {
+      // Ignore transient secondary hydration errors
+    }
   }
 
   private async resyncColdState(): Promise<void> {
     if (this.intentionalDisconnect || !this.profile) return;
     try {
-      const snap = await this.fetchSnapshot();
+      const snap = await this.fetchCoreSnapshot();
       if (this.intentionalDisconnect) return;
       this.handlers.onLayoutUpdated?.(snap.layout);
       this.handlers.onDeskAssignmentsUpdated?.(snap.deskAssignments);
@@ -685,11 +769,8 @@ export class SupabaseBackend implements OfficeBackend {
         this.handlers.onDeskCustomizationUpdated?.(custom);
       }
       this.handlers.onChatHistorySync?.(snap.chatMessages);
-      for (const stroke of snap.whiteboardStrokes) {
-        this.handlers.onWhiteboardStrokeSaved?.(stroke);
-      }
-      this.handlers.onWhiteboardStickiesUpdated?.(snap.whiteboardStickies);
-      this.handlers.onDartScoresUpdated?.(snap.dartScores);
+      this.handlers.onKrustyKashConfigUpdated?.(snap.krustyKashConfig);
+      await this.hydrateSecondarySnapshot();
     } catch {
       // Ignore transient cold-state resync errors
     }
@@ -774,18 +855,24 @@ export class SupabaseBackend implements OfficeBackend {
       })
       .on('broadcast', { event: 'vel_update' }, ({ payload }) => {
         const vel = payload as VelocityPayload;
-        this.touchPeerFromBroadcast(vel.userId, {
-          x: vel.x,
-          y: vel.y,
-          dir: vel.dir,
-          sittingChairId: vel.sittingChairId,
-        });
+        if (!vel.duelId) {
+          this.touchPeerFromBroadcast(vel.userId, {
+            x: vel.x,
+            y: vel.y,
+            dir: vel.dir,
+            floor: vel.floor,
+            sittingChairId: vel.sittingChairId,
+          });
+        }
         this.handlers.onVelocityUpdate?.(vel);
       })
       .on('broadcast', { event: 'emote' }, ({ payload }) => {
         const em = payload as EmotePayload;
         this.touchPeerFromBroadcast(em.userId, { activeEmote: em.emote });
         this.handlers.onEmote?.(em);
+      })
+      .on('broadcast', { event: 'soundboard' }, ({ payload }) => {
+        this.handlers.onSoundboard?.(payload as SoundboardPayload);
       })
       .on('broadcast', { event: 'wb_batch' }, ({ payload }) => {
         this.handlers.onWhiteboardBatch?.(payload as WhiteboardBatchPayload);
@@ -803,7 +890,7 @@ export class SupabaseBackend implements OfficeBackend {
       })
       .on('broadcast', { event: 'damage' }, ({ payload }) => {
         const dmg = payload as DamagePayload;
-        if (dmg.targetId) {
+        if (!dmg.duelId && dmg.targetId) {
           this.touchPeerFromBroadcast(dmg.targetId, {
             hp: dmg.newHp,
             isDead: dmg.killed,
@@ -839,6 +926,27 @@ export class SupabaseBackend implements OfficeBackend {
       .on('broadcast', { event: 'hp_pack_pickup' }, ({ payload }) => {
         this.handlers.onHealthPackPickup?.(payload as HealthPackPickupPayload);
       })
+      .on('broadcast', { event: 'golf_room_announce' }, ({ payload }) => {
+        this.handlers.onGolfRoomAnnounce?.(payload as GolfRoomAnnouncePayload);
+      })
+      .on('broadcast', { event: 'golf_join' }, ({ payload }) => {
+        this.handlers.onGolfJoin?.(payload as GolfJoinPayload);
+      })
+      .on('broadcast', { event: 'golf_start' }, ({ payload }) => {
+        this.handlers.onGolfStart?.(payload as GolfStartPayload);
+      })
+      .on('broadcast', { event: 'golf_state' }, ({ payload }) => {
+        this.handlers.onGolfState?.(payload as GolfStatePayload);
+      })
+      .on('broadcast', { event: 'golf_bump' }, ({ payload }) => {
+        this.handlers.onGolfBump?.(payload as GolfBumpPayload);
+      })
+      .on('broadcast', { event: 'golf_chaos' }, ({ payload }) => {
+        this.handlers.onGolfChaos?.(payload as GolfChaosPayload);
+      })
+      .on('broadcast', { event: 'golf_hole_advance' }, ({ payload }) => {
+        this.handlers.onGolfHoleAdvance?.(payload as GolfHoleAdvancePayload);
+      })
       .on('broadcast', { event: 'role_updated' }, ({ payload }) => {
         const p = payload as { userId?: string; role?: UserRole } | null;
         if (!p?.userId || !p?.role) return;
@@ -864,11 +972,38 @@ export class SupabaseBackend implements OfficeBackend {
           this.handlers.onChatMessageDeleted?.(p.messageId);
         }
       })
+      .on('broadcast', { event: 'krusty_kash_config' }, ({ payload }) => {
+        this.handlers.onKrustyKashConfigUpdated?.(
+          normalizeKrustyKashConfig(payload as Partial<KrustyKashConfig>)
+        );
+      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'krusty_kash_config' },
+        (payload) => {
+          const r = payload.new as {
+            config?: Partial<KrustyKashConfig>;
+            updated_at?: string;
+          } | null;
+          if (!r?.config) return;
+          this.handlers.onKrustyKashConfigUpdated?.(
+            normalizeKrustyKashConfig({
+              ...r.config,
+              updatedAt: r.updated_at ?? r.config.updatedAt ?? '',
+            })
+          );
+        }
+      )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'profiles' },
         (payload) => {
-          const r = payload.new as { id?: string; role?: UserRole; avatar?: AvatarConfig } | null;
+          const r = payload.new as {
+            id?: string;
+            role?: UserRole;
+            avatar?: AvatarConfig;
+            krusty_kash?: number;
+          } | null;
           if (!r?.id) return;
           if (r.role) {
             if (this.profile && r.id === this.profile.id && this.profile.role !== r.role) {
@@ -890,6 +1025,12 @@ export class SupabaseBackend implements OfficeBackend {
             }
             this.handlers.onProfileSkinUpdated?.(r.id, nextSkin);
           }
+          if (typeof r.krusty_kash === 'number') {
+            if (this.profile && r.id === this.profile.id) {
+              this.profile = { ...this.profile, krustyKash: r.krusty_kash };
+            }
+            this.handlers.onProfileKrustyKashUpdated?.(r.id, r.krusty_kash);
+          }
         }
       )
       .on(
@@ -897,7 +1038,7 @@ export class SupabaseBackend implements OfficeBackend {
         { event: '*', schema: 'public', table: 'office_layouts' },
         (payload) => {
           const next = (payload.new as { layout?: OfficeLayout } | null)?.layout;
-          if (next) this.handlers.onLayoutUpdated?.(next);
+          if (next) this.handlers.onLayoutUpdated?.(ensureLowerFloor(next));
         }
       )
       .on(
@@ -1029,6 +1170,34 @@ export class SupabaseBackend implements OfficeBackend {
             }))
           );
         }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'golf_scores' },
+        async () => {
+          const { data, error } = await this.client
+            .from('golf_scores')
+            .select('*')
+            .order('total_strokes', { ascending: true })
+            .order('hole_in_ones', { ascending: false })
+            .order('created_at', { ascending: true })
+            .limit(50);
+          if (error) return;
+          this.handlers.onGolfScoresUpdated?.(
+            (data ?? []).map((r) => ({
+              id: r.id,
+              userId: r.user_id,
+              playerName: r.player_name,
+              totalStrokes: r.total_strokes,
+              parTotal: r.par_total,
+              holesPlayed: (r.holes_played === 3 ? 3 : 9) as 3 | 9,
+              holeInOnes: r.hole_in_ones,
+              chaosMode: Boolean(r.chaos_mode),
+              multiplayer: Boolean(r.multiplayer),
+              createdAt: r.created_at,
+            }))
+          );
+        }
       );
 
     await new Promise<void>((resolve) => {
@@ -1061,7 +1230,7 @@ export class SupabaseBackend implements OfficeBackend {
           this.reconnectAttempt = 0;
           this.isReconnecting = false;
           this.setConnectionStatus('connected');
-          void this.trackNow();
+          this.scheduleTrack(Date.now() - this.lastTrackAt > 1500);
           if (this.hasSubscribedOnce) {
             void this.resyncColdState();
           }
@@ -1102,8 +1271,9 @@ export class SupabaseBackend implements OfficeBackend {
     this.activePeers.set(profile.id, this.latestPresence);
     this.lastKnownPeers.set(profile.id, this.latestPresence);
 
-    const snap = await this.fetchSnapshot();
-    await this.attachAndSubscribeChannel(true);
+    const snap = await this.fetchCoreSnapshot();
+    void this.hydrateSecondarySnapshot();
+    void this.attachAndSubscribeChannel(false);
 
     // Keep Realtime WebSocket auth token fresh on token refreshes
     const { data: authListener } = this.client.auth.onAuthStateChange(
@@ -1259,6 +1429,10 @@ export class SupabaseBackend implements OfficeBackend {
     this.sendBroadcast('emote', payload);
   }
 
+  broadcastSoundboard(payload: SoundboardPayload): void {
+    this.sendBroadcast('soundboard', payload);
+  }
+
   broadcastWhiteboardBatch(payload: WhiteboardBatchPayload): void {
     this.sendBroadcast('wb_batch', payload);
   }
@@ -1301,6 +1475,34 @@ export class SupabaseBackend implements OfficeBackend {
 
   broadcastHealthPackPickup(payload: HealthPackPickupPayload): void {
     this.sendBroadcast('hp_pack_pickup', payload);
+  }
+
+  broadcastGolfRoomAnnounce(payload: GolfRoomAnnouncePayload): void {
+    this.sendBroadcast('golf_room_announce', payload);
+  }
+
+  broadcastGolfJoin(payload: GolfJoinPayload): void {
+    this.sendBroadcast('golf_join', payload);
+  }
+
+  broadcastGolfStart(payload: GolfStartPayload): void {
+    this.sendBroadcast('golf_start', payload);
+  }
+
+  broadcastGolfState(payload: GolfStatePayload): void {
+    this.sendBroadcast('golf_state', payload);
+  }
+
+  broadcastGolfBump(payload: GolfBumpPayload): void {
+    this.sendBroadcast('golf_bump', payload);
+  }
+
+  broadcastGolfChaos(payload: GolfChaosPayload): void {
+    this.sendBroadcast('golf_chaos', payload);
+  }
+
+  broadcastGolfHoleAdvance(payload: GolfHoleAdvancePayload): void {
+    this.sendBroadcast('golf_hole_advance', payload);
   }
 
   async saveLayout(layout: OfficeLayout): Promise<void> {
@@ -1519,6 +1721,45 @@ export class SupabaseBackend implements OfficeBackend {
     return next;
   }
 
+  async submitGolfScore(
+    entry: Omit<GolfScore, 'id' | 'userId' | 'createdAt'>
+  ): Promise<GolfScore[]> {
+    if (!this.profile) throw new Error('Not signed in');
+    const { error } = await this.client.from('golf_scores').insert({
+      user_id: this.profile.id,
+      player_name: entry.playerName.trim().slice(0, 40) || this.profile.displayName,
+      total_strokes: Math.max(3, Math.min(150, Math.round(entry.totalStrokes))),
+      par_total: Math.max(6, Math.min(60, Math.round(entry.parTotal))),
+      holes_played: entry.holesPlayed === 3 ? 3 : 9,
+      hole_in_ones: Math.max(0, Math.min(9, Math.round(entry.holeInOnes))),
+      chaos_mode: Boolean(entry.chaosMode),
+      multiplayer: Boolean(entry.multiplayer),
+    });
+    if (error) throw new Error(error.message);
+
+    const { data } = await this.client
+      .from('golf_scores')
+      .select('*')
+      .order('total_strokes', { ascending: true })
+      .order('hole_in_ones', { ascending: false })
+      .order('created_at', { ascending: true })
+      .limit(50);
+    const next: GolfScore[] = (data ?? []).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      playerName: r.player_name,
+      totalStrokes: r.total_strokes,
+      parTotal: r.par_total,
+      holesPlayed: (r.holes_played === 3 ? 3 : 9) as 3 | 9,
+      holeInOnes: r.hole_in_ones,
+      chaosMode: Boolean(r.chaos_mode),
+      multiplayer: Boolean(r.multiplayer),
+      createdAt: r.created_at,
+    }));
+    this.handlers.onGolfScoresUpdated?.(next);
+    return next;
+  }
+
   async listProfiles(): Promise<UserProfile[]> {
     const { data, error } = await this.client
       .from('profiles')
@@ -1581,5 +1822,47 @@ export class SupabaseBackend implements OfficeBackend {
     });
     if (error) throw new Error(error.message);
     return (data as string | null) ?? null;
+  }
+
+  async awardDuelKrustyKash(
+    duelId: string,
+    reason: 'ko' | 'forfeit' | 'disconnect'
+  ): Promise<{ awarded: boolean; amount: number; balance: number }> {
+    if (!this.profile) throw new Error('Not signed in');
+    const { data, error } = await this.client.rpc('award_duel_krusty_kash', {
+      p_duel_id: duelId,
+      p_reason: reason,
+    });
+    if (error) throw new Error(error.message);
+    const res = (data ?? {}) as {
+      awarded?: boolean;
+      amount?: number;
+      balance?: number;
+    };
+    const balance =
+      typeof res.balance === 'number' ? res.balance : this.profile.krustyKash;
+    const awarded = Boolean(res.awarded);
+    const amount = typeof res.amount === 'number' ? res.amount : awarded ? 1 : 0;
+    this.profile = { ...this.profile, krustyKash: balance };
+    if (this.latestPresence) {
+      this.latestPresence = { ...this.latestPresence, krustyKash: balance };
+      this.scheduleTrack(true);
+    }
+    this.handlers.onProfileKrustyKashUpdated?.(this.profile.id, balance);
+    return { awarded, amount, balance };
+  }
+
+  async saveKrustyKashConfig(config: KrustyKashConfig): Promise<KrustyKashConfig> {
+    const clean = normalizeKrustyKashConfig(config);
+    const { data, error } = await this.client.rpc('set_krusty_kash_config', {
+      p_config: clean,
+    });
+    if (error) throw new Error(error.message);
+    const saved = normalizeKrustyKashConfig(
+      (data ?? clean) as Partial<KrustyKashConfig>
+    );
+    this.sendBroadcast('krusty_kash_config', saved);
+    this.handlers.onKrustyKashConfigUpdated?.(saved);
+    return saved;
   }
 }

@@ -6,7 +6,18 @@ import type {
   UserStatus,
 } from '../types/avatar';
 import type { UserRole } from '../types/backend';
-import { TILE_SIZE, type FurnitureItem, type OfficeLayout } from '../types/office';
+import {
+  TILE_SIZE,
+  type FloorLevel,
+  type FurnitureItem,
+  type OfficeLayout,
+} from '../types/office';
+import {
+  findStairAtWorld,
+  getFloorElevation,
+  getFloorFurniture,
+  getStairProgress,
+} from './lowerFloor';
 import type {
   PresenceState,
   VelocityPayload,
@@ -31,6 +42,8 @@ export interface SimPlayer {
   heldItem: HeldItem;
   x: number; // world px (center of foot anchor)
   y: number; // world px (foot anchor)
+  z: number; // world px elevation (0 = 1F, elevationPx = 2F)
+  floor: FloorLevel; // 0 = 1st floor downstairs, 1 = 2nd floor mezzanine
   vx: number;
   vy: number;
   dir: Direction;
@@ -46,6 +59,9 @@ export interface SimPlayer {
   lastVelAt: number;
   speechText: string | null;
   speechExpiresAt: number;
+  sfxText?: string | null;
+  sfxColor?: string;
+  sfxExpiresAt?: number;
   hp: number;
   maxHp: number;
   displayHp: number;
@@ -71,6 +87,7 @@ export interface Particle {
   maxLife: number;
   kind: 'confetti' | 'steam' | 'note' | 'spark' | 'heal' | 'web';
   label?: string;
+  z?: number;
 }
 
 export const PLAYER_SPEED = 128; // px / sec (4 tiles/sec)
@@ -88,10 +105,12 @@ export function tileCenterPx(tx: number, ty: number): { x: number; y: number } {
  */
 export function getChairSeatAnchor(
   chair: FurnitureItem,
-  layout: OfficeLayout
+  layout: OfficeLayout,
+  floor: FloorLevel = 1
 ): { x: number; y: number } {
   if (chair.meta?.pairedDeskId) {
-    const desk = layout.furniture.find((f) => f.id === chair.meta?.pairedDeskId);
+    const furniture = getFloorFurniture(layout, floor);
+    const desk = furniture.find((f) => f.id === chair.meta?.pairedDeskId);
     if (desk) {
       return {
         x: (desk.x + desk.w / 2) * TILE_SIZE,
@@ -124,6 +143,8 @@ export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
     heldItem: p.heldItem,
     x: p.x,
     y: p.y,
+    z: 0,
+    floor: p.floor === 0 ? 0 : 1,
     vx: 0,
     vy: 0,
     dir: p.dir,
@@ -139,6 +160,9 @@ export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
     lastVelAt: 0,
     speechText: null,
     speechExpiresAt: 0,
+    sfxText: null,
+    sfxColor: '#f5c84c',
+    sfxExpiresAt: 0,
     hp: p.hp ?? 100,
     maxHp: p.maxHp ?? 100,
     displayHp: p.hp ?? 100,
@@ -155,7 +179,29 @@ export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
   };
 }
 
-export function canOccupyPoint(layout: OfficeLayout, px: number, py: number): boolean {
+export function syncPlayerStairElevation(player: SimPlayer, layout: OfficeLayout): void {
+  if (!layout.lowerFloor) {
+    player.floor = 1;
+    player.z = 0;
+    return;
+  }
+  const elev = layout.lowerFloor.elevationPx;
+  const stair = findStairAtWorld(layout, player.x, player.y);
+  if (stair) {
+    const t = getStairProgress(stair, player.x, player.y);
+    player.z = t * elev;
+    player.floor = t >= 0.5 ? 1 : 0;
+  } else {
+    player.z = getFloorElevation(layout, player.floor);
+  }
+}
+
+export function canOccupyPoint(
+  layout: OfficeLayout,
+  px: number,
+  py: number,
+  floor: FloorLevel = 1
+): boolean {
   const halfW = 7;
   const footTop = -6;
   const footBottom = 2;
@@ -169,8 +215,8 @@ export function canOccupyPoint(layout: OfficeLayout, px: number, py: number): bo
     const tx = Math.floor(cx / TILE_SIZE);
     const ty = Math.floor(cy / TILE_SIZE);
     if (
-      isBaseTileBlocking(layout, tx, ty) ||
-      isWorldPointBlockedByFurniture(layout, cx, cy, { allowChairTiles: true })
+      isBaseTileBlocking(layout, tx, ty, floor) ||
+      isWorldPointBlockedByFurniture(layout, cx, cy, { allowChairTiles: true, floor })
     ) {
       return false;
     }
@@ -254,6 +300,7 @@ export function stepLocalPlayer(
     if (dist <= stepDist) {
       player.x = dest.x;
       player.y = dest.y;
+      if (next.floor !== undefined) player.floor = next.floor;
       player.path.shift();
       if (player.path.length === 0) {
         arrivedTile = next;
@@ -280,11 +327,11 @@ export function stepLocalPlayer(
     }
 
     const nextX = player.x + vx * dt;
-    if (canOccupyPoint(layout, nextX, player.y)) {
+    if (canOccupyPoint(layout, nextX, player.y, player.floor)) {
       player.x = nextX;
     }
     const nextY = player.y + vy * dt;
-    if (canOccupyPoint(layout, player.x, nextY)) {
+    if (canOccupyPoint(layout, player.x, nextY, player.floor)) {
       player.y = nextY;
     }
     player.walkAnimTime += dt;
@@ -292,11 +339,11 @@ export function stepLocalPlayer(
 
   if (Math.abs(player.knockbackVx) > 0.5 || Math.abs(player.knockbackVy) > 0.5) {
     const kbx = player.x + player.knockbackVx * dt;
-    if (canOccupyPoint(layout, kbx, player.y)) {
+    if (canOccupyPoint(layout, kbx, player.y, player.floor)) {
       player.x = kbx;
     }
     const kby = player.y + player.knockbackVy * dt;
-    if (canOccupyPoint(layout, player.x, kby)) {
+    if (canOccupyPoint(layout, player.x, kby, player.floor)) {
       player.y = kby;
     }
     const damp = Math.exp(-12 * dt);
@@ -306,6 +353,8 @@ export function stepLocalPlayer(
     player.knockbackVx = 0;
     player.knockbackVy = 0;
   }
+
+  syncPlayerStairElevation(player, layout);
 
   if (player.speechText && now >= player.speechExpiresAt) {
     player.speechText = null;
@@ -330,7 +379,18 @@ export function applyRemoteWalkTarget(
     remote.activeEmote = null;
   }
   const start = pxToTile(payload.fromX, payload.fromY);
-  remote.path = findPath(layout, start.tx, start.ty, payload.toTileX, payload.toTileY);
+  const startFloor: FloorLevel = payload.floor ?? remote.floor;
+  const targetFloor: FloorLevel = payload.toFloor ?? startFloor;
+  remote.floor = startFloor;
+  remote.path = findPath(
+    layout,
+    start.tx,
+    start.ty,
+    payload.toTileX,
+    payload.toTileY,
+    startFloor,
+    targetFloor
+  );
 }
 
 export function applyRemoteVelocity(
@@ -344,6 +404,9 @@ export function applyRemoteVelocity(
   remote.vx = payload.vx;
   remote.vy = payload.vy;
   remote.dir = payload.dir;
+  if (payload.floor === 0 || payload.floor === 1) {
+    remote.floor = payload.floor;
+  }
   remote.sittingChairId = payload.sittingChairId;
   remote.targetX = payload.x;
   remote.targetY = payload.y;
@@ -444,9 +507,9 @@ export function stepRemotePlayer(
   }
   if (movingByVel) {
     const nx = remote.x + remote.vx * dt;
-    if (canOccupyPoint(layout, nx, remote.y)) remote.x = nx;
+    if (canOccupyPoint(layout, nx, remote.y, remote.floor)) remote.x = nx;
     const ny = remote.y + remote.vy * dt;
-    if (canOccupyPoint(layout, remote.x, ny)) remote.y = ny;
+    if (canOccupyPoint(layout, remote.x, ny, remote.floor)) remote.y = ny;
     remote.walkAnimTime += dt;
   }
 
@@ -472,6 +535,7 @@ export function stepRemotePlayer(
     }
   }
 
+  syncPlayerStairElevation(remote, layout);
   remote.isMoving = movingByVel;
 }
 
@@ -479,7 +543,8 @@ export function findNearestInteractiveFurniture(
   layout: OfficeLayout,
   px: number,
   py: number,
-  maxDistTiles = 1.65
+  maxDistTiles = 1.65,
+  floor: FloorLevel = 1
 ): FurnitureItem | null {
   const { tx, ty } = pxToTile(px, py);
   const interactiveTypes = new Set([
@@ -495,12 +560,14 @@ export function findNearestInteractiveFurniture(
     'sofa',
     'atrium_tree',
     'floor_lamp',
+    'signboard',
   ]);
 
   let best: FurnitureItem | null = null;
   let bestDist = Infinity;
 
-  for (const item of layout.furniture) {
+  const furniture = getFloorFurniture(layout, floor);
+  for (const item of furniture) {
     if (!interactiveTypes.has(item.type)) continue;
     const cx = Math.max(item.x, Math.min(tx, item.x + item.w - 1));
     const cy = Math.max(item.y, Math.min(ty, item.y + item.h - 1));
@@ -517,6 +584,7 @@ export interface SavedLocalSpot {
   x: number;
   y: number;
   dir: Direction;
+  floor?: FloorLevel;
   sittingChairId: string | null;
   status: UserStatus;
   customStatus: string;
@@ -574,6 +642,7 @@ export function loadSavedLocalSpot(
       x: parsed.x,
       y: parsed.y,
       dir: parsed.dir as Direction,
+      floor: parsed.floor === 0 ? 0 : 1,
       sittingChairId: parsed.sittingChairId,
       status: parsed.status as UserStatus,
       customStatus: parsed.customStatus.slice(0, 64),

@@ -1,3 +1,6 @@
+import type { EmoteId } from '../types/avatar';
+import type { MemeSoundId } from '../types/soundboard';
+
 export type SfxName =
   | 'footstep'
   | 'chatPop'
@@ -16,8 +19,19 @@ export type SfxName =
   | 'webShot'
   | 'hulkSmash'
   | 'hitImpact'
+  | 'headshot'
   | 'ko'
-  | 'respawn';
+  | 'respawn'
+  | 'golfPutt'
+  | 'golfBounce'
+  | 'golfBumper'
+  | 'golfCup'
+  | 'golfLipOut'
+  | 'golfSplash'
+  | 'golfPortal'
+  | 'golfBoost'
+  | 'golfBonk'
+  | 'golfChaos';
 
 export interface JukeboxTrack {
   id: number;
@@ -217,6 +231,12 @@ class SoundEngine {
         this.tone(ctx, now, 170, 65, 0.07, 'triangle', 0.09);
         break;
       }
+      case 'headshot': {
+        this.tone(ctx, now, 1520, 1180, 0.055, 'triangle', 0.1);
+        this.tone(ctx, now, 2450, 2100, 0.045, 'sine', 0.075);
+        this.tone(ctx, now + 0.03, 1850, 1400, 0.06, 'sine', 0.06);
+        break;
+      }
       case 'ko': {
         this.tone(ctx, now, 330, 290, 0.14, 'triangle', 0.09);
         this.tone(ctx, now + 0.12, 260, 210, 0.16, 'triangle', 0.09);
@@ -227,6 +247,61 @@ class SoundEngine {
         this.tone(ctx, now, 440, 440, 0.09, 'triangle', 0.07);
         this.tone(ctx, now + 0.08, 659.25, 659.25, 0.11, 'triangle', 0.075);
         this.tone(ctx, now + 0.17, 880, 880, 0.16, 'sine', 0.08);
+        break;
+      }
+      case 'golfPutt': {
+        this.tone(ctx, now, 320, 140, 0.07, 'triangle', 0.12);
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.03, 0.05, 1600);
+        break;
+      }
+      case 'golfBounce': {
+        this.tone(ctx, now, 260, 160, 0.045, 'triangle', 0.075);
+        break;
+      }
+      case 'golfBumper': {
+        this.tone(ctx, now, 520, 880, 0.08, 'sine', 0.1);
+        this.tone(ctx, now, 280, 620, 0.1, 'triangle', 0.08);
+        break;
+      }
+      case 'golfCup': {
+        // Satisfying cup rattle + celebratory chime
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.045, 0.07, 1100);
+        this.tone(ctx, now + 0.02, 220, 140, 0.09, 'triangle', 0.1);
+        this.tone(ctx, now + 0.08, 523.25, 523.25, 0.12, 'triangle', 0.08);
+        this.tone(ctx, now + 0.16, 659.25, 659.25, 0.12, 'triangle', 0.085);
+        this.tone(ctx, now + 0.24, 783.99, 783.99, 0.18, 'sine', 0.095);
+        this.tone(ctx, now + 0.34, 1046.5, 1046.5, 0.28, 'sine', 0.08);
+        break;
+      }
+      case 'golfLipOut': {
+        this.tone(ctx, now, 980, 620, 0.09, 'triangle', 0.08);
+        this.tone(ctx, now + 0.07, 740, 420, 0.12, 'sine', 0.06);
+        break;
+      }
+      case 'golfSplash': {
+        this.playNoiseBurst(ctx, ctx.destination, now, 0.24, 0.12, 950);
+        this.tone(ctx, now, 420, 130, 0.2, 'sine', 0.09);
+        break;
+      }
+      case 'golfPortal': {
+        this.tone(ctx, now, 320, 1180, 0.16, 'sine', 0.085);
+        this.tone(ctx, now + 0.06, 640, 1520, 0.18, 'triangle', 0.06);
+        break;
+      }
+      case 'golfBoost': {
+        this.tone(ctx, now, 360, 980, 0.2, 'sawtooth', 0.055);
+        this.tone(ctx, now + 0.04, 540, 1320, 0.16, 'triangle', 0.055);
+        break;
+      }
+      case 'golfBonk': {
+        this.tone(ctx, now, 380, 110, 0.11, 'square', 0.085);
+        this.tone(ctx, now, 620, 260, 0.08, 'triangle', 0.09);
+        break;
+      }
+      case 'golfChaos': {
+        [440, 587.33, 880, 1174.66].forEach((f, i) => {
+          this.tone(ctx, now + i * 0.045, f, f * 1.08, 0.14, 'triangle', 0.075);
+        });
         break;
       }
     }
@@ -255,6 +330,233 @@ class SoundEngine {
     gain.connect(ctx.destination);
     osc.start(startTime);
     osc.stop(startTime + duration + 0.01);
+  }
+
+  playEmoteSfx(emote: EmoteId): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    switch (emote) {
+      case 'wave': {
+        this.tone(ctx, now, 523.25, 554.37, 0.08, 'triangle', 0.065);
+        this.tone(ctx, now + 0.07, 659.25, 659.25, 0.09, 'triangle', 0.07);
+        this.tone(ctx, now + 0.14, 783.99, 783.99, 0.14, 'sine', 0.07);
+        break;
+      }
+      case 'dance': {
+        const notes = [261.63, 311.13, 349.23, 392.0];
+        notes.forEach((f, i) => {
+          this.tone(ctx, now + i * 0.085, f, f * 1.02, 0.075, 'triangle', 0.07);
+        });
+        break;
+      }
+      case 'coffee': {
+        this.playSfx('coffeePour');
+        break;
+      }
+      case 'heart': {
+        const notes = [523.25, 659.25, 783.99, 987.77];
+        notes.forEach((f, i) => {
+          this.tone(ctx, now + i * 0.055, f, f * 1.03, 0.11, 'sine', 0.06);
+        });
+        break;
+      }
+      case 'sweat': {
+        this.tone(ctx, now, 680, 210, 0.28, 'sine', 0.075);
+        this.tone(ctx, now + 0.05, 520, 190, 0.22, 'triangle', 0.035);
+        break;
+      }
+      case 'party': {
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          this.tone(ctx, now + i * 0.05, f, f, 0.16, 'triangle', 0.065);
+        });
+        this.playNoiseBurst(ctx, ctx.destination, now + 0.06, 0.12, 0.05, 3400);
+        break;
+      }
+      case 'focus': {
+        this.tone(ctx, now, 220, 880, 0.24, 'sawtooth', 0.045);
+        this.tone(ctx, now, 330, 1320, 0.24, 'triangle', 0.05);
+        this.tone(ctx, now + 0.22, 1046.5, 1046.5, 0.14, 'sine', 0.065);
+        break;
+      }
+    }
+  }
+
+  playMemeSound(soundId: MemeSoundId): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    switch (soundId) {
+      case 'vine_boom': {
+        // Deep resonant sub-bass drop + warm low punch
+        this.tone(ctx, now, 105, 24, 0.78, 'sine', 0.34);
+        this.tone(ctx, now, 90, 30, 0.56, 'triangle', 0.2);
+        const bufLen = Math.floor(ctx.sampleRate * 0.16);
+        const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(280, now);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+        src.connect(lp);
+        lp.connect(g);
+        g.connect(ctx.destination);
+        src.start(now);
+        break;
+      }
+      case 'airhorn': {
+        // Classic MLG triple staccato + held finale
+        const hits: Array<[number, number]> = [
+          [0.0, 0.095],
+          [0.13, 0.095],
+          [0.26, 0.095],
+          [0.4, 0.55],
+        ];
+        const freqs = [466.16, 472.0, 932.33];
+        for (const [offset, dur] of hits) {
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(1200, now + offset);
+          bp.Q.setValueAtTime(1.8, now + offset);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, now + offset);
+          g.gain.linearRampToValueAtTime(0.085, now + offset + 0.01);
+          g.gain.setValueAtTime(0.075, now + offset + dur * 0.72);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+          bp.connect(g);
+          g.connect(ctx.destination);
+          for (const f of freqs) {
+            const osc = ctx.createOscillator();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(f, now + offset);
+            osc.connect(bp);
+            osc.start(now + offset);
+            osc.stop(now + offset + dur + 0.02);
+          }
+        }
+        break;
+      }
+      case 'bruh': {
+        // Low vocal-formant downward glide through parallel formant filters
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(160, now);
+        osc.frequency.exponentialRampToValueAtTime(102, now + 0.42);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.18, now + 0.03);
+        g.gain.setValueAtTime(0.15, now + 0.25);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+        const f1 = ctx.createBiquadFilter();
+        f1.type = 'bandpass';
+        f1.frequency.setValueAtTime(580, now);
+        f1.Q.setValueAtTime(4.2, now);
+        const f2 = ctx.createBiquadFilter();
+        f2.type = 'bandpass';
+        f2.frequency.setValueAtTime(1150, now);
+        f2.Q.setValueAtTime(4.5, now);
+        osc.connect(f1);
+        osc.connect(f2);
+        f1.connect(g);
+        f2.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.48);
+        break;
+      }
+      case 'sad_trombone': {
+        const notes: Array<[number, number, number, boolean]> = [
+          [0.0, 0.24, 293.66, false],
+          [0.27, 0.24, 277.18, false],
+          [0.54, 0.24, 261.63, false],
+          [0.81, 0.72, 246.94, true],
+        ];
+        for (const [offset, dur, freq, droop] of notes) {
+          const osc = ctx.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, now + offset);
+          if (droop) {
+            osc.frequency.exponentialRampToValueAtTime(freq * 0.9, now + offset + dur);
+            const lfo = ctx.createOscillator();
+            const lfoGain = ctx.createGain();
+            lfo.frequency.setValueAtTime(6.2, now + offset);
+            lfoGain.gain.setValueAtTime(4.5, now + offset);
+            lfo.connect(lfoGain);
+            lfoGain.connect(osc.frequency);
+            lfo.start(now + offset);
+            lfo.stop(now + offset + dur + 0.02);
+          }
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(950, now + offset);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, now + offset);
+          g.gain.linearRampToValueAtTime(0.11, now + offset + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+          osc.connect(lp);
+          lp.connect(g);
+          g.connect(ctx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + dur + 0.03);
+        }
+        break;
+      }
+      case 'ba_dum_tss': {
+        this.tone(ctx, now, 175, 88, 0.12, 'triangle', 0.2);
+        this.tone(ctx, now + 0.14, 135, 68, 0.14, 'triangle', 0.22);
+        this.playNoiseBurst(ctx, ctx.destination, now + 0.28, 0.45, 0.11, 4200);
+        break;
+      }
+      case 'alert': {
+        // Sharp iconic stealth alert chord stab
+        const stabFreqs: Array<[number, OscillatorType, number]> = [
+          [880, 'sawtooth', 0.09],
+          [1318.5, 'sawtooth', 0.08],
+          [1975.5, 'square', 0.055],
+        ];
+        for (const [f, type, vol] of stabFreqs) {
+          const osc = ctx.createOscillator();
+          osc.type = type;
+          osc.frequency.setValueAtTime(f, now);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(vol, now + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+          osc.connect(g);
+          g.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.36);
+        }
+        break;
+      }
+      case 'anime_wow': {
+        const cascade = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
+        cascade.forEach((f, i) => {
+          const t = now + i * 0.045;
+          this.tone(ctx, t, f, f * 1.015, 0.28, 'sine', 0.075);
+          this.tone(ctx, t, f * 2, f * 2, 0.18, 'triangle', 0.028);
+        });
+        break;
+      }
+      case 'windows_bye': {
+        const notes = [830.61, 622.25, 415.3, 466.16];
+        notes.forEach((f, i) => {
+          const t = now + i * 0.16;
+          this.tone(ctx, t, f, f, 0.38, 'sine', 0.095);
+          this.tone(ctx, t, f * 0.5, f * 0.5, 0.32, 'triangle', 0.04);
+        });
+        break;
+      }
+    }
   }
 
   startJukebox(trackIndex: number): void {

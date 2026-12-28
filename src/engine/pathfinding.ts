@@ -1,7 +1,20 @@
 import { FURNITURE_SPECS } from '../data/defaultOffice';
-import { TILE_SIZE, type FurnitureItem, type OfficeLayout, type TileType } from '../types/office';
+import {
+  findStairAtTile,
+  getFloorFurniture,
+  getFloorTiles,
+} from './lowerFloor';
+import {
+  TILE_SIZE,
+  type FloorLevel,
+  type FurnitureItem,
+  type OfficeLayout,
+  type TileType,
+} from '../types/office';
 
 const BLOCKING_TILES = new Set<TileType>([
+  'empty',
+  'void',
   'wall_top',
   'wall_front',
   'wall_side',
@@ -15,9 +28,16 @@ const BLOCKING_TILES = new Set<TileType>([
   'glass_wall_v',
 ]);
 
-export function isBaseTileBlocking(layout: OfficeLayout, tx: number, ty: number): boolean {
+export function isBaseTileBlocking(
+  layout: OfficeLayout,
+  tx: number,
+  ty: number,
+  floor: FloorLevel = 1
+): boolean {
   if (tx < 0 || ty < 0 || tx >= layout.width || ty >= layout.height) return true;
-  const tile = layout.tiles[ty]?.[tx];
+  if (layout.lowerFloor && findStairAtTile(layout, tx, ty)) return false;
+  const tiles = getFloorTiles(layout, floor);
+  const tile = tiles[ty]?.[tx];
   return !tile || BLOCKING_TILES.has(tile);
 }
 
@@ -25,11 +45,16 @@ export function isWorldPointBlockedByFurniture(
   layout: OfficeLayout,
   wx: number,
   wy: number,
-  options?: { allowChairTiles?: boolean; ignoreFurnitureId?: string }
+  options?: { allowChairTiles?: boolean; ignoreFurnitureId?: string; floor?: FloorLevel }
 ): boolean {
   const ftx = wx / TILE_SIZE;
   const fty = wy / TILE_SIZE;
-  for (const item of layout.furniture) {
+  const floor = options?.floor ?? 1;
+  if (layout.lowerFloor && findStairAtTile(layout, Math.floor(ftx), Math.floor(fty))) {
+    return false;
+  }
+  const furniture = getFloorFurniture(layout, floor);
+  for (const item of furniture) {
     if (options?.ignoreFurnitureId && item.id === options.ignoreFurnitureId) continue;
     const spec = FURNITURE_SPECS[item.type];
     if (!spec) continue;
@@ -45,13 +70,16 @@ export function isTileSolid(
   layout: OfficeLayout,
   tx: number,
   ty: number,
-  options?: { allowChairTiles?: boolean; ignoreFurnitureId?: string }
+  options?: { allowChairTiles?: boolean; ignoreFurnitureId?: string; floor?: FloorLevel }
 ): boolean {
-  if (isBaseTileBlocking(layout, tx, ty)) return true;
+  const floor = options?.floor ?? 1;
+  if (layout.lowerFloor && findStairAtTile(layout, tx, ty)) return false;
+  if (isBaseTileBlocking(layout, tx, ty, floor)) return true;
 
   const cx = tx + 0.5;
   const cy = ty + 0.5;
-  for (const item of layout.furniture) {
+  const furniture = getFloorFurniture(layout, floor);
+  for (const item of furniture) {
     if (options?.ignoreFurnitureId && item.id === options.ignoreFurnitureId) continue;
     const spec = FURNITURE_SPECS[item.type];
     if (!spec) continue;
@@ -68,11 +96,13 @@ export function isTileSolid(
 export function getChairAtTile(
   layout: OfficeLayout,
   tx: number,
-  ty: number
+  ty: number,
+  floor: FloorLevel = 1
 ): FurnitureItem | null {
   const cx = tx + 0.5;
   const cy = ty + 0.5;
-  for (const item of layout.furniture) {
+  const furniture = getFloorFurniture(layout, floor);
+  for (const item of furniture) {
     if (item.type !== 'chair') continue;
     if (cx >= item.x && cx < item.x + item.w && cy >= item.y && cy < item.y + item.h) {
       return item;
@@ -84,33 +114,42 @@ export function getChairAtTile(
 export interface TilePoint {
   x: number;
   y: number;
+  floor?: FloorLevel;
 }
 
 /**
- * Deterministic 4-directional A* pathfinder on base tile footprints.
- * Consistent tie-breaking guarantees identical paths on all connected clients.
+ * Deterministic multi-level A* pathfinder across `(x, y, floor)`.
+ * Stair connector tiles bridge `floor = 1` (2nd floor) and `floor = 0` (1st floor).
  */
 export function findPath(
   layout: OfficeLayout,
   startX: number,
   startY: number,
   goalX: number,
-  goalY: number
+  goalY: number,
+  startFloor: FloorLevel = 1,
+  goalFloor: FloorLevel = startFloor
 ): TilePoint[] {
+  const hasLower = Boolean(layout.lowerFloor);
+  const sf: FloorLevel = hasLower ? startFloor : 1;
+  const gf: FloorLevel = hasLower ? goalFloor : 1;
+
   const sx = Math.max(0, Math.min(layout.width - 1, Math.round(startX)));
   const sy = Math.max(0, Math.min(layout.height - 1, Math.round(startY)));
   const gx = Math.max(0, Math.min(layout.width - 1, Math.round(goalX)));
   const gy = Math.max(0, Math.min(layout.height - 1, Math.round(goalY)));
 
-  if (sx === gx && sy === gy) return [];
+  if (sx === gx && sy === gy && sf === gf) return [];
 
-  const targetChair = getChairAtTile(layout, gx, gy);
-  if (isTileSolid(layout, gx, gy, { allowChairTiles: Boolean(targetChair) })) {
+  const targetChair = getChairAtTile(layout, gx, gy, gf);
+  if (isTileSolid(layout, gx, gy, { allowChairTiles: Boolean(targetChair), floor: gf })) {
     return [];
   }
 
-  const key = (x: number, y: number) => y * layout.width + x;
-  const total = layout.width * layout.height;
+  const layerSize = layout.width * layout.height;
+  const total = hasLower ? layerSize * 2 : layerSize;
+  const key = (x: number, y: number, f: FloorLevel) =>
+    (hasLower ? f * layerSize : 0) + y * layout.width + x;
 
   const gScore = new Float64Array(total).fill(Infinity);
   const fScore = new Float64Array(total).fill(Infinity);
@@ -118,15 +157,14 @@ export function findPath(
   const closed = new Uint8Array(total);
   const inOpen = new Uint8Array(total);
 
-  const startKey = key(sx, sy);
-  const goalKey = key(gx, gy);
+  const startKey = key(sx, sy, sf);
+  const goalKey = key(gx, gy, gf);
   gScore[startKey] = 0;
-  fScore[startKey] = Math.abs(gx - sx) + Math.abs(gy - sy);
+  fScore[startKey] = Math.abs(gx - sx) + Math.abs(gy - sy) + (sf !== gf ? 1 : 0);
 
   const open: number[] = [startKey];
   inOpen[startKey] = 1;
 
-  // Fixed cardinal direction order for strict determinism
   const dirs = [
     [0, -1],
     [1, 0],
@@ -138,7 +176,6 @@ export function findPath(
   const maxIterations = total * 2;
 
   while (open.length > 0 && iterations++ < maxIterations) {
-    // Deterministic min selection (tie-break by lowest fScore, then lowest node index)
     let bestIdx = 0;
     let bestKey = open[0];
     let bestF = fScore[bestKey];
@@ -156,9 +193,11 @@ export function findPath(
       const path: TilePoint[] = [];
       let cur = goalKey;
       while (cur !== -1 && cur !== startKey) {
-        const cx = cur % layout.width;
-        const cy = Math.floor(cur / layout.width);
-        path.push({ x: cx, y: cy });
+        const cf: FloorLevel = hasLower && cur >= layerSize ? 1 : hasLower ? 0 : 1;
+        const rem = hasLower ? cur % layerSize : cur;
+        const cx = rem % layout.width;
+        const cy = Math.floor(rem / layout.width);
+        path.push({ x: cx, y: cy, floor: cf });
         cur = cameFrom[cur];
       }
       path.reverse();
@@ -169,21 +208,24 @@ export function findPath(
     inOpen[bestKey] = 0;
     closed[bestKey] = 1;
 
-    const cx = bestKey % layout.width;
-    const cy = Math.floor(bestKey / layout.width);
+    const cf: FloorLevel = hasLower && bestKey >= layerSize ? 1 : hasLower ? 0 : 1;
+    const rem = hasLower ? bestKey % layerSize : bestKey;
+    const cx = rem % layout.width;
+    const cy = Math.floor(rem / layout.width);
 
     for (let d = 0; d < dirs.length; d++) {
       const nx = cx + dirs[d][0];
       const ny = cy + dirs[d][1];
       if (nx < 0 || ny < 0 || nx >= layout.width || ny >= layout.height) continue;
 
-      const nk = key(nx, ny);
+      const nk = key(nx, ny, cf);
       if (closed[nk]) continue;
 
       const isGoal = nk === goalKey;
       if (
         isTileSolid(layout, nx, ny, {
           allowChairTiles: isGoal && Boolean(targetChair),
+          floor: cf,
         })
       ) {
         continue;
@@ -193,10 +235,30 @@ export function findPath(
       if (tentativeG < gScore[nk]) {
         cameFrom[nk] = bestKey;
         gScore[nk] = tentativeG;
-        fScore[nk] = tentativeG + Math.abs(gx - nx) + Math.abs(gy - ny);
+        fScore[nk] =
+          tentativeG + Math.abs(gx - nx) + Math.abs(gy - ny) + (cf !== gf ? 1 : 0);
         if (!inOpen[nk]) {
           open.push(nk);
           inOpen[nk] = 1;
+        }
+      }
+    }
+
+    // Stair vertical connector between 1F (0) and 2F (1)
+    if (hasLower && findStairAtTile(layout, cx, cy)) {
+      const nf: FloorLevel = cf === 1 ? 0 : 1;
+      const nk = key(cx, cy, nf);
+      if (!closed[nk]) {
+        const tentativeG = gScore[bestKey] + 0.5;
+        if (tentativeG < gScore[nk]) {
+          cameFrom[nk] = bestKey;
+          gScore[nk] = tentativeG;
+          fScore[nk] =
+            tentativeG + Math.abs(gx - cx) + Math.abs(gy - cy) + (nf !== gf ? 1 : 0);
+          if (!inOpen[nk]) {
+            open.push(nk);
+            inOpen[nk] = 1;
+          }
         }
       }
     }
@@ -205,12 +267,13 @@ export function findPath(
   return [];
 }
 
-/** Find nearest walkable tile adjacent to a furniture item */
+/** Find nearest walkable tile adjacent to a furniture item on a specific floor */
 export function findAdjacentWalkableTile(
   layout: OfficeLayout,
   item: FurnitureItem,
   fromX: number,
-  fromY: number
+  fromY: number,
+  floor: FloorLevel = 1
 ): TilePoint | null {
   const candidates: TilePoint[] = [];
   for (let x = item.x - 1; x <= item.x + item.w; x++) {
@@ -218,12 +281,11 @@ export function findAdjacentWalkableTile(
       const inside =
         x >= item.x && x < item.x + item.w && y >= item.y && y < item.y + item.h;
       if (inside) continue;
-      // Prefer cardinal adjacency to footprint
       const dx = x < item.x ? item.x - x : x >= item.x + item.w ? x - (item.x + item.w - 1) : 0;
       const dy = y < item.y ? item.y - y : y >= item.y + item.h ? y - (item.y + item.h - 1) : 0;
       if (dx + dy !== 1) continue;
-      if (!isTileSolid(layout, x, y, { allowChairTiles: true })) {
-        candidates.push({ x, y });
+      if (!isTileSolid(layout, x, y, { allowChairTiles: true, floor })) {
+        candidates.push({ x, y, floor });
       }
     }
   }

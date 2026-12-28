@@ -1,28 +1,42 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast as sonnerToast } from 'sonner';
 import { soundEngine } from './audio/soundEngine';
 import { createBackend, isSupabaseConfigured } from './backend/createBackend';
 import { AuthScreen } from './components/AuthScreen';
 import { AvatarEditorModal } from './components/AvatarEditorModal';
-import { BottomToolbar } from './components/BottomToolbar';
 import { ChangelogModal } from './components/ChangelogModal';
 import { DartboardModal } from './components/DartboardModal';
 import { DeskEditorModal } from './components/DeskEditorModal';
-import { DuelArena, type DuelArenaHandle, type DuelParticipant } from './components/DuelArena';
+import type { DuelArenaHandle, DuelParticipant } from './components/DuelArena';
+const DuelArena = React.lazy(() =>
+  import('./components/DuelArena').then((m) => ({ default: m.DuelArena }))
+);
+import type { GolfArenaHandle } from './components/GolfArena';
+const GolfArena = React.lazy(() =>
+  import('./components/GolfArena').then((m) => ({ default: m.GolfArena }))
+);
+import { GolfLobbyModal } from './components/GolfLobbyModal';
+import { GOLF_BALL_COLORS } from './engine/golfCourses';
+import { DuelConfirmModal } from './components/hud/DuelConfirmModal';
+import { HudShell } from './components/hud/HudShell';
 import { JukeboxModal } from './components/JukeboxModal';
+import { KrustyKashConfigModal } from './components/KrustyKashConfigModal';
 import { MapEditorStudio } from './components/MapEditorStudio';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { PingPongModal } from './components/PingPongModal';
-import { RightSidebar } from './components/RightSidebar';
-import { getWeaponForSkin } from './engine/combat';
 import { RoleManagerModal } from './components/RoleManagerModal';
+import { SignboardEditorModal } from './components/SignboardEditorModal';
 import { WhiteboardModal } from './components/WhiteboardModal';
-import { createDefaultOfficeLayout } from './data/defaultOffice';
+import { cloneLayout, createDefaultOfficeLayout } from './data/defaultOffice';
 import { CURRENT_VERSION } from './data/changelog';
+import { useHudStore } from './store/hudStore';
 import {
   loadInitialCameraState,
   type CameraState,
   type ViewMode,
 } from './engine/camera';
+import { getGlobalOfficeTime } from './engine/globalTime';
+import { ensureLowerFloor } from './engine/lowerFloor';
 import {
   loadSavedLocalSpot,
   saveLocalSpot,
@@ -36,6 +50,17 @@ import {
   type UserStatus,
 } from './types/avatar';
 import {
+  MEME_SOUNDS,
+  SOUNDBOARD_COOLDOWN_MS,
+  type MemeSoundId,
+} from './types/soundboard';
+import {
+  computeCombinedMultiplier,
+  computeEffectiveKrustyKash,
+  DEFAULT_KRUSTY_KASH_CONFIG,
+  type KrustyKashConfig,
+} from './types/krustyKash';
+import {
   isAdminRole,
   isOwnerRole,
   type ConnectionStatus,
@@ -43,17 +68,22 @@ import {
   type UserProfile,
   type UserRole,
 } from './types/backend';
-import type {
-  DeskAssignment,
-  DeskCustomization,
-  FurnitureItem,
-  LightingMode,
-  OfficeLayout,
+import {
+  getSignboardFootprint,
+  type DeskAssignment,
+  type DeskCustomization,
+  type FurnitureItem,
+  type LightingMode,
+  type OfficeLayout,
+  type SignboardConfig,
 } from './types/office';
 import type {
   ChatMessage,
   DartScore,
   DuelInvitePayload,
+  GolfLobbyPlayer,
+  GolfRoomAnnouncePayload,
+  GolfScore,
   PresenceState,
   WhiteboardBatchPayload,
   WhiteboardSticky,
@@ -67,7 +97,9 @@ export const App: React.FC = () => {
   const [booting, setBooting] = useState(true);
   const [snapshotLoaded, setSnapshotLoaded] = useState(false);
 
-  const [layout, setLayout] = useState<OfficeLayout>(() => createDefaultOfficeLayout());
+  const [layout, setLayout] = useState<OfficeLayout>(() =>
+    ensureLowerFloor(createDefaultOfficeLayout())
+  );
   const [peers, setPeers] = useState<Record<string, PresenceState>>({});
   const [deskAssignments, setDeskAssignments] = useState<DeskAssignment[]>([]);
   const [deskCustomizations, setDeskCustomizations] = useState<
@@ -78,17 +110,31 @@ export const App: React.FC = () => {
   const [whiteboardStickies, setWhiteboardStickies] = useState<WhiteboardSticky[]>([]);
   const [liveStrokes, setLiveStrokes] = useState<Record<string, WhiteboardBatchPayload>>({});
   const [dartScores, setDartScores] = useState<DartScore[]>([]);
+  const [golfScores, setGolfScores] = useState<GolfScore[]>([]);
+  const [krustyKashConfig, setKrustyKashConfig] = useState<KrustyKashConfig>(
+    DEFAULT_KRUSTY_KASH_CONFIG
+  );
 
   // Local UI state
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState<'team' | 'chat'>('team');
   const [unreadChat, setUnreadChat] = useState(0);
-  const [lighting, setLighting] = useState<LightingMode>('day');
+  const [globalLighting, setGlobalLighting] = useState<LightingMode>(
+    () => getGlobalOfficeTime().lighting
+  );
+  const [lightingOverride, setLightingOverride] = useState<LightingMode | null>(null);
+  const lighting: LightingMode = lightingOverride ?? globalLighting;
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [zoomIndex, setZoomIndex] = useState(0); // 0 = Fit whole office
   const [jukeboxState, setJukeboxState] = useState({ playing: false, trackIndex: 0 });
   const [floorLampStates, setFloorLampStates] = useState<Record<string, boolean>>({});
-  const [toast, setToast] = useState<string | null>(null);
+
+  // Sync office lighting to the deterministic 30-minute global UTC cycle (only updates state on phase change)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const next = getGlobalOfficeTime().lighting;
+      setGlobalLighting((prev) => (prev === next ? prev : next));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Local presence state mirror
   const [localPresence, setLocalPresence] = useState<PresenceState | null>(null);
@@ -101,7 +147,10 @@ export const App: React.FC = () => {
   const [showJukebox, setShowJukebox] = useState(false);
   const [showPingPong, setShowPingPong] = useState(false);
   const [showDartboard, setShowDartboard] = useState(false);
+  const [showGolfLobby, setShowGolfLobby] = useState(false);
   const [showRoleManager, setShowRoleManager] = useState(false);
+  const [showKrustyKashConfig, setShowKrustyKashConfig] = useState(false);
+  const [signboardModalId, setSignboardModalId] = useState<string | null>(null);
   const [showChangelog, setShowChangelog] = useState(false);
   const [hasUnseenChangelog, setHasUnseenChangelog] = useState<boolean>(() => {
     try {
@@ -140,31 +189,136 @@ export const App: React.FC = () => {
   } | null>(null);
 
   const duelArenaHandleRef = useRef<DuelArenaHandle | null>(null);
+  const rewardedDuelIdsRef = useRef<Set<string>>(new Set());
   const activeDuelRef = useRef(activeDuel);
   activeDuelRef.current = activeDuel;
   const outgoingDuelRef = useRef(outgoingDuel);
   outgoingDuelRef.current = outgoingDuel;
+  const incomingDuelRef = useRef(incomingDuel);
+  incomingDuelRef.current = incomingDuel;
+
+  // Sunny Links 3D Mini-Golf Lobby & Match state
+  const [openGolfRooms, setOpenGolfRooms] = useState<Record<string, GolfRoomAnnouncePayload>>({});
+  const [joinedGolfRoomId, setJoinedGolfRoomId] = useState<string | null>(null);
+  const [dismissedGolfRoomIds, setDismissedGolfRoomIds] = useState<Set<string>>(() => new Set());
+  const [activeGolfMatch, setActiveGolfMatch] = useState<{
+    roomId: string;
+    hostId: string;
+    isSolo: boolean;
+    chaosMode: boolean;
+    totalHoles: 3 | 9;
+    players: GolfLobbyPlayer[];
+  } | null>(null);
+
+  const golfArenaHandleRef = useRef<GolfArenaHandle | null>(null);
+  const activeGolfMatchRef = useRef(activeGolfMatch);
+  activeGolfMatchRef.current = activeGolfMatch;
+  const openGolfRoomsRef = useRef(openGolfRooms);
+  openGolfRoomsRef.current = openGolfRooms;
+  const joinedGolfRoomIdRef = useRef(joinedGolfRoomId);
+  joinedGolfRoomIdRef.current = joinedGolfRoomId;
+
+  // Auto-prune stale Golf lobbies (>8s since last heartbeat)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setOpenGolfRooms((prev) => {
+        let changed = false;
+        const next: Record<string, GolfRoomAnnouncePayload> = {};
+        for (const [rid, room] of Object.entries(prev)) {
+          const isMyHosted = rid === joinedGolfRoomIdRef.current && room.hostId === profile?.id;
+          if (room.status === 'closed' || (!isMyHosted && now - room.sentAt > 8000)) {
+            changed = true;
+          } else {
+            next[rid] = room;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, [profile?.id]);
+
+  // Host heartbeat so teammates always see open Golf lobbies
+  useEffect(() => {
+    if (!joinedGolfRoomId || activeGolfMatch || !profile) return;
+    const room = openGolfRooms[joinedGolfRoomId];
+    if (!room || room.hostId !== profile.id || room.status !== 'lobby') return;
+    const send = () => {
+      const cur = openGolfRoomsRef.current[joinedGolfRoomId];
+      if (cur && cur.hostId === profile.id && cur.status === 'lobby') {
+        backend.broadcastGolfRoomAnnounce({ ...cur, sentAt: Date.now() });
+      }
+    };
+    send();
+    const id = window.setInterval(send, 2500);
+    return () => window.clearInterval(id);
+  }, [joinedGolfRoomId, activeGolfMatch, profile, backend, openGolfRooms[joinedGolfRoomId ?? '']?.hostId]);
+
+  // Duel disconnect cleanup & invite expiry timers
+  useEffect(() => {
+    if (!activeDuel) return;
+    const oppId = activeDuel.opponent.userId;
+    if (peers[oppId]) return;
+    const timer = window.setTimeout(() => {
+      if (activeDuelRef.current?.duelId === activeDuel.duelId) {
+        duelArenaHandleRef.current?.applyDuelEnd({
+          duelId: activeDuel.duelId,
+          winnerId: profile?.id ?? null,
+          reason: 'disconnect',
+          sentAt: Date.now(),
+        });
+      }
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [activeDuel, peers, profile?.id]);
+
+  useEffect(() => {
+    if (!outgoingDuel) return;
+    if (!peers[outgoingDuel.targetId]) {
+      setOutgoingDuel(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const cur = outgoingDuelRef.current;
+      if (!cur || cur.duelId !== outgoingDuel.duelId) return;
+      backend.broadcastDuelEnd({
+        duelId: cur.duelId,
+        winnerId: null,
+        reason: 'forfeit',
+        sentAt: Date.now(),
+      });
+      setOutgoingDuel(null);
+      sonnerToast('Duel challenge expired');
+    }, 30000);
+    return () => window.clearTimeout(timer);
+  }, [outgoingDuel, peers, backend]);
+
+  useEffect(() => {
+    if (!incomingDuel) return;
+    if (!peers[incomingDuel.fromId]) {
+      setIncomingDuel(null);
+    }
+  }, [incomingDuel, peers]);
 
   const canvasHandleRef = useRef<OfficeCanvasHandle | null>(null);
   const cameraRef = useRef<CameraState>(loadInitialCameraState(14 * 32, 9.5 * 32));
   const [viewMode, setViewMode] = useState<ViewMode>(cameraRef.current.viewMode);
-  const sidebarTabRef = useRef(sidebarTab);
-  sidebarTabRef.current = sidebarTab;
-  const sidebarOpenRef = useRef(sidebarOpen);
-  sidebarOpenRef.current = sidebarOpen;
 
   const showToast = useCallback((msg: string) => {
-    setToast(msg);
+    sonnerToast(msg);
   }, []);
 
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 3200);
-    return () => window.clearTimeout(id);
-  }, [toast]);
+  // Try restoring session on load (skip if already signed in to avoid duplicate auth lock contention)
+  const profileId = profile?.id ?? null;
+  const profileRef = useRef<UserProfile | null>(profile);
+  profileRef.current = profile;
 
-  // Try restoring session on load
   useEffect(() => {
+    if (profileRef.current) {
+      setBooting(false);
+      return;
+    }
     let active = true;
     (async () => {
       const restored = await backend.restoreSession();
@@ -179,16 +333,13 @@ export const App: React.FC = () => {
   }, [backend]);
 
   // Connect to office room once profile ID is authenticated (avoids reconnect on avatar/role edits)
-  const profileId = profile?.id ?? null;
-  const profileRef = useRef<UserProfile | null>(profile);
-  profileRef.current = profile;
 
   useEffect(() => {
     const activeProfile = profileRef.current;
     if (!profileId || !activeProfile) return;
 
     setSnapshotLoaded(false);
-    const defaultLayout = createDefaultOfficeLayout();
+    const defaultLayout = ensureLowerFloor(createDefaultOfficeLayout());
     const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
     const savedSpot = loadSavedLocalSpot(activeProfile.id, 96, 64);
 
@@ -204,11 +355,13 @@ export const App: React.FC = () => {
       x: savedSpot?.x ?? spawnPos.x,
       y: savedSpot?.y ?? spawnPos.y,
       dir: savedSpot?.dir ?? 'down',
+      floor: savedSpot?.floor ?? 1,
       sittingChairId: savedSpot?.sittingChairId ?? null,
       activeEmote: null,
       hp: 100,
       maxHp: 100,
       isDead: false,
+      krustyKash: activeProfile.krustyKash,
       lastSeen: Date.now(),
     };
     setLocalPresence(initialPresence);
@@ -224,8 +377,10 @@ export const App: React.FC = () => {
           canvasHandleRef.current?.applyRemoteWalk(payload);
         },
         onVelocityUpdate: (payload) => {
-          if (activeDuelRef.current && payload.userId === activeDuelRef.current.opponent.userId) {
-            duelArenaHandleRef.current?.applyRemoteVelocity(payload);
+          if (payload.duelId) {
+            if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
+              duelArenaHandleRef.current?.applyRemoteVelocity(payload);
+            }
             return;
           }
           canvasHandleRef.current?.applyRemoteVel(payload);
@@ -233,10 +388,22 @@ export const App: React.FC = () => {
         onEmote: (payload) => {
           canvasHandleRef.current?.applyRemoteEmote(payload);
         },
-        onAttack: (payload) => {
-          if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
-            duelArenaHandleRef.current?.applyRemoteAttack(payload);
+        onSoundboard: (payload) => {
+          if (payload.userId === activeProfile.id) return;
+          canvasHandleRef.current?.applyRemoteSoundboard(payload);
+          const meta = MEME_SOUNDS[payload.soundId];
+          if (meta) {
+            showToast(`${payload.senderName} played ${meta.icon} ${meta.label}`);
           }
+        },
+        onAttack: (payload) => {
+          if (payload.duelId) {
+            if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
+              duelArenaHandleRef.current?.applyRemoteAttack(payload);
+            }
+            return;
+          }
+          canvasHandleRef.current?.applyRemoteAttack(payload);
         },
         onDamage: (payload) => {
           if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
@@ -280,6 +447,9 @@ export const App: React.FC = () => {
         onDuelEnd: (payload) => {
           if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
             duelArenaHandleRef.current?.applyDuelEnd(payload);
+          }
+          if (incomingDuelRef.current && incomingDuelRef.current.duelId === payload.duelId) {
+            setIncomingDuel(null);
           }
         },
         onHealthPackSpawn: (payload) => {
@@ -325,7 +495,7 @@ export const App: React.FC = () => {
           setWhiteboardStickies(stickies);
         },
         onLayoutUpdated: (nextLayout) => {
-          setLayout(nextLayout);
+          setLayout(ensureLowerFloor(nextLayout));
         },
         onDeskAssignmentsUpdated: (assigns) => {
           setDeskAssignments(assigns);
@@ -343,7 +513,8 @@ export const App: React.FC = () => {
           } else {
             canvasHandleRef.current?.showRemoteSpeech(msg.userId, msg.text);
             soundEngine.playSfx('chatPop');
-            if (!sidebarOpenRef.current || sidebarTabRef.current !== 'chat') {
+            const hudState = useHudStore.getState();
+            if (!hudState.drawerOpen || hudState.drawerTab !== 'chat') {
               setUnreadChat((u) => u + 1);
             }
           }
@@ -376,6 +547,7 @@ export const App: React.FC = () => {
             if (!isAdminRole(nextRole)) {
               setAdminEditMode(false);
               setShowRoleManager(false);
+              setShowKrustyKashConfig(false);
             }
             showToast(`Your role was updated to ${nextRole.toUpperCase()}`);
           }
@@ -402,8 +574,120 @@ export const App: React.FC = () => {
             );
           }
         },
+        onProfileKrustyKashUpdated: (userId, nextBalance) => {
+          if (userId === activeProfile.id) {
+            setProfile((prev) =>
+              prev && prev.krustyKash !== nextBalance
+                ? { ...prev, krustyKash: nextBalance }
+                : prev
+            );
+            setLocalPresence((prev) =>
+              prev && prev.krustyKash !== nextBalance
+                ? { ...prev, krustyKash: nextBalance }
+                : prev
+            );
+          }
+        },
+        onKrustyKashConfigUpdated: (cfg) => {
+          if (!cancelled) setKrustyKashConfig(cfg);
+        },
         onDartScoresUpdated: (scores) => {
           setDartScores(scores);
+        },
+        onGolfScoresUpdated: (scores) => {
+          setGolfScores(scores);
+        },
+        onGolfRoomAnnounce: (payload) => {
+          if (payload.status === 'closed') {
+            setOpenGolfRooms((prev) => {
+              if (!prev[payload.roomId]) return prev;
+              const copy = { ...prev };
+              delete copy[payload.roomId];
+              return copy;
+            });
+            if (joinedGolfRoomIdRef.current === payload.roomId) {
+              setJoinedGolfRoomId(null);
+              showToast(`${payload.hostName} closed the golf lobby`);
+            }
+            return;
+          }
+          setOpenGolfRooms((prev) => ({ ...prev, [payload.roomId]: payload }));
+        },
+        onGolfJoin: (payload) => {
+          // If inside active match and someone leaves, notify arena
+          if (payload.action === 'leave' && activeGolfMatchRef.current?.roomId === payload.roomId) {
+            golfArenaHandleRef.current?.applyPlayerLeft(payload.userId);
+          }
+          // Host manages lobby roster
+          const curRoom = openGolfRoomsRef.current[payload.roomId];
+          if (!curRoom || curRoom.hostId !== activeProfile.id || curRoom.status !== 'lobby') return;
+          let nextPlayers = curRoom.players;
+          if (payload.action === 'join') {
+            if (!nextPlayers.some((p) => p.userId === payload.userId) && nextPlayers.length < 8) {
+              const color = GOLF_BALL_COLORS[nextPlayers.length % GOLF_BALL_COLORS.length];
+              nextPlayers = [
+                ...nextPlayers,
+                {
+                  userId: payload.userId,
+                  displayName: payload.displayName,
+                  avatar: payload.avatar,
+                  color,
+                },
+              ];
+            }
+          } else {
+            nextPlayers = nextPlayers.filter((p) => p.userId !== payload.userId);
+          }
+          const updated: GolfRoomAnnouncePayload = {
+            ...curRoom,
+            players: nextPlayers,
+            sentAt: Date.now(),
+          };
+          setOpenGolfRooms((prev) => ({ ...prev, [payload.roomId]: updated }));
+          backend.broadcastGolfRoomAnnounce(updated);
+        },
+        onGolfStart: (payload) => {
+          if (
+            joinedGolfRoomIdRef.current === payload.roomId ||
+            payload.players.some((p) => p.userId === activeProfile.id)
+          ) {
+            setShowGolfLobby(false);
+            setJoinedGolfRoomId(null);
+            setActiveGolfMatch({
+              roomId: payload.roomId,
+              hostId: payload.hostId,
+              isSolo: false,
+              chaosMode: payload.chaosMode,
+              totalHoles: payload.totalHoles,
+              players: payload.players,
+            });
+            soundEngine.playSfx('golfPutt');
+          }
+          setOpenGolfRooms((prev) => {
+            const copy = { ...prev };
+            delete copy[payload.roomId];
+            return copy;
+          });
+        },
+        onGolfState: (payload) => {
+          if (activeGolfMatchRef.current?.roomId === payload.roomId) {
+            golfArenaHandleRef.current?.applyRemoteState(payload);
+          }
+        },
+        onGolfBump: (payload) => {
+          if (activeGolfMatchRef.current?.roomId === payload.roomId) {
+            golfArenaHandleRef.current?.applyRemoteBump(payload);
+          }
+        },
+        onGolfChaos: (payload) => {
+          if (activeGolfMatchRef.current?.roomId === payload.roomId) {
+            golfArenaHandleRef.current?.applyRemoteChaos(payload);
+          }
+        },
+        onGolfHoleAdvance: (payload) => {
+          if (activeGolfMatchRef.current?.roomId === payload.roomId) {
+            golfArenaHandleRef.current?.applyHoleAdvance(payload);
+          }
         },
         onJukeboxState: (st) => {
           setJukeboxState({ playing: st.playing, trackIndex: st.trackIndex });
@@ -418,29 +702,36 @@ export const App: React.FC = () => {
       })
       .then((snap) => {
         if (cancelled) return;
-        const maxX = Math.max(48, (snap.layout.width - 1.5) * 32);
-        const maxY = Math.max(80, (snap.layout.height - 1.5) * 32);
+        const hydratedLayout = ensureLowerFloor(snap.layout);
+        const maxX = Math.max(48, (hydratedLayout.width - 1.5) * 32);
+        const maxY = Math.max(80, (hydratedLayout.height - 1.5) * 32);
         cameraRef.current = {
           ...loadInitialCameraState(
-            (snap.layout.width * 32) / 2,
-            (snap.layout.height * 32) / 2
+            (hydratedLayout.width * 32) / 2,
+            (hydratedLayout.height * 32) / 2
           ),
           zoomIndex: 0,
         };
         setZoomIndex(0);
         setViewMode(cameraRef.current.viewMode);
-        setLayout(snap.layout);
+        setLayout(hydratedLayout);
         setDeskAssignments(snap.deskAssignments);
         setDeskCustomizations(snap.deskCustomizations);
         setChatMessages(snap.chatMessages);
         setWhiteboardStrokes(snap.whiteboardStrokes);
         setWhiteboardStickies(snap.whiteboardStickies);
         setDartScores(snap.dartScores);
+        setGolfScores(snap.golfScores);
+        setKrustyKashConfig(snap.krustyKashConfig);
         const clampedX = Math.max(48, Math.min(maxX, initialPresence.x));
         const clampedY = Math.max(80, Math.min(maxY, initialPresence.y));
+        const allFurniture = [
+          ...hydratedLayout.furniture,
+          ...(hydratedLayout.lowerFloor?.furniture ?? []),
+        ];
         const chairMissing = Boolean(
           initialPresence.sittingChairId &&
-            !snap.layout.furniture.some(
+            !allFurniture.some(
               (f) => f.type === 'chair' && f.id === initialPresence.sittingChairId
             )
         );
@@ -459,6 +750,7 @@ export const App: React.FC = () => {
               x: next.x,
               y: next.y,
               dir: next.dir,
+              floor: next.floor,
               sittingChairId: next.sittingChairId,
               status: next.status,
               customStatus: next.customStatus,
@@ -489,6 +781,7 @@ export const App: React.FC = () => {
           x: next.x,
           y: next.y,
           dir: next.dir,
+          floor: next.floor,
           sittingChairId: next.sittingChairId,
           status: next.status,
           customStatus: next.customStatus,
@@ -522,6 +815,24 @@ export const App: React.FC = () => {
         userId: profile.id,
         emote,
         sentAt: Date.now(),
+      });
+    },
+    [backend, profile]
+  );
+
+  const handleTriggerSoundboard = useCallback(
+    (soundId: MemeSoundId) => {
+      if (!profile) return;
+      const now = Date.now();
+      const cooldownUntil = useHudStore.getState().soundboardCooldownUntil;
+      if (now < cooldownUntil) return;
+      useHudStore.getState().setSoundboardCooldownUntil(now + SOUNDBOARD_COOLDOWN_MS);
+      canvasHandleRef.current?.triggerLocalSoundboard(soundId);
+      backend.broadcastSoundboard({
+        userId: profile.id,
+        senderName: profile.displayName,
+        soundId,
+        sentAt: now,
       });
     },
     [backend, profile]
@@ -639,6 +950,11 @@ export const App: React.FC = () => {
           });
           break;
         }
+        case 'signboard': {
+          soundEngine.playSfx('uiClick');
+          setSignboardModalId(item.id);
+          break;
+        }
       }
     },
     [giveHeldItem, profile, showToast, updateLocalPresence]
@@ -652,9 +968,13 @@ export const App: React.FC = () => {
         if (!prev) return prev;
         const nx = Math.max(48, Math.min(maxX, prev.x));
         const ny = Math.max(80, Math.min(maxY, prev.y));
+        const allFurn = [
+          ...nextLayout.furniture,
+          ...(nextLayout.lowerFloor?.furniture ?? []),
+        ];
         const chairStillExists =
           !prev.sittingChairId ||
-          nextLayout.furniture.some((f) => f.type === 'chair' && f.id === prev.sittingChairId);
+          allFurn.some((f) => f.type === 'chair' && f.id === prev.sittingChairId);
         if (nx === prev.x && ny === prev.y && chairStillExists) return prev;
         const updated: PresenceState = {
           ...prev,
@@ -668,6 +988,7 @@ export const App: React.FC = () => {
           x: updated.x,
           y: updated.y,
           dir: updated.dir,
+          floor: updated.floor,
           sittingChairId: updated.sittingChairId,
           status: updated.status,
           customStatus: updated.customStatus,
@@ -683,6 +1004,45 @@ export const App: React.FC = () => {
   const myClaimedDesk = useMemo(
     () => deskAssignments.find((d) => d.userId === profile?.id) ?? null,
     [deskAssignments, profile?.id]
+  );
+
+  const openGolfRoomList = useMemo(
+    () => Object.values(openGolfRooms).filter((r) => r.status === 'lobby'),
+    [openGolfRooms]
+  );
+
+  const featuredGolfRoom = useMemo(() => {
+    if (!profile || activeDuel || activeGolfMatch || showGolfLobby || joinedGolfRoomId) return null;
+    return (
+      openGolfRoomList.find(
+        (r) => r.hostId !== profile.id && !dismissedGolfRoomIds.has(r.roomId)
+      ) ?? null
+    );
+  }, [
+    profile,
+    activeDuel,
+    activeGolfMatch,
+    showGolfLobby,
+    joinedGolfRoomId,
+    openGolfRoomList,
+    dismissedGolfRoomIds,
+  ]);
+
+  const handleJoinGolfRoom = useCallback(
+    (room: GolfRoomAnnouncePayload) => {
+      if (!profile) return;
+      setJoinedGolfRoomId(room.roomId);
+      setShowGolfLobby(true);
+      backend.broadcastGolfJoin({
+        roomId: room.roomId,
+        userId: profile.id,
+        displayName: profile.displayName,
+        avatar: profile.avatar,
+        action: 'join',
+        sentAt: Date.now(),
+      });
+    },
+    [backend, profile]
   );
 
   const peerList = useMemo(() => {
@@ -712,23 +1072,23 @@ export const App: React.FC = () => {
           setProfile(user);
         }}
         onSignInSupabase={async (email, password) => {
-          const sb = createBackend(false);
+          const sb = backend.mode === 'supabase' ? backend : createBackend(false);
           const user = await sb.signInWithEmail(email, password);
-          setBackend(sb);
+          if (sb !== backend) setBackend(sb);
           setProfile(user);
         }}
         onSignUpSupabase={async (args) => {
-          const sb = createBackend(false);
+          const sb = backend.mode === 'supabase' ? backend : createBackend(false);
           const user = await sb.signUpWithEmail(args);
-          setBackend(sb);
+          if (sb !== backend) setBackend(sb);
           setProfile(user);
         }}
         onSignInGitHub={async () => {
-          const sb = createBackend(false);
+          const sb = backend.mode === 'supabase' ? backend : createBackend(false);
           await sb.signInWithGitHub();
         }}
         onSignInGoogle={async () => {
-          const sb = createBackend(false);
+          const sb = backend.mode === 'supabase' ? backend : createBackend(false);
           await sb.signInWithGoogle();
         }}
       />
@@ -747,9 +1107,19 @@ export const App: React.FC = () => {
     ? layout.furniture.find((f) => f.id === deskModalId)
     : undefined;
 
+  const activeSignboard = signboardModalId
+    ? layout.furniture.find((f) => f.id === signboardModalId && f.type === 'signboard') ??
+      layout.lowerFloor?.furniture.find(
+        (f) => f.id === signboardModalId && f.type === 'signboard'
+      )
+    : undefined;
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0f121a] overflow-hidden">
-      <div className="flex-1 flex min-h-0 relative">
+    <div
+      className="relative h-screen w-screen bg-[#070b13] overflow-hidden"
+      data-lighting={lighting}
+    >
+      <div className="absolute inset-0">
         <OfficeCanvas
           layout={layout}
           localUserId={profile.id}
@@ -770,6 +1140,7 @@ export const App: React.FC = () => {
           onViewModeChange={(nextMode) => setViewMode(nextMode)}
           onBroadcastWalk={(payload) => backend.broadcastWalkTarget(payload)}
           onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
+          onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
           onSyncLocalState={(patch) => updateLocalPresence(patch)}
           onInteractFurniture={handleInteractFurniture}
           onChallengePlayer={(peer) => {
@@ -788,6 +1159,17 @@ export const App: React.FC = () => {
               sentAt: Date.now(),
             });
           }}
+          inputSuspended={Boolean(
+            activeDuel ||
+              activeGolfMatch ||
+              adminEditMode ||
+              showWhiteboard ||
+              showPingPong ||
+              showDartboard ||
+              showGolfLobby ||
+              signboardModalId ||
+              showKrustyKashConfig
+          )}
           adminEditMode={false}
           adminTool={{ kind: 'move' }}
           selectedFurnitureId={null}
@@ -796,161 +1178,150 @@ export const App: React.FC = () => {
           onAdminCanvasClick={() => {}}
           handleRef={canvasHandleRef}
         />
-
-        <RightSidebar
-          open={sidebarOpen}
-          onToggleOpen={() => {
-            setSidebarOpen((s) => {
-              const next = !s;
-              if (next && sidebarTab === 'chat') setUnreadChat(0);
-              return next;
-            });
-          }}
-          activeTab={sidebarTab}
-          onChangeTab={(nextTab) => {
-            setSidebarTab(nextTab);
-            if (nextTab === 'chat') setUnreadChat(0);
-          }}
-          unreadChat={unreadChat}
-          peers={peerList}
-          localUserId={profile.id}
-          localUserRole={profile.role}
-          chatMessages={chatMessages}
-          onSendChat={handleSendChat}
-          onDeleteChat={async (messageId) => {
-            try {
-              await backend.deleteChatMessage(messageId);
-            } catch (err) {
-              showToast(err instanceof Error ? err.message : 'Delete failed');
-            }
-          }}
-          onFocusPlayer={(p) => {
-            canvasHandleRef.current?.focusAt(p.x, p.y);
-          }}
-          onChallengePlayer={(p) => {
-            if (!activeDuel && !outgoingDuel && p.userId !== profile.id) {
-              setChallengeTarget(p);
-              soundEngine.playSfx('uiClick');
-            }
-          }}
-          onOpenChangelog={openChangelog}
-          hasUnseenChangelog={hasUnseenChangelog}
-          onSignOut={async () => {
-            soundEngine.stopJukebox();
-            await backend.signOut();
-            setProfile(null);
-            setLocalPresence(null);
-            setPeers({});
-            setSnapshotLoaded(false);
-            setLayout(createDefaultOfficeLayout());
-            setConnectionStatus('connected');
-          }}
-          mode={backend.mode}
-          connectionStatus={connectionStatus}
-          onReconnect={() => {
-            void backend.reconnect();
-          }}
-        />
-
-        {adminEditMode && isAdminRole(profile.role) && (
-          <MapEditorStudio
-            initialLayout={layout}
-            deskAssignments={deskAssignments}
-            deskCustomizations={deskCustomizations}
-            floorLampStates={floorLampStates}
-            lighting={lighting}
-            canResetDefault={isOwnerRole(profile.role)}
-            onSave={async (nextLayout) => {
-              await backend.saveLayout(nextLayout);
-              setLayout(nextLayout);
-              clampLocalPlayerToLayout(nextLayout);
-              setAdminEditMode(false);
-              showToast('Map published for all teammates!');
-            }}
-            onResetDefault={async (def) => {
-              await backend.resetLayout(def);
-              setLayout(def);
-              clampLocalPlayerToLayout(def);
-              showToast('Reset office to default layout');
-            }}
-            onCancel={() => setAdminEditMode(false)}
-          />
-        )}
-
-        {backend.mode === 'supabase' && connectionStatus !== 'connected' && (
-          <div
-            className={`fixed top-12 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full border shadow-xl flex items-center gap-2.5 text-[11px] font-pixel ${
-              connectionStatus === 'offline'
-                ? 'bg-red-950/95 border-red-400/70 text-red-200'
-                : 'bg-amber-950/95 border-amber-400/70 text-amber-200'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                connectionStatus === 'offline'
-                  ? 'bg-red-400'
-                  : 'bg-amber-400 animate-pulse'
-              }`}
-            />
-            <span>
-              {connectionStatus === 'offline'
-                ? 'Offline — waiting for network...'
-                : 'Reconnecting to office...'}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void backend.reconnect();
-              }}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
-                connectionStatus === 'offline'
-                  ? 'bg-red-500/25 hover:bg-red-500/40 border-red-300/60 text-red-100'
-                  : 'bg-amber-500/25 hover:bg-amber-500/40 border-amber-300/60 text-amber-100'
-              }`}
-            >
-              {connectionStatus === 'offline' ? 'RECONNECT' : 'RETRY NOW'}
-            </button>
-          </div>
-        )}
-
-        {toast && (
-          <div className="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-40 bg-[#161b26]/95 border border-amber-400/60 text-amber-200 px-4 py-2 rounded shadow-xl font-pixel text-xs">
-            {toast}
-          </div>
-        )}
       </div>
 
-      <BottomToolbar
-        status={localPresence.status}
-        customStatus={localPresence.customStatus}
+      <HudShell
+        profile={profile}
+        localPresence={localPresence}
+        peers={peerList}
+        layout={layout}
+        lighting={lighting}
+        lightingOverride={lightingOverride}
+        muted={muted}
+        jukeboxPlaying={jukeboxState.playing}
+        unreadChat={unreadChat}
+        onClearUnreadChat={() => setUnreadChat(0)}
+        chatMessages={chatMessages}
+        hasClaimedDesk={Boolean(myClaimedDesk)}
+        adminEditMode={adminEditMode}
+        connectionStatus={connectionStatus}
+        mode={backend.mode}
+        hasUnseenChangelog={hasUnseenChangelog}
+        krustyKashConfig={krustyKashConfig}
+        outgoingDuel={outgoingDuel}
+        incomingDuel={incomingDuel}
+        activeDuelOpen={Boolean(activeDuel)}
+        openGolfRooms={openGolfRoomList}
+        featuredGolfRoom={featuredGolfRoom}
+        activeGolfOpen={Boolean(activeGolfMatch)}
         onChangeStatus={(st) => updateLocalPresence({ status: st })}
         onChangeCustomStatus={(txt) => updateLocalPresence({ customStatus: txt })}
         onTriggerEmote={handleTriggerEmote}
-        lighting={lighting}
-        onCycleLighting={() => {
-          setLighting((l) => (l === 'day' ? 'evening' : l === 'evening' ? 'night' : 'day'));
-          soundEngine.playSfx('uiClick');
+        onTriggerSoundboard={handleTriggerSoundboard}
+        onSendChat={handleSendChat}
+        onDeleteChat={async (messageId) => {
+          try {
+            await backend.deleteChatMessage(messageId);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Delete failed');
+          }
         }}
-        muted={muted}
+        onFocusPlayer={(p) => {
+          canvasHandleRef.current?.focusAt(p.x, p.y);
+        }}
+        onFocusSpot={(wx, wy) => {
+          canvasHandleRef.current?.focusAt(wx, wy);
+        }}
+        onChallengePlayer={(p) => {
+          if (!activeDuel && !outgoingDuel && p.userId !== profile.id) {
+            setChallengeTarget(p);
+            soundEngine.playSfx('uiClick');
+          }
+        }}
+        onCancelOutgoingDuel={() => {
+          if (outgoingDuel) {
+            backend.broadcastDuelEnd({
+              duelId: outgoingDuel.duelId,
+              winnerId: null,
+              reason: 'forfeit',
+              sentAt: Date.now(),
+            });
+          }
+          setOutgoingDuel(null);
+        }}
+        onAcceptDuel={(inv) => {
+          setIncomingDuel(null);
+          backend.broadcastDuelResponse({
+            duelId: inv.duelId,
+            accepted: true,
+            responderId: profile.id,
+            responderName: profile.displayName,
+            sentAt: Date.now(),
+          });
+          soundEngine.playSfx('respawn');
+          setActiveDuel({
+            duelId: inv.duelId,
+            isHost: false,
+            opponent: {
+              userId: inv.fromId,
+              displayName: inv.fromName,
+              avatar: inv.fromAvatar,
+            },
+          });
+        }}
+        onDeclineDuel={(inv) => {
+          setIncomingDuel(null);
+          backend.broadcastDuelResponse({
+            duelId: inv.duelId,
+            accepted: false,
+            responderId: profile.id,
+            responderName: profile.displayName,
+            sentAt: Date.now(),
+          });
+        }}
+        onOpenAvatarEditor={() => setShowAvatarModal(true)}
+        onOpenDeskEditor={() => {
+          if (myClaimedDesk) setDeskModalId(myClaimedDesk.deskId);
+        }}
+        onOpenActivity={(kind) => {
+          soundEngine.playSfx('uiClick');
+          if (kind === 'whiteboard') setShowWhiteboard(true);
+          else if (kind === 'jukebox') setShowJukebox(true);
+          else if (kind === 'ping_pong') setShowPingPong(true);
+          else if (kind === 'dartboard') setShowDartboard(true);
+          else if (kind === 'golf') setShowGolfLobby(true);
+        }}
+        onJoinGolfRoom={handleJoinGolfRoom}
+        onDismissGolfRoom={(roomId) => {
+          setDismissedGolfRoomIds((prev) => {
+            const next = new Set(prev);
+            next.add(roomId);
+            return next;
+          });
+        }}
+        onToggleAdminEditor={() => {
+          setAdminEditMode((open) => !open);
+        }}
+        onOpenRoleManager={() => setShowRoleManager(true)}
+        onOpenKrustyKashConfig={() => setShowKrustyKashConfig(true)}
+        onOpenChangelog={openChangelog}
+        onRespawn={() => {
+          canvasHandleRef.current?.respawnLocal();
+          showToast('Respawned at office spawn');
+        }}
+        onSetLightingOverride={(mode) => {
+          setLightingOverride(mode);
+          soundEngine.playSfx('uiClick');
+          if (mode === null) {
+            showToast('Synced to Global 30-min Office Clock');
+          } else {
+            showToast(`Local preview: ${mode.toUpperCase()} lighting`);
+          }
+        }}
         onToggleMute={() => {
           const next = !muted;
           soundEngine.setMuted(next);
           setMuted(next);
         }}
-        jukeboxPlaying={jukeboxState.playing}
-        onOpenJukebox={() => setShowJukebox(true)}
-        onOpenAvatarEditor={() => setShowAvatarModal(true)}
-        hasClaimedDesk={Boolean(myClaimedDesk)}
-        onOpenDeskEditor={() => {
-          if (myClaimedDesk) setDeskModalId(myClaimedDesk.deskId);
+        onToggleViewMode={() => {
+          canvasHandleRef.current?.toggleView();
         }}
-        userRole={profile.role}
-        adminEditMode={adminEditMode}
-        onToggleAdminEditor={() => {
-          setAdminEditMode((open) => !open);
+        onFitOffice={() => {
+          canvasHandleRef.current?.fitOffice();
         }}
-        onOpenRoleManager={() => setShowRoleManager(true)}
-        demoMode={backend.mode === 'demo'}
+        onRecenter={() => {
+          canvasHandleRef.current?.recenter();
+        }}
         onToggleDemoRole={
           backend.setDemoRole
             ? async () => {
@@ -965,22 +1336,58 @@ export const App: React.FC = () => {
                 if (!isAdminRole(nextRole)) {
                   setAdminEditMode(false);
                   setShowRoleManager(false);
+                  setShowKrustyKashConfig(false);
                 }
                 showToast(`Demo role switched to ${nextRole.toUpperCase()}`);
               }
             : undefined
         }
-        onRespawn={() => {
-          canvasHandleRef.current?.respawnLocal();
-          showToast('Respawned at office spawn');
+        onGoToFloor={(fl) => {
+          canvasHandleRef.current?.goToFloor(fl);
+          showToast(fl === 0 ? 'Walking down to 1F Atrium...' : 'Walking up to 2F Main HQ...');
         }}
-        unreadChat={unreadChat}
-        onOpenChat={() => {
-          setSidebarOpen(true);
-          setSidebarTab('chat');
-          setUnreadChat(0);
+        onSignOut={async () => {
+          soundEngine.stopJukebox();
+          await backend.signOut();
+          useHudStore.getState().resetHud();
+          setProfile(null);
+          setLocalPresence(null);
+          setPeers({});
+          setSnapshotLoaded(false);
+          setShowKrustyKashConfig(false);
+          setKrustyKashConfig(DEFAULT_KRUSTY_KASH_CONFIG);
+          setLayout(ensureLowerFloor(createDefaultOfficeLayout()));
+          setConnectionStatus('connected');
+        }}
+        onReconnect={() => {
+          void backend.reconnect();
         }}
       />
+
+      {adminEditMode && isAdminRole(profile.role) && (
+        <MapEditorStudio
+          initialLayout={layout}
+          deskAssignments={deskAssignments}
+          deskCustomizations={deskCustomizations}
+          floorLampStates={floorLampStates}
+          lighting={lighting}
+          canResetDefault={isOwnerRole(profile.role)}
+          onSave={async (nextLayout) => {
+            await backend.saveLayout(nextLayout);
+            setLayout(nextLayout);
+            clampLocalPlayerToLayout(nextLayout);
+            setAdminEditMode(false);
+            showToast('Map published for all teammates!');
+          }}
+          onResetDefault={async (def) => {
+            await backend.resetLayout(def);
+            setLayout(def);
+            clampLocalPlayerToLayout(def);
+            showToast('Reset office to default layout');
+          }}
+          onCancel={() => setAdminEditMode(false)}
+        />
+      )}
 
       {/* Modals */}
       {showAvatarModal && (
@@ -1092,6 +1499,118 @@ export const App: React.FC = () => {
         />
       )}
 
+      {showGolfLobby && !activeGolfMatch && (
+        <GolfLobbyModal
+          profile={profile}
+          openRooms={openGolfRoomList}
+          joinedRoomId={joinedGolfRoomId}
+          golfScores={golfScores}
+          onStartSolo={({ totalHoles, chaosMode }) => {
+            const roomId = `golf-solo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            setShowGolfLobby(false);
+            setActiveGolfMatch({
+              roomId,
+              hostId: profile.id,
+              isSolo: true,
+              chaosMode,
+              totalHoles,
+              players: [
+                {
+                  userId: profile.id,
+                  displayName: profile.displayName,
+                  avatar: profile.avatar,
+                  color: GOLF_BALL_COLORS[0],
+                },
+              ],
+            });
+          }}
+          onCreateRoom={({ totalHoles, chaosMode }) => {
+            const roomId = `golf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            const room: GolfRoomAnnouncePayload = {
+              roomId,
+              hostId: profile.id,
+              hostName: profile.displayName,
+              hostAvatar: profile.avatar,
+              chaosMode,
+              totalHoles,
+              status: 'lobby',
+              players: [
+                {
+                  userId: profile.id,
+                  displayName: profile.displayName,
+                  avatar: profile.avatar,
+                  color: GOLF_BALL_COLORS[0],
+                },
+              ],
+              sentAt: Date.now(),
+            };
+            setOpenGolfRooms((prev) => ({ ...prev, [roomId]: room }));
+            setJoinedGolfRoomId(roomId);
+            backend.broadcastGolfRoomAnnounce(room);
+            showToast('Golf lobby opened! Teammates can join now.');
+          }}
+          onJoinRoom={handleJoinGolfRoom}
+          onLeaveRoom={(roomId) => {
+            const room = openGolfRooms[roomId];
+            setJoinedGolfRoomId(null);
+            if (room && room.hostId === profile.id) {
+              backend.broadcastGolfRoomAnnounce({
+                ...room,
+                status: 'closed',
+                sentAt: Date.now(),
+              });
+              setOpenGolfRooms((prev) => {
+                const copy = { ...prev };
+                delete copy[roomId];
+                return copy;
+              });
+            } else {
+              backend.broadcastGolfJoin({
+                roomId,
+                userId: profile.id,
+                displayName: profile.displayName,
+                avatar: profile.avatar,
+                action: 'leave',
+                sentAt: Date.now(),
+              });
+            }
+          }}
+          onStartRoom={(roomId) => {
+            const room = openGolfRooms[roomId];
+            if (!room || room.hostId !== profile.id) return;
+            backend.broadcastGolfStart({
+              roomId: room.roomId,
+              hostId: room.hostId,
+              chaosMode: room.chaosMode,
+              totalHoles: room.totalHoles,
+              players: room.players,
+              startedAt: Date.now(),
+            });
+            backend.broadcastGolfRoomAnnounce({
+              ...room,
+              status: 'playing',
+              sentAt: Date.now(),
+            });
+            setOpenGolfRooms((prev) => {
+              const copy = { ...prev };
+              delete copy[roomId];
+              return copy;
+            });
+            setJoinedGolfRoomId(null);
+            setShowGolfLobby(false);
+            setActiveGolfMatch({
+              roomId: room.roomId,
+              hostId: room.hostId,
+              isSolo: room.players.length <= 1,
+              chaosMode: room.chaosMode,
+              totalHoles: room.totalHoles,
+              players: room.players,
+            });
+          }}
+          onClose={() => setShowGolfLobby(false)}
+        />
+      )}
+
       {showRoleManager && isAdminRole(profile.role) && (
         <RoleManagerModal
           currentUser={profile}
@@ -1105,170 +1624,200 @@ export const App: React.FC = () => {
         />
       )}
 
+      {showKrustyKashConfig && isAdminRole(profile.role) && (
+        <KrustyKashConfigModal
+          config={krustyKashConfig}
+          onSave={async (next) => {
+            const saved = await backend.saveKrustyKashConfig(next);
+            setKrustyKashConfig(saved);
+            showToast('Krusty Kash economy config saved!');
+          }}
+          onClose={() => setShowKrustyKashConfig(false)}
+        />
+      )}
+
       {showChangelog && (
         <ChangelogModal onClose={() => setShowChangelog(false)} />
       )}
 
-      {/* Outgoing duel waiting pill */}
-      {outgoingDuel && !activeDuel && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full border border-amber-400/60 bg-[#0d1422]/95 px-4 py-2 text-xs text-amber-200 shadow-xl">
-          <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-          <span>Waiting for {outgoingDuel.targetName} to accept duel...</span>
-          <button
-            type="button"
-            onClick={() => setOutgoingDuel(null)}
-            className="rounded px-2 py-0.5 text-[10px] font-pixel bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-          >
-            CANCEL
-          </button>
-        </div>
-      )}
-
-      {/* Incoming duel challenge banner */}
-      {incomingDuel && !activeDuel && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 w-full max-w-sm rounded-xl border border-rose-500/60 bg-[#0f1625]/96 p-4 shadow-[0_0_40px_rgba(244,63,94,0.3)]">
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">⚔️</span>
-            <div className="min-w-0">
-              <div className="font-pixel text-xs text-rose-300">DUEL CHALLENGE</div>
-              <div className="text-xs text-slate-200 mt-0.5 truncate">
-                <span className="font-semibold text-white">{incomingDuel.fromName}</span> challenged you to an arena duel!
-              </div>
-            </div>
-          </div>
-          <div className="mt-3.5 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const inv = incomingDuel;
-                setIncomingDuel(null);
-                backend.broadcastDuelResponse({
-                  duelId: inv.duelId,
-                  accepted: true,
-                  responderId: profile.id,
-                  responderName: profile.displayName,
-                  sentAt: Date.now(),
-                });
-                soundEngine.playSfx('respawn');
-                setActiveDuel({
-                  duelId: inv.duelId,
-                  isHost: false,
-                  opponent: {
-                    userId: inv.fromId,
-                    displayName: inv.fromName,
-                    avatar: inv.fromAvatar,
-                  },
-                });
-              }}
-              className="flex-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-2 font-pixel text-[11px] text-slate-950 cursor-pointer"
-            >
-              ACCEPT
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const inv = incomingDuel;
-                setIncomingDuel(null);
-                backend.broadcastDuelResponse({
-                  duelId: inv.duelId,
-                  accepted: false,
-                  responderId: profile.id,
-                  responderName: profile.displayName,
-                  sentAt: Date.now(),
-                });
-              }}
-              className="flex-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-2 font-pixel text-[11px] text-slate-200 cursor-pointer"
-            >
-              DECLINE
-            </button>
-          </div>
-        </div>
+      {activeSignboard && (
+        <SignboardEditorModal
+          initialConfig={activeSignboard.meta?.signboard}
+          readOnly={!isAdminRole(profile.role)}
+          onSave={async (nextCfg: SignboardConfig) => {
+            const nextLayout = cloneLayout(layout);
+            const targetIn2F = nextLayout.furniture.find(
+              (f) => f.id === activeSignboard.id && f.type === 'signboard'
+            );
+            const targetIn1F = !targetIn2F
+              ? nextLayout.lowerFloor?.furniture.find(
+                  (f) => f.id === activeSignboard.id && f.type === 'signboard'
+                )
+              : undefined;
+            const target = targetIn2F ?? targetIn1F;
+            if (target) {
+              const fp = getSignboardFootprint(nextCfg, target.dir);
+              target.meta = { ...target.meta, signboard: nextCfg };
+              target.w = fp.w;
+              target.h = fp.h;
+              target.x = Math.max(0, Math.min(nextLayout.width - fp.w, target.x));
+              target.y = Math.max(0, Math.min(nextLayout.height - fp.h, target.y));
+            }
+            await backend.saveLayout(nextLayout);
+            setLayout(nextLayout);
+            showToast('Signboard updated for everyone!');
+          }}
+          onClose={() => setSignboardModalId(null)}
+        />
       )}
 
       {/* Confirm duel challenge modal */}
-      {challengeTarget && !activeDuel && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
-          onClick={() => setChallengeTarget(null)}
+      <DuelConfirmModal
+        target={activeDuel ? null : challengeTarget}
+        localAvatar={profile.avatar}
+        onConfirm={(target) => {
+          const duelId = `duel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          setChallengeTarget(null);
+          setOutgoingDuel({
+            duelId,
+            targetId: target.userId,
+            targetName: target.displayName,
+            targetAvatar: target.avatar,
+          });
+          backend.broadcastDuelInvite({
+            duelId,
+            fromId: profile.id,
+            fromName: profile.displayName,
+            fromAvatar: profile.avatar,
+            toId: target.userId,
+            toName: target.displayName,
+            sentAt: Date.now(),
+          });
+          showToast(`Duel challenge sent to ${target.displayName}!`);
+        }}
+        onClose={() => setChallengeTarget(null)}
+      />
+
+      {/* Dedicated 3D Duel Arena (lazy-loaded so Three.js stays out of main bundle) */}
+      {activeDuel && (
+        <React.Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060911] text-slate-200 gap-3">
+              <div className="h-8 w-8 rounded-full border-2 border-sky-400 border-t-transparent animate-spin" />
+              <div className="font-pixel text-xs tracking-widest text-sky-300">
+                LOADING 3D ARENA…
+              </div>
+            </div>
+          }
         >
-          <div
-            className="w-full max-w-xs rounded-xl border border-slate-600/80 bg-[#0f1625]/98 p-5 text-center shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="text-3xl mb-2">⚔️</div>
-            <h3 className="font-pixel text-sm text-amber-300">CHALLENGE TO DUEL</h3>
-            <p className="mt-2 text-xs text-slate-300">
-              Invite <span className="font-semibold text-white">{challengeTarget.displayName}</span> to fight in the Arena?
-            </p>
-            <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
-              Your weapon:{' '}
-              <span className="font-semibold text-amber-300">
-                {getWeaponForSkin(profile.avatar.skin).label}
-              </span>
-            </div>
-            <div className="mt-4 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const target = challengeTarget;
-                  const duelId = `duel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-                  setChallengeTarget(null);
-                  setOutgoingDuel({
-                    duelId,
-                    targetId: target.userId,
-                    targetName: target.displayName,
-                    targetAvatar: target.avatar,
-                  });
-                  backend.broadcastDuelInvite({
-                    duelId,
-                    fromId: profile.id,
-                    fromName: profile.displayName,
-                    fromAvatar: profile.avatar,
-                    toId: target.userId,
-                    toName: target.displayName,
-                    sentAt: Date.now(),
-                  });
-                  showToast(`Duel challenge sent to ${target.displayName}!`);
-                }}
-                className="flex-1 rounded-lg bg-rose-500 hover:bg-rose-400 px-3 py-2 font-pixel text-[11px] text-white cursor-pointer"
-              >
-                SEND DUEL
-              </button>
-              <button
-                type="button"
-                onClick={() => setChallengeTarget(null)}
-                className="flex-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-2 font-pixel text-[11px] text-slate-200 cursor-pointer"
-              >
-                CANCEL
-              </button>
-            </div>
-          </div>
-        </div>
+          <DuelArena
+            duelId={activeDuel.duelId}
+            isHost={activeDuel.isHost}
+            localPlayer={{
+              userId: profile.id,
+              displayName: profile.displayName,
+              avatar: profile.avatar,
+            }}
+            opponent={activeDuel.opponent}
+            onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
+            onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
+            onBroadcastDamage={(payload) => backend.broadcastDamage(payload)}
+            onBroadcastDuelEnd={(payload) => backend.broadcastDuelEnd(payload)}
+            onBroadcastHealthPackSpawn={(payload) => backend.broadcastHealthPackSpawn(payload)}
+            onBroadcastHealthPackPickup={(payload) => backend.broadcastHealthPackPickup(payload)}
+            duelRewardAmount={computeEffectiveKrustyKash(krustyKashConfig, 'duel_win')}
+            duelMultiplier={computeCombinedMultiplier(krustyKashConfig, 'duel_win')}
+            onDuelWon={async (wonDuelId, reason) => {
+              if (rewardedDuelIdsRef.current.has(wonDuelId)) return;
+              rewardedDuelIdsRef.current.add(wonDuelId);
+              try {
+                const res = await backend.awardDuelKrustyKash(wonDuelId, reason);
+                setProfile((prev) =>
+                  prev ? { ...prev, krustyKash: res.balance } : prev
+                );
+                updateLocalPresence({ krustyKash: res.balance });
+                if (res.awarded && res.amount > 0) {
+                  soundEngine.playSfx('emoteChime');
+                  showToast(`+${res.amount} Krusty Kash! (Total: ${res.balance})`);
+                }
+              } catch (err) {
+                rewardedDuelIdsRef.current.delete(wonDuelId);
+                showToast(
+                  err instanceof Error ? err.message : 'Could not award Krusty Kash'
+                );
+              }
+            }}
+            onExit={() => {
+              setActiveDuel(null);
+              showToast('Returned to the office');
+            }}
+            handleRef={duelArenaHandleRef}
+          />
+        </React.Suspense>
       )}
 
-      {/* Dedicated Duel Arena */}
-      {activeDuel && (
-        <DuelArena
-          duelId={activeDuel.duelId}
-          isHost={activeDuel.isHost}
-          localPlayer={{
-            userId: profile.id,
-            displayName: profile.displayName,
-            avatar: profile.avatar,
-          }}
-          opponent={activeDuel.opponent}
-          onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
-          onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
-          onBroadcastDamage={(payload) => backend.broadcastDamage(payload)}
-          onBroadcastDuelEnd={(payload) => backend.broadcastDuelEnd(payload)}
-          onBroadcastHealthPackSpawn={(payload) => backend.broadcastHealthPackSpawn(payload)}
-          onBroadcastHealthPackPickup={(payload) => backend.broadcastHealthPackPickup(payload)}
-          onExit={() => {
-            setActiveDuel(null);
-            showToast('Returned to the office');
-          }}
-          handleRef={duelArenaHandleRef}
-        />
+      {/* Dedicated 3D Outdoor Sunny Links Mini-Golf (lazy-loaded) */}
+      {activeGolfMatch && (
+        <React.Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#38bdf8] text-white gap-3">
+              <div className="h-8 w-8 rounded-full border-2 border-white border-t-transparent animate-spin" />
+              <div className="font-pixel text-xs tracking-widest drop-shadow">
+                LOADING SUNNY LINKS 3D…
+              </div>
+            </div>
+          }
+        >
+          <GolfArena
+            key={activeGolfMatch.roomId}
+            roomId={activeGolfMatch.roomId}
+            hostId={activeGolfMatch.hostId}
+            isSolo={activeGolfMatch.isSolo}
+            chaosMode={activeGolfMatch.chaosMode}
+            totalHoles={activeGolfMatch.totalHoles}
+            localPlayer={{
+              userId: profile.id,
+              displayName: profile.displayName,
+              avatar: profile.avatar,
+            }}
+            players={activeGolfMatch.players}
+            onBroadcastState={(payload) => backend.broadcastGolfState(payload)}
+            onBroadcastBump={(payload) => backend.broadcastGolfBump(payload)}
+            onBroadcastChaos={(payload) => backend.broadcastGolfChaos(payload)}
+            onBroadcastHoleAdvance={(payload) => backend.broadcastGolfHoleAdvance(payload)}
+            onSubmitScore={async (entry) => {
+              const next = await backend.submitGolfScore(entry);
+              setGolfScores(next);
+            }}
+            onPlayAgain={() => {
+              const prev = activeGolfMatch;
+              setActiveGolfMatch(null);
+              if (prev.isSolo) {
+                setActiveGolfMatch({
+                  ...prev,
+                  roomId: `golf-solo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                });
+              } else {
+                setShowGolfLobby(true);
+              }
+            }}
+            onExit={() => {
+              if (!activeGolfMatch.isSolo) {
+                backend.broadcastGolfJoin({
+                  roomId: activeGolfMatch.roomId,
+                  userId: profile.id,
+                  displayName: profile.displayName,
+                  avatar: profile.avatar,
+                  action: 'leave',
+                  sentAt: Date.now(),
+                });
+              }
+              setActiveGolfMatch(null);
+              showToast('Returned to the office');
+            }}
+            handleRef={golfArenaHandleRef}
+          />
+        </React.Suspense>
       )}
     </div>
   );
