@@ -71,6 +71,8 @@ export type CompanionPetSpecies =
 export interface CompanionPetConfig {
   species: CompanionPetSpecies;
   name?: string;
+  /** Optional `#rrggbb` hex color tint; omitted when default/none. */
+  tint?: string;
 }
 
 export interface AvatarConfig {
@@ -374,6 +376,15 @@ export const NAMEPLATE_COLORS = [
   '#a78bfa',
   '#fb7185',
   '#2dd4bf',
+];
+
+export const PET_TINT_SWATCHES: readonly { hex: string; label: string }[] = [
+  { hex: '#f59e0b', label: 'Amber' },
+  { hex: '#fb7185', label: 'Coral' },
+  { hex: '#38bdf8', label: 'Sky' },
+  { hex: '#34d399', label: 'Mint' },
+  { hex: '#a78bfa', label: 'Violet' },
+  { hex: '#f472b6', label: 'Rose' },
 ];
 
 export const STATUS_META: Record<

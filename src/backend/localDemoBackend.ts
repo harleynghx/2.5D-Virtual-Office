@@ -125,6 +125,7 @@ function normalizeFloorId(floorId: string | undefined | null): string {
 }
 
 const VALID_PET_SPECIES = new Set<string>(Object.keys(COMPANION_PET_META));
+const VALID_PET_TINT_RE = /^#[0-9a-fA-F]{6}$/;
 
 function sanitizeCompanionPet(raw: unknown): CompanionPetConfig {
   if (!raw || typeof raw !== 'object') return { species: 'none' };
@@ -135,7 +136,12 @@ function sanitizeCompanionPet(raw: unknown): CompanionPetConfig {
       : 'none';
   if (species === 'none') return { species: 'none' };
   const trimmedName = typeof obj.name === 'string' ? obj.name.trim().slice(0, 16) : '';
-  return trimmedName ? { species, name: trimmedName } : { species };
+  const rawTint = typeof obj.tint === 'string' ? obj.tint.trim() : '';
+  const cleanTint = VALID_PET_TINT_RE.test(rawTint) ? rawTint.toLowerCase() : '';
+  const pet: CompanionPetConfig = { species };
+  if (trimmedName) pet.name = trimmedName;
+  if (cleanTint) pet.tint = cleanTint;
+  return pet;
 }
 
 function sanitizeAvatarConfig(raw: unknown): AvatarConfig {

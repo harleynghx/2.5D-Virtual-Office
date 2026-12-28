@@ -75,6 +75,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   const [draft, setDraft] = useState('');
   const [statusFilter, setStatusFilter] = useState<UserStatus | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const chatListRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
@@ -82,6 +83,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   const prevLastMsgIdRef = useRef<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchFocusTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
 
   const handleChatScroll = () => {
     const el = chatListRef.current;
@@ -107,13 +110,37 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   }, [chatMessages, activeTab, open, localUserId]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (searchFocusTimerRef.current !== null) {
         window.clearTimeout(searchFocusTimerRef.current);
         searchFocusTimerRef.current = null;
       }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
+
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) return;
+      await navigator.clipboard.writeText(text);
+      if (!isMountedRef.current) return;
+      setCopiedMsgId(msgId);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+      }, 1500);
+    } catch {
+      // Clipboard unavailable or denied
+    }
+  };
 
   // `/` keyboard shortcut focuses team search when no input or dialog is focused
   useEffect(() => {
@@ -645,6 +672,46 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         </span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <span className="text-[10px] text-slate-400">{time}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyMessage(m.id, m.text)}
+                            title="Copy message"
+                            aria-label="Copy message"
+                            className={`rounded p-0.5 leading-none transition cursor-pointer focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                              copiedMsgId === m.id
+                                ? 'text-emerald-400 opacity-100'
+                                : 'text-slate-400 hover:text-sky-300 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                            }`}
+                          >
+                            {copiedMsgId === m.id ? (
+                              <svg
+                                className="w-3 h-3"
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="M3 8.5l3 3 7-7" />
+                              </svg>
+                            ) : (
+                              <svg
+                                className="w-3 h-3"
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" />
+                                <path d="M10.5 5.5V3.75A1.25 1.25 0 0 0 9.25 2.5H3.75A1.25 1.25 0 0 0 2.5 3.75v5.5a1.25 1.25 0 0 0 1.25 1.25H5.5" />
+                              </svg>
+                            )}
+                          </button>
                           {canDelete && (
                             <button
                               type="button"

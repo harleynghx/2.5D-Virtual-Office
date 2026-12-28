@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Add companion pet color tints, floor invite links, and chat message copy
+2026-12-28 09:46 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added custom **Companion Pet Color Tints** (`Amber`, `Coral`, `Sky`, `Mint`, `Violet`, `Rose`, plus `Default` reset) inside `AvatarEditorModal`, baked with outline/eye preservation into LRU-cached 20×20 pixel sprites (`companionPetSprites.ts`) and rendered identically in 2D and 2.5D while omitting unset tints on the wire (`CompactPresenceWire` stays strictly 8 top-level keys).
+  - Added **Quick-Copy Floor Invite Links** (`?floor=<id>`): booting with `?floor=floor-4` lands directly on that floor, switching floors quietly updates the URL via `history.replaceState` (without polluting Back history), and `FloorSwitcher` adds a compact icon-only copy-link button with checkmark confirmation and toast feedback.
+  - Added a subtle hover/focus-reveal **Copy** icon button on every chat message inside `RightSidebar` for all users, with clipboard fallback handling and a 1.5s emerald checkmark confirmation.
+  - Fixed a startup race where manually switching floors before the initial snapshot resolved could snap back to the initial `?floor=` query param.
+- **Supabase SQL touched:** None
+
 ### Dynamic backend split, rooftop wind/crickets, 2P Ping-Pong, and workout rep bars
 2026-12-28 05:02 · `aryan-dev` · **Aryan**
 

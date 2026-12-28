@@ -1,4 +1,9 @@
-import { compilePixelGrid, type SpriteSurface } from './spriteCompiler';
+import {
+  compilePixelGrid,
+  createSurface,
+  get2DContext,
+  type SpriteSurface,
+} from './spriteCompiler';
 import type { CompanionPetSpecies, Direction } from '../types/avatar';
 
 export type CompanionPetPose =
@@ -1187,9 +1192,91 @@ const PET_ART: Record<PetSpecies, PetSpeciesArt> = {
 };
 
 const SPRITE_CACHE = new Map<PetSpecies, CompanionPetSpriteSet>();
+const TINTED_SPRITE_CACHE = new Map<string, CompanionPetSpriteSet>();
 const PREVIEW_CACHE = new Map<string, string>();
 const GRID_SIZE = 20;
 const EMPTY_ROW = '.'.repeat(GRID_SIZE);
+const TINT_HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const TINT_WASH_ALPHA = 0.34;
+const MAX_TINTED_SPRITE_CACHE = 48;
+const MAX_PREVIEW_CACHE = 96;
+const PROTECTED_PALETTE_KEYS = ['D', 'K', 'E', 'W'] as const;
+
+function normalizeTintHex(tint?: string): string | null {
+  if (!tint) return null;
+  return TINT_HEX_RE.test(tint) ? tint.toLowerCase() : null;
+}
+
+function getProtectedColors(art: PetSpeciesArt): Set<number> {
+  const protectedRgb = new Set<number>();
+  for (const key of PROTECTED_PALETTE_KEYS) {
+    const hex = art.palette[key];
+    if (!hex || !TINT_HEX_RE.test(hex)) continue;
+    protectedRgb.add(parseInt(hex.slice(1), 16));
+  }
+  return protectedRgb;
+}
+
+function lruGet<K, V>(cache: Map<K, V>, key: K): V | undefined {
+  const val = cache.get(key);
+  if (val === undefined) return undefined;
+  cache.delete(key);
+  cache.set(key, val);
+  return val;
+}
+
+function lruSet<K, V>(cache: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= maxSize) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
+function tintSpriteSurface(
+  base: SpriteSurface,
+  tintHex: string,
+  protectedRgb: Set<number>
+): SpriteSurface {
+  const surface = createSurface(GRID_SIZE, GRID_SIZE);
+  const ctx = get2DContext(surface);
+  ctx.drawImage(base as CanvasImageSource, 0, 0);
+
+  const canRestorePixels =
+    protectedRgb.size > 0 &&
+    typeof ctx.getImageData === 'function' &&
+    typeof ctx.putImageData === 'function';
+  const basePixels = canRestorePixels
+    ? ctx.getImageData(0, 0, GRID_SIZE, GRID_SIZE).data
+    : null;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.globalAlpha = TINT_WASH_ALPHA;
+  ctx.fillStyle = tintHex;
+  ctx.fillRect(0, 0, GRID_SIZE, GRID_SIZE);
+  ctx.restore();
+
+  if (basePixels) {
+    const tinted = ctx.getImageData(0, 0, GRID_SIZE, GRID_SIZE);
+    const out = tinted.data;
+    for (let i = 0; i < basePixels.length; i += 4) {
+      if (basePixels[i + 3] === 0) continue;
+      const rgb = (basePixels[i] << 16) | (basePixels[i + 1] << 8) | basePixels[i + 2];
+      if (protectedRgb.has(rgb)) {
+        out[i] = basePixels[i];
+        out[i + 1] = basePixels[i + 1];
+        out[i + 2] = basePixels[i + 2];
+        out[i + 3] = basePixels[i + 3];
+      }
+    }
+    ctx.putImageData(tinted, 0, 0);
+  }
+
+  return surface;
+}
 
 function shiftGrid(grid: string[], dy: number): string[] {
   if (dy === 0) return grid;
@@ -1235,11 +1322,7 @@ function renderPetFrame(
   });
 }
 
-/**
- * Returns the lazily baked 20x20 sprite set for a companion pet species
- * across all 4 directions and all 8 animation poses.
- */
-export function getCompanionPetSpriteSet(species: PetSpecies): CompanionPetSpriteSet {
+function getBasePetSpriteSet(species: PetSpecies): CompanionPetSpriteSet {
   const cached = SPRITE_CACHE.get(species);
   if (cached) return cached;
 
@@ -1257,20 +1340,58 @@ export function getCompanionPetSpriteSet(species: PetSpecies): CompanionPetSprit
 }
 
 /**
+ * Returns the lazily baked 20x20 sprite set for a companion pet species
+ * across all 4 directions and all 8 animation poses.
+ * When `tint` is a valid `#rrggbb` hex, returns a cached tinted copy with
+ * crisp dark outlines and eye highlights preserved.
+ */
+export function getCompanionPetSpriteSet(
+  species: PetSpecies,
+  tint?: string
+): CompanionPetSpriteSet {
+  const baseSet = getBasePetSpriteSet(species);
+  const normalizedTint = normalizeTintHex(tint);
+  if (!normalizedTint) return baseSet;
+
+  const cacheKey = `${species}|${normalizedTint}`;
+  const cached = lruGet(TINTED_SPRITE_CACHE, cacheKey);
+  if (cached) return cached;
+
+  const protectedRgb = getProtectedColors(PET_ART[species]);
+  const frames = {} as CompanionPetSpriteSet['frames'];
+  for (const dir of DIRS) {
+    for (const pose of POSES) {
+      const frameKey = `${dir}_${pose}` as const;
+      frames[frameKey] = tintSpriteSurface(baseSet.frames[frameKey], normalizedTint, protectedRgb);
+    }
+  }
+
+  const tintedSet: CompanionPetSpriteSet = { frames };
+  lruSet(TINTED_SPRITE_CACHE, cacheKey, tintedSet, MAX_TINTED_SPRITE_CACHE);
+  return tintedSet;
+}
+
+/**
  * Returns a cached crisp PNG data URL preview for the given companion pet frame.
  * Upscaled 2x via nearest-neighbor so previews stay sharp in any UI container.
  */
 export function getCompanionPetPreviewUrl(
   species: PetSpecies,
   dir: Direction = 'down',
-  pose: CompanionPetPose = 'idle'
+  pose: CompanionPetPose = 'idle',
+  tint?: string
 ): string {
-  const key = `${species}_${dir}_${pose}`;
-  const cached = PREVIEW_CACHE.get(key);
+  const normalizedTint = normalizeTintHex(tint);
+  const key = normalizedTint
+    ? `${species}|${normalizedTint}_${dir}_${pose}`
+    : `${species}_${dir}_${pose}`;
+  const cached = lruGet(PREVIEW_CACHE, key);
   if (cached) return cached;
 
   if (typeof document === 'undefined') return '';
-  const sprite = getCompanionPetSpriteSet(species).frames[`${dir}_${pose}`];
+  const sprite = getCompanionPetSpriteSet(species, normalizedTint ?? undefined).frames[
+    `${dir}_${pose}`
+  ];
   const scale = 2;
   const canvas = document.createElement('canvas');
   canvas.width = GRID_SIZE * scale;
@@ -1280,6 +1401,6 @@ export function getCompanionPetPreviewUrl(
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(sprite as CanvasImageSource, 0, 0, canvas.width, canvas.height);
   const url = canvas.toDataURL('image/png');
-  PREVIEW_CACHE.set(key, url);
+  lruSet(PREVIEW_CACHE, key, url, MAX_PREVIEW_CACHE);
   return url;
 }

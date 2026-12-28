@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { FloorTheme, OfficeFloor, ZoneLabel } from '../types/office';
 
 export interface FloorSwitcherProps {
@@ -7,6 +7,7 @@ export interface FloorSwitcherProps {
   floorCounts: Record<string, number>;
   myDeskFloorId: string | null;
   onSelectFloor: (floorId: string) => void;
+  onCopyFloorLink?: (floorId: string) => void;
   minimapOpen?: boolean;
 }
 
@@ -65,11 +66,45 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
   floorCounts,
   myDeskFloorId,
   onSelectFloor,
+  onCopyFloorLink,
   minimapOpen = false,
 }) => {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopied(false);
+  }, [activeFloorId]);
+
   if (floors.length <= 1) return null;
 
   const activeFloor = floors.find((f) => f.id === activeFloorId) ?? floors[0];
+
+  const handleCopyLink = () => {
+    if (!onCopyFloorLink) return;
+    onCopyFloorLink(activeFloor.id);
+    setCopied(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 1500);
+  };
 
   return (
     <div
@@ -139,6 +174,49 @@ export const FloorSwitcher: React.FC<FloorSwitcherProps> = ({
           [ / ]
         </span>
       </div>
+
+      {onCopyFloorLink && (
+        <button
+          type="button"
+          onClick={handleCopyLink}
+          aria-label="Copy link to current floor"
+          title={copied ? 'Link copied!' : 'Copy shareable link to this floor'}
+          className={`hidden md:inline-flex items-center justify-center w-6 h-6 rounded-md border transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
+            copied
+              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+              : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.1] hover:border-white/25 hover:text-white'
+          }`}
+        >
+          {copied ? (
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="w-3.5 h-3.5"
+              aria-hidden="true"
+            >
+              <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+            </svg>
+          ) : (
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="w-3.5 h-3.5"
+              aria-hidden="true"
+            >
+              <path d="M6.75 9.25a2.5 2.5 0 0 0 3.54 0l2.12-2.12a2.5 2.5 0 0 0-3.54-3.54L7.75 4.71" />
+              <path d="M9.25 6.75a2.5 2.5 0 0 0-3.54 0L3.59 8.87a2.5 2.5 0 0 0 3.54 3.54l1.12-1.12" />
+            </svg>
+          )}
+        </button>
+      )}
     </div>
   );
 };

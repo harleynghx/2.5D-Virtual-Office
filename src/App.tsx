@@ -295,6 +295,16 @@ export const App: React.FC = () => {
   const [activeFloorId, setActiveFloorId] = useState<string>(DEFAULT_FLOOR_ID);
   const activeFloorIdRef = useRef<string>(DEFAULT_FLOOR_ID);
   activeFloorIdRef.current = activeFloorId;
+  const [initialUrlFloor] = useState<string | null>(() => {
+    try {
+      if (typeof window === 'undefined') return null;
+      const raw = new URLSearchParams(window.location.search).get('floor')?.trim();
+      return raw ? raw : null;
+    } catch {
+      return null;
+    }
+  });
+  const pendingUrlFloorRef = useRef<string | null>(initialUrlFloor);
   const floorVelSeqRef = useRef(0);
   const [floorTransitionBanner, setFloorTransitionBanner] = useState<{
     shortLabel: string;
@@ -762,10 +772,24 @@ export const App: React.FC = () => {
 
     setSnapshotLoaded(false);
     const defaultLayout = createDefaultOfficeLayout();
-    const spawnPos = tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
+    const defaultFloors = getLayoutFloors(defaultLayout);
     const savedSpot = loadSavedLocalSpot(activeProfile.id, 96, 64);
-    const initialFloorId =
-      savedSpot?.floorId ?? defaultLayout.defaultFloorId ?? DEFAULT_FLOOR_ID;
+    const requestedFloorId = pendingUrlFloorRef.current;
+    const urlFloorMatch = requestedFloorId
+      ? defaultFloors.find((f) => f.id === requestedFloorId)
+      : undefined;
+    const defaultFloorIdForInit = defaultLayout.defaultFloorId ?? DEFAULT_FLOOR_ID;
+    const initialFloorId = urlFloorMatch?.id ?? savedSpot?.floorId ?? defaultFloorIdForInit;
+    const savedMatchesInitialFloor = Boolean(
+      savedSpot &&
+        (savedSpot.floorId
+          ? savedSpot.floorId === initialFloorId
+          : !urlFloorMatch || urlFloorMatch.id === defaultFloorIdForInit)
+    );
+    const spawnPos =
+      urlFloorMatch && !savedMatchesInitialFloor
+        ? findFloorArrivalSpot(urlFloorMatch, 'elevator')
+        : tileCenterPx(defaultLayout.spawn.x, defaultLayout.spawn.y);
     activeFloorIdRef.current = initialFloorId;
     setActiveFloorId(initialFloorId);
 
@@ -778,10 +802,10 @@ export const App: React.FC = () => {
       status: savedSpot?.status ?? 'working',
       customStatus: savedSpot?.customStatus ?? '',
       heldItem: 'none',
-      x: savedSpot?.x ?? spawnPos.x,
-      y: savedSpot?.y ?? spawnPos.y,
+      x: savedMatchesInitialFloor && savedSpot ? savedSpot.x : spawnPos.x,
+      y: savedMatchesInitialFloor && savedSpot ? savedSpot.y : spawnPos.y,
       dir: savedSpot?.dir ?? 'down',
-      sittingChairId: savedSpot?.sittingChairId ?? null,
+      sittingChairId: savedMatchesInitialFloor && savedSpot ? savedSpot.sittingChairId : null,
       activeEmote: null,
       floorId: initialFloorId,
       hp: 100,
@@ -1109,12 +1133,20 @@ export const App: React.FC = () => {
       .then((snap) => {
         if (cancelled) return;
         const snapFloors = getLayoutFloors(snap.layout);
-        const restoredFloor =
-          (savedSpot?.floorId && snapFloors.find((f) => f.id === savedSpot.floorId)) ||
+        const snapDefaultFloor =
           (snap.layout.defaultFloorId &&
             snapFloors.find((f) => f.id === snap.layout.defaultFloorId)) ||
           snapFloors.find((f) => f.id === DEFAULT_FLOOR_ID) ||
           snapFloors[0];
+        const snapRequestedFloorId = pendingUrlFloorRef.current;
+        pendingUrlFloorRef.current = null;
+        const urlFloor = snapRequestedFloorId
+          ? snapFloors.find((f) => f.id === snapRequestedFloorId)
+          : undefined;
+        const restoredFloor =
+          urlFloor ||
+          (savedSpot?.floorId && snapFloors.find((f) => f.id === savedSpot.floorId)) ||
+          snapDefaultFloor;
         const resolvedFloorId = restoredFloor.id;
         const restoredFloorLayout = getFloorAsLayout(snap.layout, resolvedFloorId);
         const maxX = Math.max(48, (restoredFloorLayout.width - 1.5) * 32);
@@ -1141,17 +1173,27 @@ export const App: React.FC = () => {
         const effectiveLayout = ensureDeskChairs(restoredFloorLayout);
         const snapSpawnPos = tileCenterPx(restoredFloorLayout.spawn.x, restoredFloorLayout.spawn.y);
         const floorChangedFromSaved = Boolean(
-          savedSpot?.floorId && savedSpot.floorId !== resolvedFloorId
+          savedSpot &&
+            (savedSpot.floorId
+              ? savedSpot.floorId !== resolvedFloorId
+              : resolvedFloorId !== snapDefaultFloor.id)
         );
-        const desiredX = savedSpot && !floorChangedFromSaved ? initialPresence.x : snapSpawnPos.x;
-        const desiredY = savedSpot && !floorChangedFromSaved ? initialPresence.y : snapSpawnPos.y;
+        const arrivalFallback =
+          urlFloor && (!savedSpot || floorChangedFromSaved)
+            ? findFloorArrivalSpot(restoredFloor, 'elevator')
+            : snapSpawnPos;
+        const desiredX = savedSpot && !floorChangedFromSaved ? savedSpot.x : arrivalFallback.x;
+        const desiredY = savedSpot && !floorChangedFromSaved ? savedSpot.y : arrivalFallback.y;
         const clampedX = Math.max(48, Math.min(maxX, desiredX));
         const clampedY = Math.max(80, Math.min(maxY, desiredY));
+        const sittingCandidate =
+          savedSpot && !floorChangedFromSaved ? savedSpot.sittingChairId : null;
         const chairMissing = Boolean(
-          initialPresence.sittingChairId &&
+          (initialPresence.sittingChairId || sittingCandidate) &&
             (floorChangedFromSaved ||
+              !sittingCandidate ||
               !effectiveLayout.furniture.some(
-                (f) => f.type === 'chair' && f.id === initialPresence.sittingChairId
+                (f) => f.type === 'chair' && f.id === sittingCandidate
               ))
         );
         if (
@@ -1337,8 +1379,17 @@ export const App: React.FC = () => {
       const x = Math.max(48, Math.min(maxX, rawPos.x));
       const y = Math.max(80, Math.min(maxY, rawPos.y));
 
+      pendingUrlFloorRef.current = null;
       activeFloorIdRef.current = targetFloor.id;
       setActiveFloorId(targetFloor.id);
+
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('floor', targetFloor.id);
+        window.history.replaceState(null, '', url.toString());
+      } catch {
+        // Ignore history API errors in restricted contexts
+      }
 
       const prev = localPresenceRef.current;
       if (prev) {
@@ -1381,6 +1432,33 @@ export const App: React.FC = () => {
       showFloorBanner(targetFloor.shortLabel, targetFloor.name);
     },
     [backend, floors, showFloorBanner]
+  );
+
+  const handleCopyFloorLink = useCallback(
+    (floorId: string) => {
+      const targetFloor = floors.find((f) => f.id === floorId);
+      const floorName = targetFloor?.name ?? floorId;
+      const url = `${window.location.origin}${window.location.pathname}?floor=${encodeURIComponent(floorId)}`;
+      const fallbackMsg = `Clipboard unavailable — share: ${url}`;
+      try {
+        const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+        if (clipboard && typeof clipboard.writeText === 'function') {
+          clipboard
+            .writeText(url)
+            .then(() => {
+              showToast(`Copied link to ${floorName}!`);
+            })
+            .catch(() => {
+              showToast(fallbackMsg);
+            });
+        } else {
+          showToast(fallbackMsg);
+        }
+      } catch {
+        showToast(fallbackMsg);
+      }
+    },
+    [floors, showToast]
   );
 
   const handleInteractFurniture = useCallback(
@@ -2216,6 +2294,7 @@ export const App: React.FC = () => {
             myDeskFloorId={myDeskFloorId}
             minimapOpen={minimapOpen}
             onSelectFloor={(floorId) => switchFloor(floorId, { arrivalPrefer: 'elevator' })}
+            onCopyFloorLink={handleCopyFloorLink}
           />
 
           {minimapOpen && !canvasPaused && (

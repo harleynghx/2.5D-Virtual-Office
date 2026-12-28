@@ -14,6 +14,7 @@ import {
   NAMEPLATE_COLORS,
   OUTFIT_COLORS,
   PANTS_COLORS,
+  PET_TINT_SWATCHES,
   SKIN_PALETTE,
   type Accessory,
   type AvatarConfig,
@@ -132,6 +133,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
   }, [onClose, saving]);
 
   const activePetSpecies: CompanionPetSpecies = avatar.pet?.species ?? 'none';
+  const activePetTint = avatar.pet?.tint;
   const activePetMeta = COMPANION_PET_META[activePetSpecies];
   const activePetDisplayName =
     activePetSpecies !== 'none'
@@ -142,7 +144,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
     const set = getAvatarSpriteSet(avatar);
     const petSet =
       activePetSpecies !== 'none'
-        ? getCompanionPetSpriteSet(activePetSpecies)
+        ? getCompanionPetSpriteSet(activePetSpecies, activePetTint)
         : null;
 
     const draw = () => {
@@ -212,6 +214,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
     avatar.skin,
     avatar.characterClass,
     activePetSpecies,
+    activePetTint,
     dir,
   ]);
 
@@ -226,7 +229,21 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
           : {
               species,
               ...(prev.pet?.name?.trim() ? { name: prev.pet.name } : {}),
+              ...(prev.pet?.tint ? { tint: prev.pet.tint } : {}),
             };
+      return { ...prev, pet: nextPet };
+    });
+  };
+
+  const handleSelectPetTint = (tint?: string) => {
+    setAvatar((prev) => {
+      const currentSpecies = prev.pet?.species ?? 'none';
+      if (currentSpecies === 'none') return prev;
+      const nextPet: CompanionPetConfig = {
+        species: currentSpecies,
+        ...(prev.pet?.name ? { name: prev.pet.name } : {}),
+        ...(tint ? { tint: tint.toLowerCase() } : {}),
+      };
       return { ...prev, pet: nextPet };
     });
   };
@@ -241,9 +258,13 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
           ? { species: 'none' }
           : (() => {
               const trimmed = avatar.pet?.name?.trim().slice(0, 16) ?? '';
-              return trimmed
-                ? { species: activePetSpecies, name: trimmed }
-                : { species: activePetSpecies };
+              const rawTint = avatar.pet?.tint?.trim().toLowerCase() ?? '';
+              const validTint = /^#[0-9a-f]{6}$/.test(rawTint) ? rawTint : undefined;
+              return {
+                species: activePetSpecies,
+                ...(trimmed ? { name: trimmed } : {}),
+                ...(validTint ? { tint: validTint } : {}),
+              };
             })();
 
       await onSave({
@@ -639,35 +660,76 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                   </div>
 
                   {activePetSpecies !== 'none' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)] gap-2 items-end pt-2 border-t border-white/10">
-                      <div className="min-w-0">
-                        <label
-                          htmlFor="pet-nickname-input"
-                          className="block text-[10px] font-pixel text-slate-400 mb-1"
-                        >
-                          PET NICKNAME (OPTIONAL)
-                        </label>
-                        <input
-                          id="pet-nickname-input"
-                          type="text"
-                          maxLength={16}
-                          placeholder={activePetMeta.defaultName}
-                          value={avatar.pet?.name ?? ''}
-                          onChange={(e) =>
-                            setAvatar((prev) => ({
-                              ...prev,
-                              pet: {
-                                species: activePetSpecies,
-                                ...(e.target.value ? { name: e.target.value } : {}),
-                              },
-                            }))
-                          }
-                          className="w-full box-border min-w-0 bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
-                        />
+                    <div className="space-y-2.5 pt-2 border-t border-white/10">
+                      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)] gap-2 items-end">
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="pet-nickname-input"
+                            className="block text-[10px] font-pixel text-slate-400 mb-1"
+                          >
+                            PET NICKNAME (OPTIONAL)
+                          </label>
+                          <input
+                            id="pet-nickname-input"
+                            type="text"
+                            maxLength={16}
+                            placeholder={activePetMeta.defaultName}
+                            value={avatar.pet?.name ?? ''}
+                            onChange={(e) =>
+                              setAvatar((prev) => ({
+                                ...prev,
+                                pet: {
+                                  species: activePetSpecies,
+                                  ...(e.target.value ? { name: e.target.value } : {}),
+                                  ...(prev.pet?.tint ? { tint: prev.pet.tint } : {}),
+                                },
+                              }))
+                            }
+                            className="w-full box-border min-w-0 bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
+                          />
+                        </div>
+                        <p className="text-[11px] text-slate-400 leading-snug pb-1">
+                          {activePetMeta.description}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-400 leading-snug pb-1">
-                        {activePetMeta.description}
-                      </p>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-pixel text-slate-400 mr-1">
+                          TINT
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Reset pet tint to default"
+                          aria-pressed={!activePetTint}
+                          onClick={() => handleSelectPetTint(undefined)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-pixel border cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 ${
+                            !activePetTint
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
+                              : 'bg-[#070b13]/80 border-white/10 text-slate-300 hover:border-white/30'
+                          }`}
+                        >
+                          Default
+                        </button>
+                        {PET_TINT_SWATCHES.map((swatch) => {
+                          const active = activePetTint?.toLowerCase() === swatch.hex;
+                          return (
+                            <button
+                              key={swatch.hex}
+                              type="button"
+                              aria-label={`Pet tint ${swatch.label}`}
+                              aria-pressed={active}
+                              title={`${swatch.label} (${swatch.hex})`}
+                              onClick={() => handleSelectPetTint(swatch.hex)}
+                              className={`w-5 h-5 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
+                                active
+                                  ? 'border-white scale-110'
+                                  : 'border-white/20 hover:border-white/50'
+                              }`}
+                              style={{ backgroundColor: swatch.hex }}
+                            />
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>

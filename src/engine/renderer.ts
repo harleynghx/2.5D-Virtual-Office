@@ -601,6 +601,17 @@ function drawCompanionPetBillboard(
   ctx.restore();
 }
 
+function buildPetTintMap(players: SimPlayer[]): Map<string, string> | null {
+  let map: Map<string, string> | null = null;
+  for (let i = 0; i < players.length; i++) {
+    const tint = players[i].avatar.pet?.tint;
+    if (!tint) continue;
+    if (!map) map = new Map<string, string>();
+    map.set(players[i].userId, tint);
+  }
+  return map;
+}
+
 function drawCombatSlashAtScreen(
   ctx: CanvasRenderingContext2D,
   slash: ActiveSlashEffect,
@@ -3692,8 +3703,12 @@ function renderClassic2D(
   }
 
   if (input.companionPets && input.companionPets.length > 0) {
+    const petTintByUser = buildPetTintMap(input.players);
     for (const pet of input.companionPets) {
-      const sprite = getCompanionPetSpriteSet(pet.species).frames[`${pet.dir}_${pet.pose}`];
+      const sprite = getCompanionPetSpriteSet(
+        pet.species,
+        petTintByUser?.get(pet.userId)
+      ).frames[`${pet.dir}_${pet.pose}`];
       if (!sprite) continue;
       entities.push({
         sortY: pet.y,
@@ -4608,9 +4623,13 @@ function renderDiorama25D(
   }
 
   if (input.companionPets && input.companionPets.length > 0) {
+    const petTintByUser = buildPetTintMap(input.players);
     for (const pet of input.companionPets) {
       const screenDir = projectDirToScreen(pet.dir, camera.yaw);
-      const sprite = getCompanionPetSpriteSet(pet.species).frames[`${screenDir}_${pet.pose}`];
+      const sprite = getCompanionPetSpriteSet(
+        pet.species,
+        petTintByUser?.get(pet.userId)
+      ).frames[`${screenDir}_${pet.pose}`];
       if (!sprite) continue;
       const screen = projectWorld(pet.x, pet.y, 0, camera, width, height);
       stackItems.push({
