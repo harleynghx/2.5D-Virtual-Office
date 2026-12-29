@@ -1,10 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { soundEngine } from '../audio/soundEngine';
+import type { GymActivityKey } from '../data/dailyRituals';
 import { FURNITURE_SPECS, getRotatedFootprint } from '../data/defaultOffice';
 import {
   computeFitScale,
   fitCameraToOffice,
   getCenteredCameraTarget,
+  projectWorld,
   rotateCamera,
   screenDeltaToWorld,
   stepCamera,
@@ -93,6 +95,7 @@ export interface OfficeCanvasHandle {
   standUpLocal: () => void;
   respawnLocal: () => void;
   goToFloor: (floor: FloorLevel) => void;
+  showWorkoutProgress: (kind: GymActivityKey, totalReps: number) => void;
 }
 
 interface OfficeCanvasProps {
@@ -135,6 +138,18 @@ interface OfficeCanvasProps {
 }
 
 const INACTIVITY_MS = 7 * 60 * 1000;
+
+const WORKOUT_BAR_PRESETS: Record<
+  GymActivityKey,
+  { durationMs: number; color: string; label: string }
+> = {
+  treadmill: { durationMs: 1800, color: '#22d3ee', label: 'CARDIO' },
+  bench_press: { durationMs: 1600, color: '#f87171', label: 'BENCH' },
+  dumbbell_rack: { durationMs: 1500, color: '#fb923c', label: 'CURLS' },
+  pullup_rig: { durationMs: 1700, color: '#eab308', label: 'PULL-UPS' },
+  punching_bag: { durationMs: 1300, color: '#fb7185', label: 'COMBO' },
+  yoga_mat: { durationMs: 1600, color: '#2dd4bf', label: 'BREATH' },
+};
 
 export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   layout,
@@ -281,6 +296,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const lastReportedFloorRef = useRef<FloorLevel>(localPresence.floor ?? 1);
   const companionPetsRef = useRef<Map<string, CompanionPetSim>>(new Map());
   const companionPetRenderRef = useRef<CompanionPetRenderItem[]>([]);
+  const workoutBarRef = useRef<{
+    startedAt: number;
+    durationMs: number;
+    label: string;
+    color: string;
+    totalReps: number;
+  } | null>(null);
 
   const getPlayerCenterTarget = (cam: CameraState, p: SimPlayer) =>
     getCenteredCameraTarget(
@@ -685,6 +707,35 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       },
       standUpLocal: () => {
         localSimRef.current.sittingChairId = null;
+      },
+      showWorkoutProgress: (kind: GymActivityKey, totalReps: number) => {
+        const preset = WORKOUT_BAR_PRESETS[kind];
+        if (!preset) return;
+        const me = localSimRef.current;
+        const now = performance.now();
+        workoutBarRef.current = {
+          startedAt: now,
+          durationMs: preset.durationMs,
+          label: preset.label,
+          color: preset.color,
+          totalReps,
+        };
+        triggerPetReaction(companionPetsRef.current, me.userId, 'cheer', now, 1600);
+        for (let i = 0; i < 10; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 34 + Math.random() * 56;
+          particlesRef.current.push({
+            x: me.x,
+            y: me.y - 18,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 30,
+            color: preset.color,
+            life: 0.65,
+            maxLife: 0.65,
+            kind: 'spark',
+            label: kind === 'yoga_mat' ? '✦' : '•',
+          });
+        }
       },
       goToFloor: (targetFloor: FloorLevel) => {
         const curLayout = propsRef.current.layout;
@@ -1890,6 +1941,20 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
                 ? lampStates[nearest.id] === false
                   ? 'Lamp On'
                   : 'Lamp Off'
+                : nearest.type === 'arcade_cabinet'
+                ? 'Play Arcade'
+                : nearest.type === 'treadmill'
+                ? 'Treadmill'
+                : nearest.type === 'bench_press'
+                ? 'Bench Press'
+                : nearest.type === 'dumbbell_rack'
+                ? 'Dumbbell Rack'
+                : nearest.type === 'yoga_mat'
+                ? 'Yoga & Breath'
+                : nearest.type === 'punching_bag'
+                ? 'Punching Bag'
+                : nearest.type === 'pullup_rig'
+                ? 'Pull-up Rig'
                 : FURNITURE_SPECS[nearest.type]?.label ?? 'Interact',
           }
         : null;
@@ -1993,6 +2058,39 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         upperFloorAlpha: upperAlphaRef.current,
         editorPreview,
       });
+
+      // Client-only floating workout rep progress bar (0 network messages)
+      const wb = workoutBarRef.current;
+      if (!editMode && !me.isDead && wb) {
+        const elapsed = Math.max(0, now - wb.startedAt);
+        if (elapsed >= wb.durationMs) {
+          workoutBarRef.current = null;
+        } else {
+          const pct = Math.min(1, elapsed / wb.durationMs);
+          const pos = projectWorld(me.x, me.y, 46, cameraRef.current, viewW, viewH);
+          const bw = 92;
+          const bh = 18;
+          const bx = Math.round(Math.max(8, Math.min(viewW - bw - 8, pos.sx - bw / 2)));
+          const by = Math.round(Math.max(8, pos.sy - 30));
+          ctx.save();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = 'rgba(10, 15, 28, 0.92)';
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.strokeStyle = wb.color;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+          ctx.fillRect(bx + 4, by + 11, bw - 8, 4);
+          ctx.fillStyle = wb.color;
+          ctx.fillRect(bx + 4, by + 11, Math.round((bw - 8) * pct), 4);
+          ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${wb.label} #${wb.totalReps}`, bx + bw / 2, by + 6);
+          ctx.restore();
+        }
+      }
 
       rafId = requestAnimationFrame(frame);
     };

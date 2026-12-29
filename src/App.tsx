@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast as sonnerToast } from 'sonner';
 import { soundEngine } from './audio/soundEngine';
 import { createBackend, isSupabaseConfigured } from './backend/createBackend';
+import { ArcadeGameModal, type ArcadeMode } from './components/ArcadeGameModal';
 import { AuthScreen } from './components/AuthScreen';
 import { AvatarEditorModal } from './components/AvatarEditorModal';
 import { ChangelogModal } from './components/ChangelogModal';
@@ -28,6 +29,7 @@ import { PingPongModal } from './components/PingPongModal';
 import { RoleManagerModal } from './components/RoleManagerModal';
 import { SignboardEditorModal } from './components/SignboardEditorModal';
 import { WhiteboardModal } from './components/WhiteboardModal';
+import { recordGymActivity, type GymActivityKey } from './data/dailyRituals';
 import { cloneLayout, createDefaultOfficeLayout } from './data/defaultOffice';
 import { CURRENT_VERSION } from './data/changelog';
 import { useHudStore } from './store/hudStore';
@@ -183,6 +185,7 @@ export const App: React.FC = () => {
 
   // Separate-screen multi-floor state
   const [showElevatorModal, setShowElevatorModal] = useState(false);
+  const [arcadeModalMode, setArcadeModalMode] = useState<ArcadeMode | null>(null);
   const [activeFloorId, setActiveFloorId] = useState<string>(() => {
     try {
       const q = new URLSearchParams(window.location.search).get('floor');
@@ -993,21 +996,62 @@ export const App: React.FC = () => {
         }
         case 'arcade_cabinet': {
           soundEngine.playSfx('arcadeBlip');
-          showToast('Arcade cabinet ready! Grab a quick break.');
+          setArcadeModalMode('snake');
           break;
         }
-        case 'treadmill':
-        case 'bench_press':
-        case 'dumbbell_rack':
-        case 'yoga_mat':
-        case 'punching_bag':
+        case 'treadmill': {
+          soundEngine.playSfx('uiClick');
+          handleTriggerEmote('sweat');
+          const next = recordGymActivity('treadmill' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('treadmill', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Running on treadmill' });
+          showToast(`Cardio time! Hit the treadmill. (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'bench_press': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('focus');
+          const next = recordGymActivity('bench_press' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('bench_press', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Bench pressing' });
+          showToast(`Crushing a bench press set! (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'dumbbell_rack': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('focus');
+          const next = recordGymActivity('dumbbell_rack' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('dumbbell_rack', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Lifting dumbbells' });
+          showToast(`Grabbed a pair of dumbbells! (#${next.gym.totalReps} workout today)`);
+          break;
+        }
         case 'pullup_rig': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('sweat');
+          const next = recordGymActivity('pullup_rig' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('pullup_rig', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Doing pull-ups' });
+          showToast(`Clean pull-ups! Feel the burn. (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'punching_bag': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('party');
+          const next = recordGymActivity('punching_bag' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('punching_bag', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Hitting heavy bag' });
+          showToast(`Pow! Nice combo on the heavy bag! (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'yoga_mat': {
           soundEngine.playSfx('gymBell');
-          updateLocalPresence({
-            status: 'break',
-            customStatus: `Working out (${item.type.replace('_', ' ')})`,
-          });
-          showToast('Rep complete! Feeling energized 💪');
+          handleTriggerEmote('heart');
+          const next = recordGymActivity('yoga_mat' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('yoga_mat', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Yoga & breathwork' });
+          showToast(`Deep breath & stretch on the rooftop. (#${next.gym.totalReps} workout today)`);
+          setArcadeModalMode('breath');
           break;
         }
         case 'chair': {
@@ -1092,7 +1136,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [activeFloor?.id, floors, giveHeldItem, profile, showToast, switchToFloor, updateLocalPresence]
+    [activeFloor?.id, floors, giveHeldItem, handleTriggerEmote, profile, showToast, switchToFloor, updateLocalPresence]
   );
 
   const clampLocalPlayerToLayout = useCallback(
@@ -1303,6 +1347,7 @@ export const App: React.FC = () => {
               showDartboard ||
               showGolfLobby ||
               showElevatorModal ||
+              arcadeModalMode ||
               signboardModalId ||
               showKrustyKashConfig
           )}
@@ -1358,6 +1403,17 @@ export const App: React.FC = () => {
             }, 80);
           }}
           onClose={() => setShowElevatorModal(false)}
+        />
+      )}
+
+      {arcadeModalMode && !activeDuel && !activeGolfMatch && (
+        <ArcadeGameModal
+          initialMode={arcadeModalMode}
+          onOpenPracticeArena={() => {
+            setArcadeModalMode(null);
+            showToast('Challenge a teammate in the office to enter the Duel Arena!');
+          }}
+          onClose={() => setArcadeModalMode(null)}
         />
       )}
 

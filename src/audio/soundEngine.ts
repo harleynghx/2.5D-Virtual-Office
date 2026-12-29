@@ -36,6 +36,7 @@ export type SfxName =
   | 'golfCartHorn'
   | 'doomBolt'
   | 'gymBell'
+  | 'gymThud'
   | 'arcadeBlip'
   | 'arcadeOver';
 
@@ -185,6 +186,11 @@ class SoundEngine {
       case 'gymBell': {
         this.tone(ctx, now, 880, 1320, 0.14, 'triangle', 0.08);
         this.tone(ctx, now + 0.06, 1760, 1320, 0.16, 'sine', 0.05);
+        break;
+      }
+      case 'gymThud': {
+        this.tone(ctx, now, 120, 48, 0.12, 'triangle', 0.11);
+        this.tone(ctx, now + 0.015, 540, 420, 0.05, 'sine', 0.05);
         break;
       }
       case 'arcadeBlip': {

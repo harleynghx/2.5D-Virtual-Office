@@ -13,6 +13,15 @@
 
 ## Pending (Not on `main` yet)
 
+### Interactive gym equipment, rep bars, Breath Pacer, and Arcade modal
+2026-12-29 15:08 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Made all 6 gym props (`treadmill`, `bench_press`, `dumbbell_rack`, `pullup_rig`, `punching_bag`, `yoga_mat`) fully interactive with custom SFX (`gymThud`, `gymBell`), emotes, pet cheering, spark particles, and daily workout tracking.
+  - Added a client-only floating workout rep progress bar above your character (`CARDIO`, `BENCH`, `CURLS`, `PULL-UPS`, `COMBO`, `BREATH`) showing your live daily rep count.
+  - Connected `yoga_mat` to the guided 60s Breath Pacer and `arcade_cabinet` to the Pixel Snake Arcade modal.
+- **Supabase SQL touched:** None
+
 ### Go-kart drift & mini-turbo, multi-karts, and Teedle-style golf aiming
 2026-12-29 14:58 · `aryan-dev` · **Aryan**
 
