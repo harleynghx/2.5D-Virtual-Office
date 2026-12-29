@@ -1035,6 +1035,9 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
   const localCartIdRef = useRef<string | null>(null);
   const localCartSeatRef = useRef<'driver' | 'passenger' | null>(null);
   const cartCamModeRef = useRef<'first' | 'third'>('third');
+  const cartLookYawOffsetRef = useRef(0);
+  const cartLookPitchRef = useRef(0.28);
+  const lastCartMouseMoveAtRef = useRef(0);
   const hornSeqRef = useRef(0);
   const warnedGreenCartRef = useRef(false);
   const nearCartSeatRef = useRef<'driver' | 'passenger' | null>(null);
@@ -1069,6 +1072,8 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     if (localCartIdRef.current) {
       const next = cartCamModeRef.current === 'first' ? 'third' : 'first';
       cartCamModeRef.current = next;
+      cartLookYawOffsetRef.current = 0;
+      cartLookPitchRef.current = 0.28;
       showBanner(next === 'first' ? '1ST-PERSON CART VIEW' : '3RD-PERSON CHASE CAM', '#7dd3fc', 1600);
       return;
     }
@@ -1199,6 +1204,8 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     chargePowerRef.current = 0;
     localCartIdRef.current = best.id;
     localCartSeatRef.current = chosenSeat;
+    cartLookYawOffsetRef.current = 0;
+    cartLookPitchRef.current = 0.28;
     if (chosenSeat === 'driver') {
       best.driverId = localPlayer.userId;
       yawRef.current = best.yaw;
@@ -2189,7 +2196,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
       }
       if (e.button === 0) {
         (document.activeElement as HTMLElement | null)?.blur?.();
-        if (inReachRef.current) {
+        if (!localCartIdRef.current && inReachRef.current) {
           if (startChargeIfReady()) {
             lmbDownAtRef.current = performance.now();
             mouseChargeStartedRef.current = true;
@@ -2240,10 +2247,18 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     const onMouseMove = (e: MouseEvent) => {
       if (chargingRef.current) return;
       const isLocked = document.pointerLockElement === renderer.domElement;
+      const inCart = Boolean(localCartIdRef.current);
       const canDragLook =
-        rmbDraggingRef.current || (e.buttons === 1 && !inReachRef.current);
+        rmbDraggingRef.current || (e.buttons === 1 && (!inReachRef.current || inCart));
       if (!isLocked && !canDragLook) return;
       const sens = 0.0024;
+      if (inCart && cartCamModeRef.current === 'third') {
+        const nextOff = cartLookYawOffsetRef.current - e.movementX * sens;
+        cartLookYawOffsetRef.current = Math.atan2(Math.sin(nextOff), Math.cos(nextOff));
+        cartLookPitchRef.current = Math.max(0.06, Math.min(0.85, cartLookPitchRef.current + e.movementY * sens));
+        lastCartMouseMoveAtRef.current = performance.now();
+        return;
+      }
       yawRef.current -= e.movementX * sens;
       pitchRef.current = Math.max(-0.85, Math.min(0.55, pitchRef.current - e.movementY * sens));
       if (ballRef.current.moving) {
@@ -2754,15 +2769,31 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
             seatPos.z + Math.cos(yawRef.current) * 16
           );
         } else {
-          const backX = Math.sin(activeCart.yaw);
-          const backZ = Math.cos(activeCart.yaw);
-          const chasePos = new THREE.Vector3(
-            activeCart.x - backX * 6.4,
-            activeCart.y + 3.25,
-            activeCart.z - backZ * 6.4
+          if (
+            Math.abs(activeCart.speed) > 1.2 &&
+            !rmbDraggingRef.current &&
+            nowMs - lastCartMouseMoveAtRef.current > 2200
+          ) {
+            cartLookYawOffsetRef.current *= Math.exp(-2.2 * dt);
+            if (Math.abs(cartLookYawOffsetRef.current) < 0.002) {
+              cartLookYawOffsetRef.current = 0;
+            }
+          }
+          const camYaw = activeCart.yaw + cartLookYawOffsetRef.current;
+          const camPitch = cartLookPitchRef.current;
+          const orbitDist = 6.8;
+          const horizDist = Math.cos(camPitch) * orbitDist;
+          const vertDist = Math.sin(camPitch) * orbitDist + 1.35;
+          const cx = activeCart.x - Math.sin(camYaw) * horizDist;
+          const cz = activeCart.z - Math.cos(camYaw) * horizDist;
+          const cy = Math.max(getTerrainHeight(hole, cx, cz) + 0.65, activeCart.y + vertDist);
+          const chasePos = new THREE.Vector3(cx, cy, cz);
+          camera.position.lerp(chasePos, 1 - Math.exp(-12 * dt));
+          camera.lookAt(
+            activeCart.x + Math.sin(camYaw) * 2.2,
+            activeCart.y + 1.35,
+            activeCart.z + Math.cos(camYaw) * 2.2
           );
-          camera.position.lerp(chasePos, 1 - Math.exp(-8 * dt));
-          camera.lookAt(activeCart.x + backX * 6.8, activeCart.y + 1.15, activeCart.z + backZ * 6.8);
           updateRemoteGolferRig(localCartAvatarRig, {
             px: seatPos.x,
             pz: seatPos.z,
@@ -3474,7 +3505,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
               />
             </div>
             <div className="mt-1.5 text-center text-[9px] font-mono text-slate-300">
-              Space+A/D: Drift · V: {hud.cartCam === 'third' ? '1P' : '3P'} Cam · F: Horn · H: Spawn Kart · G: Exit
+              Mouse: Look · Space+A/D: Drift · V: {hud.cartCam === 'third' ? '1P' : '3P'} Cam · F: Horn · H: Spawn Kart · G: Exit
             </div>
           </div>
         ) : (

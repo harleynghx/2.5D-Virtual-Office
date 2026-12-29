@@ -13,6 +13,14 @@
 
 ## Pending (Not on `main` yet)
 
+### Golf cart 3rd-person free mouse-look orbit (v1.31.2)
+2026-12-29 18:03 · `main` · **Harley**
+
+- **Summary:**
+  - Added 360° free mouse-look orbit while driving golf carts in 3rd-person view (pointer-lock or LMB/RMB drag) without changing driving controls.
+  - Prevented left-clicking while driving near your ball from starting a swing and added smooth auto-recentering while driving.
+- **Supabase SQL touched:** None
+
 ### Global FPS chat accessible everywhere (v1.31.1)
 2026-12-29 17:58 · `main` · **Harley**
 

@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.31.1';
+export const CURRENT_VERSION = 'v1.31.2';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.31.2',
+    date: '2026-12-29',
+    title: 'Golf Cart Free Mouse-Look',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added 360° free mouse-look orbit while driving golf carts in 3rd-person view (pointer-lock or click-drag LMB/RMB) while keeping all driving controls identical.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Prevented left-clicking while driving near your ball from starting a swing and added smooth auto-recentering when you stop moving the mouse while driving.',
+      },
+    ],
+  },
   {
     version: 'v1.31.1',
     date: '2026-12-29',
