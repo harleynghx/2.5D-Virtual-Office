@@ -54,6 +54,7 @@ export interface GolfTrajectoryPoint {
 
 export interface GolfTrajectoryPreview {
   points: GolfTrajectoryPoint[];
+  flightEndIndex: number;
   landing: { x: number; y: number; z: number; surface: GolfSurface } | null;
   carryYards: number;
   totalYards: number;
@@ -249,7 +250,7 @@ export function launchGolfShot(
   power: number,
   clubId: GolfClubId
 ): void {
-  const clampedPower = Math.max(0.06, Math.min(1, power));
+  const clampedPower = Math.max(0.06, Math.min(1.06, power));
   const club = GOLF_CLUBS[clubId];
   const { surface } = sampleSurface(hole, ball.x, ball.z);
   const lieEff = getLieEfficiency(surface, clubId);
@@ -545,6 +546,7 @@ export function computeTrajectoryPreview(
 
   const points: GolfTrajectoryPoint[] = [{ x: sim.x, y: sim.y + 0.08, z: sim.z }];
   let landing: GolfTrajectoryPreview['landing'] = null;
+  let flightEndIndex = -1;
   const maxSteps = club.kind === 'putter' ? 75 : 160;
   const dt = 0.04;
 
@@ -558,6 +560,7 @@ export function computeTrajectoryPreview(
           z: points[points.length - 1].z,
           surface: 'water',
         };
+        flightEndIndex = points.length - 1;
       }
       break;
     }
@@ -569,6 +572,7 @@ export function computeTrajectoryPreview(
         z: sim.z,
         surface: ev.landSurface ?? 'fairway',
       };
+      flightEndIndex = points.length - 1;
       // Show a brief roll preview after landing then stop so the arc stays clean
       for (let r = 0; r < 14; r++) {
         const rev = stepGolfBall(sim, hole, dt);
@@ -581,6 +585,9 @@ export function computeTrajectoryPreview(
   }
 
   const endPt = points[points.length - 1];
+  if (flightEndIndex < 0) {
+    flightEndIndex = points.length - 1;
+  }
   if (!landing && club.kind === 'putter') {
     landing = {
       x: endPt.x,
@@ -595,5 +602,5 @@ export function computeTrajectoryPreview(
     : Math.round(Math.hypot(endPt.x - ball.x, endPt.z - ball.z) * YARDS_PER_UNIT);
   const totalYards = Math.round(Math.hypot(endPt.x - ball.x, endPt.z - ball.z) * YARDS_PER_UNIT);
 
-  return { points, landing, carryYards, totalYards };
+  return { points, flightEndIndex, landing, carryYards, totalYards };
 }

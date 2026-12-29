@@ -672,6 +672,9 @@ export const App: React.FC = () => {
           backend.broadcastGolfRoomAnnounce(updated);
         },
         onGolfStart: (payload) => {
+          if (activeGolfMatchRef.current?.roomId === payload.roomId) {
+            return;
+          }
           if (
             joinedGolfRoomIdRef.current === payload.roomId ||
             payload.players.some((p) => p.userId === activeProfile.id)
@@ -2028,13 +2031,13 @@ export const App: React.FC = () => {
             }}
             onPlayAgain={() => {
               const prev = activeGolfMatch;
-              setActiveGolfMatch(null);
               if (prev.isSolo) {
                 setActiveGolfMatch({
                   ...prev,
                   roomId: `golf-solo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 });
               } else {
+                setActiveGolfMatch(null);
                 setShowGolfLobby(true);
               }
             }}

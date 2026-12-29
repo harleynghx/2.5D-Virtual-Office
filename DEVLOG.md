@@ -13,6 +13,17 @@
 
 ## Pending (Not on `main` yet)
 
+### Fix golf swing lockout, focus relaunch bug, arc beads, and HUD overlap
+2026-12-29 15:04 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Fixed holding left-click to swing not working without pointer lock, froze aim during backswing so releasing never jerks shots off-line, and added smooth right-click drag-to-look.
+  - Isolated Golf keyboard input in capture phase (`Enter`/`NumpadEnter`/`Space`), blurred leftover button focus on mount and HUD clicks, cleared stuck input on window blur, and guarded duplicate `golf_start` events and solo rematch flashing.
+  - Replaced oversized foreground trajectory spheres and the tall green beam with crisp distance-scaled beads strictly along the airborne arc, a separate dashed ground-roll line, a subtle bullseye target with a floating yardage/surface label, and a matching idle power preview tick.
+  - Fixed the bottom-center action pill overlapping the `SWING POWER` card, tightened the bottom-right controls legend so it doesn't clip, and shifted the 1st-person hands/club right with longer sleeves so they sit cleanly off the HUD.
+  - Fixed shared particle geometry disposal on divot bursts, tracked the hole intermission timeout for clean unmount, and allowed the >95% overpower speed bonus to apply in shot physics.
+- **Supabase SQL touched:** None
+
 ### Interactive gym equipment, rep bars, Breath Pacer, and Arcade modal
 2026-12-29 15:08 · `aryan-dev` · **Aryan**
 
