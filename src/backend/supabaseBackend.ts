@@ -1,13 +1,10 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
-import { MAX_FLOORS, MAX_TOTAL_TILES } from '../engine/floorUtils';
+import { ensureLowerFloor } from '../engine/lowerFloor';
 import {
-  COMPANION_PET_META,
   DEFAULT_AVATAR_CONFIG,
   type AvatarConfig,
   type AvatarSkin,
-  type CompanionPetConfig,
-  type CompanionPetSpecies,
   type Direction,
   type EmoteId,
   type HeldItem,
@@ -27,6 +24,10 @@ import type {
   DeskCustomization,
   OfficeLayout,
 } from '../types/office';
+import {
+  normalizeKrustyKashConfig,
+  type KrustyKashConfig,
+} from '../types/krustyKash';
 import type {
   AttackPayload,
   ChatMessage,
@@ -36,10 +37,19 @@ import type {
   DuelInvitePayload,
   DuelResponsePayload,
   EmotePayload,
+  GolfBumpPayload,
+  GolfChaosPayload,
+  GolfHoleAdvancePayload,
+  GolfJoinPayload,
+  GolfRoomAnnouncePayload,
+  GolfScore,
+  GolfStartPayload,
+  GolfStatePayload,
   HealthPackPickupPayload,
   HealthPackSpawnPayload,
   PresenceState,
   RespawnPayload,
+  SoundboardPayload,
   VelocityPayload,
   WalkTargetPayload,
   WhiteboardBatchPayload,
@@ -47,50 +57,13 @@ import type {
   WhiteboardStroke,
 } from '../types/realtime';
 
-const VALID_PET_SPECIES = new Set<string>(Object.keys(COMPANION_PET_META));
-const VALID_PET_TINT_RE = /^#[0-9a-fA-F]{6}$/;
-
-function sanitizeCompanionPet(raw: unknown): CompanionPetConfig {
-  if (!raw || typeof raw !== 'object') return { species: 'none' };
-  const obj = raw as Record<string, unknown>;
-  const species: CompanionPetSpecies =
-    typeof obj.species === 'string' && VALID_PET_SPECIES.has(obj.species)
-      ? (obj.species as CompanionPetSpecies)
-      : 'none';
-  if (species === 'none') return { species: 'none' };
-  const trimmedName = typeof obj.name === 'string' ? obj.name.trim().slice(0, 16) : '';
-  const rawTint = typeof obj.tint === 'string' ? obj.tint.trim() : '';
-  const cleanTint = VALID_PET_TINT_RE.test(rawTint) ? rawTint.toLowerCase() : '';
-  const pet: CompanionPetConfig = { species };
-  if (trimmedName) pet.name = trimmedName;
-  if (cleanTint) pet.tint = cleanTint;
-  return pet;
-}
-
-function sanitizeAvatarConfig(raw: unknown): AvatarConfig {
-  const obj = raw && typeof raw === 'object' ? (raw as Partial<AvatarConfig>) : {};
-  return {
-    ...DEFAULT_AVATAR_CONFIG,
-    ...obj,
-    pet: sanitizeCompanionPet(obj.pet),
-  };
-}
-
-function encodeAvatarForWire(avatar: AvatarConfig): AvatarConfig {
-  const { pet, ...rest } = avatar;
-  const cleanPet = sanitizeCompanionPet(pet);
-  if (cleanPet.species === 'none') {
-    return rest;
-  }
-  return { ...rest, pet: cleanPet };
-}
-
 interface DbProfileRow {
   id: string;
   display_name: string;
   role_title: string;
   role: UserRole;
   avatar: AvatarConfig;
+  krusty_kash?: number;
 }
 
 function mapProfileRow(row: DbProfileRow): UserProfile {
@@ -99,11 +72,11 @@ function mapProfileRow(row: DbProfileRow): UserProfile {
     displayName: row.display_name,
     roleTitle: row.role_title,
     role: row.role,
-    avatar: sanitizeAvatarConfig(row.avatar),
+    avatar: { ...DEFAULT_AVATAR_CONFIG, ...(row.avatar ?? {}) },
+    krustyKash: typeof row.krusty_kash === 'number' ? row.krusty_kash : 0,
   };
 }
 
-// Strictly 8 top-level keys (Supabase Presence limit is 10): u, n, rt, r, av, st, p, t
 interface CompactPresenceWire {
   u: string;
   n: string;
@@ -117,13 +90,14 @@ interface CompactPresenceWire {
     e: EmoteId | null;
     hp?: number;
     dead?: boolean;
+    kk?: number;
   };
   p: {
     x: number;
     y: number;
     d: Direction;
     ch: string | null;
-    fl?: string;
+    fl?: 0 | 1;
   };
   t: number;
 }
@@ -134,7 +108,7 @@ function encodePresenceWire(state: PresenceState): CompactPresenceWire {
     n: state.displayName,
     rt: state.roleTitle,
     r: state.role,
-    av: encodeAvatarForWire(state.avatar),
+    av: state.avatar,
     st: {
       s: state.status,
       c: state.customStatus,
@@ -142,13 +116,14 @@ function encodePresenceWire(state: PresenceState): CompactPresenceWire {
       e: state.activeEmote,
       hp: state.hp ?? 100,
       dead: state.isDead ?? false,
+      kk: state.krustyKash ?? 0,
     },
     p: {
       x: Math.round(state.x),
       y: Math.round(state.y),
       d: state.dir,
       ch: state.sittingChairId,
-      ...(state.floorId && state.floorId !== 'floor-1' ? { fl: state.floorId } : {}),
+      fl: state.floor === 0 ? 0 : 1,
     },
     t: state.lastSeen,
   };
@@ -161,12 +136,13 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
   if (typeof obj.u === 'string') {
     const st = (obj.st && typeof obj.st === 'object' ? obj.st : {}) as Record<string, unknown>;
     const p = (obj.p && typeof obj.p === 'object' ? obj.p : {}) as Record<string, unknown>;
+    const av = obj.av && typeof obj.av === 'object' ? (obj.av as Partial<AvatarConfig>) : {};
     return {
       userId: obj.u,
       displayName: typeof obj.n === 'string' ? obj.n : 'Teammate',
       roleTitle: typeof obj.rt === 'string' ? obj.rt : 'Team Member',
       role: (obj.r as UserRole) ?? 'member',
-      avatar: sanitizeAvatarConfig(obj.av),
+      avatar: { ...DEFAULT_AVATAR_CONFIG, ...av },
       status: (st.s as UserStatus) ?? 'working',
       customStatus: typeof st.c === 'string' ? st.c : '',
       heldItem: (st.h as HeldItem) ?? 'none',
@@ -174,22 +150,24 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
       hp: typeof st.hp === 'number' ? st.hp : 100,
       maxHp: 100,
       isDead: typeof st.dead === 'boolean' ? st.dead : false,
+      krustyKash: typeof st.kk === 'number' ? st.kk : 0,
       x: typeof p.x === 'number' ? p.x : 0,
       y: typeof p.y === 'number' ? p.y : 0,
       dir: (p.d as Direction) ?? 'down',
+      floor: p.fl === 0 ? 0 : 1,
       sittingChairId: typeof p.ch === 'string' ? p.ch : null,
-      floorId: typeof p.fl === 'string' && p.fl ? p.fl : 'floor-1',
       lastSeen: typeof obj.t === 'number' ? obj.t : Date.now(),
     };
   }
 
   if (typeof obj.userId === 'string') {
+    const av = obj.avatar && typeof obj.avatar === 'object' ? (obj.avatar as Partial<AvatarConfig>) : {};
     return {
       userId: obj.userId,
       displayName: typeof obj.displayName === 'string' ? obj.displayName : 'Teammate',
       roleTitle: typeof obj.roleTitle === 'string' ? obj.roleTitle : 'Team Member',
       role: (obj.role as UserRole) ?? 'member',
-      avatar: sanitizeAvatarConfig(obj.avatar),
+      avatar: { ...DEFAULT_AVATAR_CONFIG, ...av },
       status: (obj.status as UserStatus) ?? 'working',
       customStatus: typeof obj.customStatus === 'string' ? obj.customStatus : '',
       heldItem: (obj.heldItem as HeldItem) ?? 'none',
@@ -197,11 +175,11 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
       hp: typeof obj.hp === 'number' ? obj.hp : 100,
       maxHp: typeof obj.maxHp === 'number' ? obj.maxHp : 100,
       isDead: typeof obj.isDead === 'boolean' ? obj.isDead : false,
+      krustyKash: typeof obj.krustyKash === 'number' ? obj.krustyKash : 0,
       x: typeof obj.x === 'number' ? obj.x : 0,
       y: typeof obj.y === 'number' ? obj.y : 0,
       dir: (obj.dir as Direction) ?? 'down',
       sittingChairId: typeof obj.sittingChairId === 'string' ? obj.sittingChairId : null,
-      floorId: typeof obj.floorId === 'string' && obj.floorId ? obj.floorId : 'floor-1',
       lastSeen: typeof obj.lastSeen === 'number' ? obj.lastSeen : Date.now(),
     };
   }
@@ -227,22 +205,17 @@ export class SupabaseBackend implements OfficeBackend {
   private lastTrackAt = 0;
   private trackFlushTimer: number | null = null;
   private trackDirty = false;
-  private readonly MIN_TRACK_INTERVAL_MS = 2500;
+  private trackInFlight = false;
+  private readonly MIN_TRACK_INTERVAL_MS = 5000;
 
   // Reconnection & channel lifecycle
   private connectionStatus: ConnectionStatus = 'connected';
-  private connectionToken = 0;
   private channelGen = 0;
   private reconnectTimer: number | null = null;
   private reconnectAttempt = 0;
   private isReconnecting = false;
-  private rebuildPromise: Promise<void> | null = null;
-  private pendingManualRebuild = false;
   private intentionalDisconnect = false;
   private hasSubscribedOnce = false;
-  private knownCustomDeskIds = new Set<string>();
-  private localSentChatIds = new Set<string>();
-  private localSentStrokeIds = new Set<string>();
 
   constructor(url: string, anonKey: string) {
     this.client = createClient(url, anonKey, {
@@ -287,10 +260,15 @@ export class SupabaseBackend implements OfficeBackend {
       this.trackDirty = true;
       return;
     }
+    if (this.trackInFlight) {
+      this.trackDirty = true;
+      return;
+    }
     if (this.trackFlushTimer !== null) {
       window.clearTimeout(this.trackFlushTimer);
       this.trackFlushTimer = null;
     }
+    this.trackInFlight = true;
     this.trackDirty = false;
     this.lastTrackAt = Date.now();
     try {
@@ -299,6 +277,8 @@ export class SupabaseBackend implements OfficeBackend {
       );
     } catch {
       this.trackDirty = true;
+    } finally {
+      this.trackInFlight = false;
     }
   }
 
@@ -332,13 +312,11 @@ export class SupabaseBackend implements OfficeBackend {
       }
       return;
     }
-    void this.channel
-      .send({
-        type: 'broadcast',
-        event,
-        payload,
-      })
-      .catch(() => {});
+    void this.channel.send({
+      type: 'broadcast',
+      event,
+      payload,
+    });
   }
 
   private scheduleReconnect(explicitDelayMs?: number): void {
@@ -359,92 +337,9 @@ export class SupabaseBackend implements OfficeBackend {
     }, base + jitter);
   }
 
-  private clearTimersAndListeners(): void {
-    if (this.keepaliveTimer !== null) {
-      window.clearInterval(this.keepaliveTimer);
-      this.keepaliveTimer = null;
-    }
-    if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.trackFlushTimer !== null) {
-      window.clearTimeout(this.trackFlushTimer);
-      this.trackFlushTimer = null;
-    }
-    this.trackDirty = false;
-    if (this.authUnsubscribe) {
-      this.authUnsubscribe();
-      this.authUnsubscribe = null;
-    }
-    if (this.lifecycleCleanup) {
-      this.lifecycleCleanup();
-      this.lifecycleCleanup = null;
-    }
-    for (const tid of this.leaveTimers.values()) {
-      window.clearTimeout(tid);
-    }
-    this.leaveTimers.clear();
-  }
-
-  private async teardownChannel(ch: RealtimeChannel): Promise<void> {
-    if (this.profile && ch.state === 'joined') {
-      try {
-        await ch.send({
-          type: 'broadcast',
-          event: 'explicit_leave',
-          payload: { userId: this.profile.id },
-        });
-        await ch.untrack();
-      } catch {
-        // Ignore teardown transport errors
-      }
-    }
-    try {
-      await Promise.race([
-        this.client.removeChannel(ch).catch(() => {}),
-        new Promise<void>((r) => window.setTimeout(r, 1500)),
-      ]);
-    } catch {
-      // Ignore teardown transport errors
-    }
-  }
-
   private async rebuildChannel(manual: boolean): Promise<void> {
     if (this.intentionalDisconnect || !this.profile) return;
-    if (this.rebuildPromise) {
-      if (manual) {
-        this.pendingManualRebuild = true;
-      }
-      return this.rebuildPromise;
-    }
-
-    const myToken = this.connectionToken;
-    const run = this.runRebuildChannel(myToken);
-    this.rebuildPromise = run;
-    try {
-      await run;
-    } finally {
-      if (this.rebuildPromise === run) {
-        this.rebuildPromise = null;
-      }
-    }
-
-    const shouldRetryManual = this.pendingManualRebuild;
-    this.pendingManualRebuild = false;
-    if (
-      shouldRetryManual &&
-      myToken === this.connectionToken &&
-      !this.intentionalDisconnect &&
-      this.profile &&
-      !this.isChannelJoined()
-    ) {
-      await this.rebuildChannel(true);
-    }
-  }
-
-  private async runRebuildChannel(myToken: number): Promise<void> {
-    if (myToken !== this.connectionToken || this.intentionalDisconnect || !this.profile) return;
+    if (this.isReconnecting && !manual) return;
     this.isReconnecting = true;
     this.setConnectionStatus(navigator.onLine ? 'reconnecting' : 'offline');
 
@@ -458,53 +353,47 @@ export class SupabaseBackend implements OfficeBackend {
     }
 
     try {
-      try {
-        const { data: sessionData } = await this.client.auth.getSession();
-        let session = sessionData.session;
-        if (session?.expires_at && session.expires_at * 1000 - Date.now() < 120_000) {
-          const { data: refreshed } = await this.client.auth.refreshSession();
-          if (refreshed.session) session = refreshed.session;
-        }
-        if (session?.access_token) {
-          await this.client.realtime.setAuth(session.access_token);
-        }
-      } catch {
-        // Proceed to rebuild channel even if auth refresh threw transiently
+      const { data: sessionData } = await this.client.auth.getSession();
+      let session = sessionData.session;
+      if (session?.expires_at && session.expires_at * 1000 - Date.now() < 120_000) {
+        const { data: refreshed } = await this.client.auth.refreshSession();
+        if (refreshed.session) session = refreshed.session;
       }
-
-      if (myToken !== this.connectionToken || this.intentionalDisconnect || !this.profile) {
-        return;
+      if (session?.access_token) {
+        await this.client.realtime.setAuth(session.access_token);
       }
-
-      const old = this.channel;
-      this.channel = null;
-      this.channelGen++;
-      if (old) {
-        await Promise.race([
-          this.client.removeChannel(old).catch(() => {}),
-          new Promise<void>((r) => window.setTimeout(r, 1500)),
-        ]);
-      }
-
-      if (myToken !== this.connectionToken || this.intentionalDisconnect || !this.profile) {
-        return;
-      }
-
-      if (!this.client.realtime.isConnected()) {
-        this.client.realtime.connect();
-      }
-
-      await this.attachAndSubscribeChannel(true, myToken);
-    } finally {
-      this.isReconnecting = false;
+    } catch {
+      // Proceed to rebuild channel even if auth refresh threw transiently
     }
 
-    if (
-      myToken === this.connectionToken &&
-      !this.isChannelJoined() &&
-      !this.intentionalDisconnect &&
-      this.profile
-    ) {
+    if (this.intentionalDisconnect || !this.profile) {
+      this.isReconnecting = false;
+      return;
+    }
+
+    const old = this.channel;
+    this.channel = null;
+    this.channelGen++;
+    if (old) {
+      await Promise.race([
+        this.client.removeChannel(old).catch(() => {}),
+        new Promise<void>((r) => window.setTimeout(r, 1500)),
+      ]);
+    }
+
+    if (this.intentionalDisconnect || !this.profile) {
+      this.isReconnecting = false;
+      return;
+    }
+
+    if (!this.client.realtime.isConnected()) {
+      this.client.realtime.connect();
+    }
+
+    await this.attachAndSubscribeChannel(true);
+    this.isReconnecting = false;
+
+    if (!this.isChannelJoined() && !this.intentionalDisconnect) {
       this.scheduleReconnect();
     }
   }
@@ -669,7 +558,7 @@ export class SupabaseBackend implements OfficeBackend {
     const updateBody: Record<string, unknown> = {};
     if (patch.displayName !== undefined) updateBody.display_name = patch.displayName;
     if (patch.roleTitle !== undefined) updateBody.role_title = patch.roleTitle;
-    if (patch.avatar !== undefined) updateBody.avatar = sanitizeAvatarConfig(patch.avatar);
+    if (patch.avatar !== undefined) updateBody.avatar = patch.avatar;
 
     const { data, error } = await this.client
       .from('profiles')
@@ -707,37 +596,21 @@ export class SupabaseBackend implements OfficeBackend {
       ...(patch ?? {}),
       lastSeen: Date.now(),
     };
-    const prevFloorId = base.floorId ?? 'floor-1';
-    const nextFloorId = updated.floorId ?? 'floor-1';
-    const floorChanged = nextFloorId !== prevFloorId;
     const wasMissing = !this.activePeers.has(userId);
     this.lastKnownPeers.set(userId, updated);
     this.activePeers.set(userId, updated);
-    if (wasMissing || floorChanged) {
+    if (wasMissing) {
       this.emitActivePeers();
     }
   }
 
-  private async fetchSnapshotWithStatus(): Promise<{
-    snapshot: OfficeSnapshot;
-    ok: {
-      layout: boolean;
-      assignments: boolean;
-      customizations: boolean;
-      chat: boolean;
-      strokes: boolean;
-      stickies: boolean;
-      scores: boolean;
-    };
-  }> {
+  private async fetchCoreSnapshot(): Promise<OfficeSnapshot> {
     const [
       layoutRes,
       assignRes,
       customRes,
       chatRes,
-      strokesRes,
-      stickiesRes,
-      scoresRes,
+      kkConfigRes,
     ] = await Promise.all([
       this.client.from('office_layouts').select('layout').eq('id', 'main').maybeSingle(),
       this.client.from('desk_assignments').select('*'),
@@ -746,22 +619,17 @@ export class SupabaseBackend implements OfficeBackend {
         .from('chat_messages')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(80),
+        .limit(60),
       this.client
-        .from('whiteboard_strokes')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(500),
-      this.client.from('whiteboard_stickies').select('*'),
-      this.client
-        .from('dart_scores')
-        .select('*')
-        .order('score', { ascending: false })
-        .limit(15),
+        .from('krusty_kash_config')
+        .select('config, updated_at')
+        .eq('id', 1)
+        .maybeSingle(),
     ]);
 
-    const layout =
+    const rawLayout =
       (layoutRes.data?.layout as OfficeLayout | undefined) ?? createDefaultOfficeLayout();
+    const layout = ensureLowerFloor(rawLayout);
 
     const deskAssignments: DeskAssignment[] = (assignRes.data ?? []).map((r) => ({
       deskId: r.desk_id,
@@ -791,117 +659,126 @@ export class SupabaseBackend implements OfficeBackend {
       }))
       .reverse();
 
-    const whiteboardStrokes: WhiteboardStroke[] = (strokesRes.data ?? [])
-      .map((r) => ({
+    const kkRaw = kkConfigRes.data?.config as Partial<KrustyKashConfig> | undefined;
+    const krustyKashConfig = normalizeKrustyKashConfig(
+      kkRaw
+        ? { ...kkRaw, updatedAt: kkConfigRes.data?.updated_at ?? kkRaw.updatedAt ?? '' }
+        : null
+    );
+
+    return {
+      layout,
+      deskAssignments,
+      deskCustomizations,
+      chatMessages,
+      whiteboardStrokes: [],
+      whiteboardStickies: [],
+      dartScores: [],
+      golfScores: [],
+      krustyKashConfig,
+    };
+  }
+
+  private async hydrateSecondarySnapshot(): Promise<void> {
+    if (this.intentionalDisconnect || !this.profile) return;
+    try {
+      const [strokesRes, stickiesRes, scoresRes, golfScoresRes] = await Promise.all([
+        this.client
+          .from('whiteboard_strokes')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .limit(500),
+        this.client.from('whiteboard_stickies').select('*'),
+        this.client
+          .from('dart_scores')
+          .select('*')
+          .order('score', { ascending: false })
+          .limit(15),
+        this.client
+          .from('golf_scores')
+          .select('*')
+          .order('total_strokes', { ascending: true })
+          .order('hole_in_ones', { ascending: false })
+          .order('created_at', { ascending: true })
+          .limit(50),
+      ]);
+
+      if (this.intentionalDisconnect) return;
+
+      const whiteboardStrokes: WhiteboardStroke[] = (strokesRes.data ?? []).map((r) => ({
         id: r.id,
         userId: r.user_id,
         color: r.color,
         width: r.width,
         points: r.points,
         createdAt: r.created_at,
-      }))
-      .reverse();
+      }));
+      for (const stroke of whiteboardStrokes) {
+        this.handlers.onWhiteboardStrokeSaved?.(stroke);
+      }
 
-    const whiteboardStickies: WhiteboardSticky[] = (stickiesRes.data ?? []).map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      authorName: r.author_name,
-      text: r.text,
-      color: r.color,
-      x: r.x,
-      y: r.y,
-      updatedAt: r.updated_at,
-    }));
+      const whiteboardStickies: WhiteboardSticky[] = (stickiesRes.data ?? []).map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        authorName: r.author_name,
+        text: r.text,
+        color: r.color,
+        x: r.x,
+        y: r.y,
+        updatedAt: r.updated_at,
+      }));
+      this.handlers.onWhiteboardStickiesUpdated?.(whiteboardStickies);
 
-    const dartScores: DartScore[] = (scoresRes.data ?? []).map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      playerName: r.player_name,
-      score: r.score,
-      createdAt: r.created_at,
-    }));
+      const dartScores: DartScore[] = (scoresRes.data ?? []).map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        playerName: r.player_name,
+        score: r.score,
+        createdAt: r.created_at,
+      }));
+      this.handlers.onDartScoresUpdated?.(dartScores);
 
-    return {
-      snapshot: {
-        layout,
-        deskAssignments,
-        deskCustomizations,
-        chatMessages,
-        whiteboardStrokes,
-        whiteboardStickies,
-        dartScores,
-      },
-      ok: {
-        layout: !layoutRes.error && Boolean(layoutRes.data?.layout),
-        assignments: !assignRes.error && Array.isArray(assignRes.data),
-        customizations: !customRes.error && Array.isArray(customRes.data),
-        chat: !chatRes.error && Array.isArray(chatRes.data),
-        strokes: !strokesRes.error && Array.isArray(strokesRes.data),
-        stickies: !stickiesRes.error && Array.isArray(stickiesRes.data),
-        scores: !scoresRes.error && Array.isArray(scoresRes.data),
-      },
-    };
-  }
-
-  private async fetchSnapshot(): Promise<OfficeSnapshot> {
-    const { snapshot, ok } = await this.fetchSnapshotWithStatus();
-    if (ok.customizations) {
-      this.knownCustomDeskIds = new Set(Object.keys(snapshot.deskCustomizations));
+      if (!golfScoresRes.error) {
+        const golfScores: GolfScore[] = (golfScoresRes.data ?? []).map((r) => ({
+          id: r.id,
+          userId: r.user_id,
+          playerName: r.player_name,
+          totalStrokes: r.total_strokes,
+          parTotal: r.par_total,
+          holesPlayed: (r.holes_played === 3 ? 3 : 9) as 3 | 9,
+          holeInOnes: r.hole_in_ones,
+          chaosMode: Boolean(r.chaos_mode),
+          multiplayer: Boolean(r.multiplayer),
+          createdAt: r.created_at,
+        }));
+        this.handlers.onGolfScoresUpdated?.(golfScores);
+      }
+    } catch {
+      // Ignore transient secondary hydration errors
     }
-    return snapshot;
   }
 
   private async resyncColdState(): Promise<void> {
     if (this.intentionalDisconnect || !this.profile) return;
-    const myToken = this.connectionToken;
     try {
-      const { snapshot: snap, ok } = await this.fetchSnapshotWithStatus();
-      if (myToken !== this.connectionToken || this.intentionalDisconnect) return;
-      if (ok.layout) {
-        this.handlers.onLayoutUpdated?.(snap.layout);
+      const snap = await this.fetchCoreSnapshot();
+      if (this.intentionalDisconnect) return;
+      this.handlers.onLayoutUpdated?.(snap.layout);
+      this.handlers.onDeskAssignmentsUpdated?.(snap.deskAssignments);
+      for (const custom of Object.values(snap.deskCustomizations)) {
+        this.handlers.onDeskCustomizationUpdated?.(custom);
       }
-      if (ok.assignments) {
-        this.handlers.onDeskAssignmentsUpdated?.(snap.deskAssignments);
-      }
-      if (ok.customizations) {
-        const nextIds = new Set(Object.keys(snap.deskCustomizations));
-        for (const oldId of Array.from(this.knownCustomDeskIds)) {
-          if (!nextIds.has(oldId)) {
-            this.handlers.onDeskCustomizationDeleted?.(oldId);
-          }
-        }
-        this.knownCustomDeskIds = nextIds;
-        for (const custom of Object.values(snap.deskCustomizations)) {
-          this.handlers.onDeskCustomizationUpdated?.(custom);
-        }
-      }
-      if (ok.chat) {
-        this.handlers.onChatHistorySync?.(snap.chatMessages);
-      }
-      if (ok.strokes) {
-        this.handlers.onWhiteboardCleared?.();
-        for (const stroke of snap.whiteboardStrokes) {
-          this.handlers.onWhiteboardStrokeSaved?.(stroke);
-        }
-      }
-      if (ok.stickies) {
-        this.handlers.onWhiteboardStickiesUpdated?.(snap.whiteboardStickies);
-      }
-      if (ok.scores) {
-        this.handlers.onDartScoresUpdated?.(snap.dartScores);
-      }
+      this.handlers.onChatHistorySync?.(snap.chatMessages);
+      this.handlers.onKrustyKashConfigUpdated?.(snap.krustyKashConfig);
+      await this.hydrateSecondarySnapshot();
     } catch {
       // Ignore transient cold-state resync errors
     }
   }
 
-  private async attachAndSubscribeChannel(
-    waitForFirstSubscribe: boolean,
-    expectedToken?: number
-  ): Promise<void> {
+  private async attachAndSubscribeChannel(waitForFirstSubscribe: boolean): Promise<void> {
     const profile = this.profile;
     if (!profile) return;
-    if (expectedToken !== undefined && expectedToken !== this.connectionToken) return;
 
     const myGen = ++this.channelGen;
     const ch = this.client.channel('office:main', {
@@ -912,14 +789,9 @@ export class SupabaseBackend implements OfficeBackend {
     });
     this.channel = ch;
 
-    const isStale = () =>
-      myGen !== this.channelGen ||
-      this.intentionalDisconnect ||
-      (expectedToken !== undefined && expectedToken !== this.connectionToken);
-
     ch
       .on('system', {}, (payload: { status?: string; extension?: string; message?: string }) => {
-        if (isStale()) return;
+        if (myGen !== this.channelGen || this.intentionalDisconnect) return;
         if (payload?.status === 'error' && payload?.extension === 'system') {
           console.warn('[Realtime system error]', payload.message);
           const msg = (payload.message ?? '').toLowerCase();
@@ -929,7 +801,7 @@ export class SupabaseBackend implements OfficeBackend {
         }
       })
       .on('presence', { event: 'sync' }, () => {
-        if (isStale() || !this.channel) return;
+        if (myGen !== this.channelGen || !this.channel) return;
         const raw = this.channel.presenceState<Record<string, unknown>>();
         const presentIds = new Set<string>();
 
@@ -965,7 +837,6 @@ export class SupabaseBackend implements OfficeBackend {
         this.emitActivePeers();
       })
       .on('broadcast', { event: 'explicit_leave' }, ({ payload }) => {
-        if (isStale()) return;
         const p = payload as { userId?: string } | null;
         if (!p?.userId) return;
         const timer = this.leaveTimers.get(p.userId);
@@ -978,56 +849,48 @@ export class SupabaseBackend implements OfficeBackend {
         }
       })
       .on('broadcast', { event: 'walk_target' }, ({ payload }) => {
-        if (isStale()) return;
         const wt = payload as WalkTargetPayload;
-        this.touchPeerFromBroadcast(
-          wt.userId,
-          wt.floorId ? { floorId: wt.floorId } : undefined
-        );
+        this.touchPeerFromBroadcast(wt.userId);
         this.handlers.onWalkTarget?.(wt);
       })
       .on('broadcast', { event: 'vel_update' }, ({ payload }) => {
-        if (isStale()) return;
         const vel = payload as VelocityPayload;
         if (!vel.duelId) {
           this.touchPeerFromBroadcast(vel.userId, {
             x: vel.x,
             y: vel.y,
             dir: vel.dir,
+            floor: vel.floor,
             sittingChairId: vel.sittingChairId,
-            ...(vel.floorId ? { floorId: vel.floorId } : {}),
           });
         }
         this.handlers.onVelocityUpdate?.(vel);
       })
       .on('broadcast', { event: 'emote' }, ({ payload }) => {
-        if (isStale()) return;
         const em = payload as EmotePayload;
         this.touchPeerFromBroadcast(em.userId, { activeEmote: em.emote });
         this.handlers.onEmote?.(em);
       })
+      .on('broadcast', { event: 'soundboard' }, ({ payload }) => {
+        this.handlers.onSoundboard?.(payload as SoundboardPayload);
+      })
       .on('broadcast', { event: 'wb_batch' }, ({ payload }) => {
-        if (isStale()) return;
         this.handlers.onWhiteboardBatch?.(payload as WhiteboardBatchPayload);
       })
       .on('broadcast', { event: 'wb_clear' }, () => {
-        if (isStale()) return;
         this.handlers.onWhiteboardCleared?.();
       })
       .on('broadcast', { event: 'jukebox_state' }, ({ payload }) => {
-        if (isStale()) return;
         this.handlers.onJukeboxState?.(
           payload as { playing: boolean; trackIndex: number; updatedBy: string }
         );
       })
       .on('broadcast', { event: 'attack' }, ({ payload }) => {
-        if (isStale()) return;
         this.handlers.onAttack?.(payload as AttackPayload);
       })
       .on('broadcast', { event: 'damage' }, ({ payload }) => {
-        if (isStale()) return;
         const dmg = payload as DamagePayload;
-        if (dmg.targetId && !dmg.duelId) {
+        if (!dmg.duelId && dmg.targetId) {
           this.touchPeerFromBroadcast(dmg.targetId, {
             hp: dmg.newHp,
             isDead: dmg.killed,
@@ -1036,9 +899,8 @@ export class SupabaseBackend implements OfficeBackend {
         this.handlers.onDamage?.(dmg);
       })
       .on('broadcast', { event: 'respawn' }, ({ payload }) => {
-        if (isStale()) return;
         const rsp = payload as RespawnPayload;
-        if (rsp.userId && !rsp.duelId) {
+        if (rsp.userId) {
           this.touchPeerFromBroadcast(rsp.userId, {
             x: rsp.x,
             y: rsp.y,
@@ -1050,41 +912,53 @@ export class SupabaseBackend implements OfficeBackend {
         this.handlers.onRespawn?.(rsp);
       })
       .on('broadcast', { event: 'duel_invite' }, ({ payload }) => {
-        if (isStale()) return;
         this.handlers.onDuelInvite?.(payload as DuelInvitePayload);
       })
       .on('broadcast', { event: 'duel_response' }, ({ payload }) => {
-        if (isStale()) return;
         this.handlers.onDuelResponse?.(payload as DuelResponsePayload);
       })
       .on('broadcast', { event: 'duel_end' }, ({ payload }) => {
-        if (isStale()) return;
         this.handlers.onDuelEnd?.(payload as DuelEndPayload);
       })
       .on('broadcast', { event: 'hp_pack_spawn' }, ({ payload }) => {
-        if (isStale()) return;
         this.handlers.onHealthPackSpawn?.(payload as HealthPackSpawnPayload);
       })
       .on('broadcast', { event: 'hp_pack_pickup' }, ({ payload }) => {
-        if (isStale()) return;
         this.handlers.onHealthPackPickup?.(payload as HealthPackPickupPayload);
       })
+      .on('broadcast', { event: 'golf_room_announce' }, ({ payload }) => {
+        this.handlers.onGolfRoomAnnounce?.(payload as GolfRoomAnnouncePayload);
+      })
+      .on('broadcast', { event: 'golf_join' }, ({ payload }) => {
+        this.handlers.onGolfJoin?.(payload as GolfJoinPayload);
+      })
+      .on('broadcast', { event: 'golf_start' }, ({ payload }) => {
+        this.handlers.onGolfStart?.(payload as GolfStartPayload);
+      })
+      .on('broadcast', { event: 'golf_state' }, ({ payload }) => {
+        this.handlers.onGolfState?.(payload as GolfStatePayload);
+      })
+      .on('broadcast', { event: 'golf_bump' }, ({ payload }) => {
+        this.handlers.onGolfBump?.(payload as GolfBumpPayload);
+      })
+      .on('broadcast', { event: 'golf_chaos' }, ({ payload }) => {
+        this.handlers.onGolfChaos?.(payload as GolfChaosPayload);
+      })
+      .on('broadcast', { event: 'golf_hole_advance' }, ({ payload }) => {
+        this.handlers.onGolfHoleAdvance?.(payload as GolfHoleAdvancePayload);
+      })
       .on('broadcast', { event: 'role_updated' }, ({ payload }) => {
-        if (isStale()) return;
         const p = payload as { userId?: string; role?: UserRole } | null;
         if (!p?.userId || !p?.role) return;
         if (this.profile && p.userId === this.profile.id) {
-          if (this.profile.role === p.role) return;
           this.profile = { ...this.profile, role: p.role };
         }
         this.handlers.onProfileRoleUpdated?.(p.userId, p.role);
       })
       .on('broadcast', { event: 'skin_updated' }, ({ payload }) => {
-        if (isStale()) return;
         const p = payload as { userId?: string; skin?: AvatarSkin } | null;
         if (!p?.userId || !p?.skin) return;
         if (this.profile && p.userId === this.profile.id) {
-          if ((this.profile.avatar.skin ?? 'none') === p.skin) return;
           this.profile = {
             ...this.profile,
             avatar: { ...this.profile.avatar, skin: p.skin },
@@ -1093,37 +967,57 @@ export class SupabaseBackend implements OfficeBackend {
         this.handlers.onProfileSkinUpdated?.(p.userId, p.skin);
       })
       .on('broadcast', { event: 'chat_deleted' }, ({ payload }) => {
-        if (isStale()) return;
         const p = payload as { messageId?: string } | null;
         if (p?.messageId) {
           this.handlers.onChatMessageDeleted?.(p.messageId);
         }
       })
+      .on('broadcast', { event: 'krusty_kash_config' }, ({ payload }) => {
+        this.handlers.onKrustyKashConfigUpdated?.(
+          normalizeKrustyKashConfig(payload as Partial<KrustyKashConfig>)
+        );
+      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'krusty_kash_config' },
+        (payload) => {
+          const r = payload.new as {
+            config?: Partial<KrustyKashConfig>;
+            updated_at?: string;
+          } | null;
+          if (!r?.config) return;
+          this.handlers.onKrustyKashConfigUpdated?.(
+            normalizeKrustyKashConfig({
+              ...r.config,
+              updatedAt: r.updated_at ?? r.config.updatedAt ?? '',
+            })
+          );
+        }
+      )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'profiles' },
         (payload) => {
-          if (isStale()) return;
-          const r = payload.new as { id?: string; role?: UserRole; avatar?: AvatarConfig } | null;
+          const r = payload.new as {
+            id?: string;
+            role?: UserRole;
+            avatar?: AvatarConfig;
+            krusty_kash?: number;
+          } | null;
           if (!r?.id) return;
-          const oldRow = payload.old as { role?: UserRole; avatar?: AvatarConfig } | null;
-          const isLocal = Boolean(this.profile && r.id === this.profile.id);
-          const peer = this.activePeers.get(r.id) ?? this.lastKnownPeers.get(r.id);
-          const prevRole = isLocal ? this.profile?.role : oldRow?.role ?? peer?.role;
-          const prevSkin: AvatarSkin = isLocal
-            ? (this.profile?.avatar.skin ?? 'none')
-            : (oldRow?.avatar?.skin ?? peer?.avatar.skin ?? 'none');
-
-          if (r.role && r.role !== prevRole) {
-            if (isLocal && this.profile) {
+          if (r.role) {
+            if (this.profile && r.id === this.profile.id && this.profile.role !== r.role) {
               this.profile = { ...this.profile, role: r.role };
             }
             this.handlers.onProfileRoleUpdated?.(r.id, r.role);
           }
-
-          const nextSkin: AvatarSkin = r.avatar?.skin ?? 'none';
-          if (r.avatar !== undefined && nextSkin !== prevSkin) {
-            if (isLocal && this.profile) {
+          const nextSkin = r.avatar?.skin;
+          if (nextSkin) {
+            if (
+              this.profile &&
+              r.id === this.profile.id &&
+              (this.profile.avatar.skin ?? 'none') !== nextSkin
+            ) {
               this.profile = {
                 ...this.profile,
                 avatar: { ...this.profile.avatar, skin: nextSkin },
@@ -1131,53 +1025,41 @@ export class SupabaseBackend implements OfficeBackend {
             }
             this.handlers.onProfileSkinUpdated?.(r.id, nextSkin);
           }
+          if (typeof r.krusty_kash === 'number') {
+            if (this.profile && r.id === this.profile.id) {
+              this.profile = { ...this.profile, krustyKash: r.krusty_kash };
+            }
+            this.handlers.onProfileKrustyKashUpdated?.(r.id, r.krusty_kash);
+          }
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'office_layouts' },
         (payload) => {
-          if (isStale()) return;
           const next = (payload.new as { layout?: OfficeLayout } | null)?.layout;
-          if (next) this.handlers.onLayoutUpdated?.(next);
+          if (next) this.handlers.onLayoutUpdated?.(ensureLowerFloor(next));
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'desk_assignments' },
         async () => {
-          if (isStale()) return;
-          const { data, error } = await this.client.from('desk_assignments').select('*');
-          if (isStale() || error || !data) return;
-          const next = data.map((r) => ({
-            deskId: r.desk_id,
-            userId: r.user_id,
-            ownerName: r.owner_name,
-            claimedAt: r.claimed_at,
-          }));
-          const assignedIds = new Set(next.map((a) => a.deskId));
-          for (const did of Array.from(this.knownCustomDeskIds)) {
-            if (!assignedIds.has(did)) {
-              this.knownCustomDeskIds.delete(did);
-              this.handlers.onDeskCustomizationDeleted?.(did);
-            }
-          }
-          this.handlers.onDeskAssignmentsUpdated?.(next);
+          const { data } = await this.client.from('desk_assignments').select('*');
+          this.handlers.onDeskAssignmentsUpdated?.(
+            (data ?? []).map((r) => ({
+              deskId: r.desk_id,
+              userId: r.user_id,
+              ownerName: r.owner_name,
+              claimedAt: r.claimed_at,
+            }))
+          );
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'desk_customizations' },
         (payload) => {
-          if (isStale()) return;
-          if (payload.eventType === 'DELETE') {
-            const oldRow = payload.old as { desk_id?: string } | null;
-            if (oldRow?.desk_id) {
-              this.knownCustomDeskIds.delete(oldRow.desk_id);
-              this.handlers.onDeskCustomizationDeleted?.(oldRow.desk_id);
-            }
-            return;
-          }
           const r = payload.new as {
             desk_id?: string;
             owner_id?: string;
@@ -1185,7 +1067,6 @@ export class SupabaseBackend implements OfficeBackend {
             updated_at?: string;
           } | null;
           if (r?.desk_id && r.config) {
-            this.knownCustomDeskIds.add(r.desk_id);
             this.handlers.onDeskCustomizationUpdated?.({
               ...r.config,
               deskId: r.desk_id,
@@ -1199,7 +1080,6 @@ export class SupabaseBackend implements OfficeBackend {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'chat_messages' },
         (payload) => {
-          if (isStale()) return;
           const r = payload.new as {
             id: string;
             user_id: string;
@@ -1208,7 +1088,7 @@ export class SupabaseBackend implements OfficeBackend {
             text: string;
             created_at: string;
           };
-          if (this.localSentChatIds.delete(r.id)) return;
+          if (r.user_id === this.profile?.id) return;
           this.handlers.onChatMessage?.({
             id: r.id,
             userId: r.user_id,
@@ -1223,7 +1103,6 @@ export class SupabaseBackend implements OfficeBackend {
         'postgres_changes',
         { event: 'DELETE', schema: 'public', table: 'chat_messages' },
         (payload) => {
-          if (isStale()) return;
           const oldRow = payload.old as { id?: string } | null;
           if (oldRow?.id) {
             this.handlers.onChatMessageDeleted?.(oldRow.id);
@@ -1234,7 +1113,6 @@ export class SupabaseBackend implements OfficeBackend {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'whiteboard_strokes' },
         (payload) => {
-          if (isStale()) return;
           const r = payload.new as {
             id: string;
             user_id: string;
@@ -1243,7 +1121,7 @@ export class SupabaseBackend implements OfficeBackend {
             points: { x: number; y: number }[];
             created_at: string;
           };
-          if (this.localSentStrokeIds.delete(r.id)) return;
+          if (r.user_id === this.profile?.id) return;
           this.handlers.onWhiteboardStrokeSaved?.({
             id: r.id,
             userId: r.user_id,
@@ -1258,11 +1136,9 @@ export class SupabaseBackend implements OfficeBackend {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'whiteboard_stickies' },
         async () => {
-          if (isStale()) return;
-          const { data, error } = await this.client.from('whiteboard_stickies').select('*');
-          if (isStale() || error || !data) return;
+          const { data } = await this.client.from('whiteboard_stickies').select('*');
           this.handlers.onWhiteboardStickiesUpdated?.(
-            data.map((r) => ({
+            (data ?? []).map((r) => ({
               id: r.id,
               userId: r.user_id,
               authorName: r.author_name,
@@ -1279,19 +1155,45 @@ export class SupabaseBackend implements OfficeBackend {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'dart_scores' },
         async () => {
-          if (isStale()) return;
-          const { data, error } = await this.client
+          const { data } = await this.client
             .from('dart_scores')
             .select('*')
             .order('score', { ascending: false })
             .limit(15);
-          if (isStale() || error || !data) return;
           this.handlers.onDartScoresUpdated?.(
-            data.map((r) => ({
+            (data ?? []).map((r) => ({
               id: r.id,
               userId: r.user_id,
               playerName: r.player_name,
               score: r.score,
+              createdAt: r.created_at,
+            }))
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'golf_scores' },
+        async () => {
+          const { data, error } = await this.client
+            .from('golf_scores')
+            .select('*')
+            .order('total_strokes', { ascending: true })
+            .order('hole_in_ones', { ascending: false })
+            .order('created_at', { ascending: true })
+            .limit(50);
+          if (error) return;
+          this.handlers.onGolfScoresUpdated?.(
+            (data ?? []).map((r) => ({
+              id: r.id,
+              userId: r.user_id,
+              playerName: r.player_name,
+              totalStrokes: r.total_strokes,
+              parTotal: r.par_total,
+              holesPlayed: (r.holes_played === 3 ? 3 : 9) as 3 | 9,
+              holeInOnes: r.hole_in_ones,
+              chaosMode: Boolean(r.chaos_mode),
+              multiplayer: Boolean(r.multiplayer),
               createdAt: r.created_at,
             }))
           );
@@ -1314,7 +1216,7 @@ export class SupabaseBackend implements OfficeBackend {
         : null;
 
       ch.subscribe((status, err) => {
-        if (isStale()) {
+        if (myGen !== this.channelGen || this.intentionalDisconnect) {
           if (timeoutId !== null) window.clearTimeout(timeoutId);
           done();
           return;
@@ -1328,7 +1230,7 @@ export class SupabaseBackend implements OfficeBackend {
           this.reconnectAttempt = 0;
           this.isReconnecting = false;
           this.setConnectionStatus('connected');
-          void this.trackNow();
+          this.scheduleTrack(Date.now() - this.lastTrackAt > 1500);
           if (this.hasSubscribedOnce) {
             void this.resyncColdState();
           }
@@ -1351,11 +1253,6 @@ export class SupabaseBackend implements OfficeBackend {
 
       if (!waitForFirstSubscribe) done();
     });
-
-    if (isStale() && this.channel === ch) {
-      this.channel = null;
-      void this.client.removeChannel(ch).catch(() => {});
-    }
   }
 
   async connect(
@@ -1363,62 +1260,29 @@ export class SupabaseBackend implements OfficeBackend {
     initialPresence: PresenceState,
     handlers: OfficeEventHandlers
   ): Promise<OfficeSnapshot> {
-    const myToken = ++this.connectionToken;
-    this.channelGen++;
-    this.isReconnecting = false;
-    this.pendingManualRebuild = false;
-    this.clearTimersAndListeners();
-    this.activePeers.clear();
-    this.lastKnownPeers.clear();
-    this.localSentChatIds.clear();
-    this.localSentStrokeIds.clear();
-
-    const oldChannel = this.channel;
-    this.channel = null;
-    if (oldChannel) {
-      await this.teardownChannel(oldChannel);
-    }
-
-    if (myToken !== this.connectionToken) {
-      return {
-        layout: createDefaultOfficeLayout(),
-        deskAssignments: [],
-        deskCustomizations: {},
-        chatMessages: [],
-        whiteboardStrokes: [],
-        whiteboardStickies: [],
-        dartScores: [],
-      };
-    }
-
+    await this.disconnect();
     this.intentionalDisconnect = false;
     this.hasSubscribedOnce = false;
     this.reconnectAttempt = 0;
     this.profile = profile;
     this.handlers = handlers;
     this.latestPresence = { ...initialPresence, lastSeen: Date.now() };
+    this.activePeers.clear();
     this.activePeers.set(profile.id, this.latestPresence);
     this.lastKnownPeers.set(profile.id, this.latestPresence);
 
-    const snap = await this.fetchSnapshot();
-    if (myToken !== this.connectionToken || this.intentionalDisconnect) {
-      return snap;
-    }
-
-    await this.attachAndSubscribeChannel(true, myToken);
-    if (myToken !== this.connectionToken || this.intentionalDisconnect) {
-      return snap;
-    }
+    const snap = await this.fetchCoreSnapshot();
+    void this.hydrateSecondarySnapshot();
+    void this.attachAndSubscribeChannel(false);
 
     // Keep Realtime WebSocket auth token fresh on token refreshes
     const { data: authListener } = this.client.auth.onAuthStateChange(
       (event, session) => {
         if (
-          myToken === this.connectionToken &&
           session?.access_token &&
           (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')
         ) {
-          void this.client.realtime.setAuth(session.access_token).catch(() => {});
+          void this.client.realtime.setAuth(session.access_token);
         }
       }
     );
@@ -1428,7 +1292,7 @@ export class SupabaseBackend implements OfficeBackend {
 
     // 15s connection health watchdog (only re-tracks when dirty or after 90s idle)
     this.keepaliveTimer = window.setInterval(() => {
-      if (myToken !== this.connectionToken || this.intentionalDisconnect || !this.profile) return;
+      if (this.intentionalDisconnect || !this.profile) return;
       if (!navigator.onLine) {
         this.setConnectionStatus('offline');
         return;
@@ -1443,20 +1307,16 @@ export class SupabaseBackend implements OfficeBackend {
     }, 15000);
 
     const onOffline = () => {
-      if (myToken !== this.connectionToken) return;
       this.setConnectionStatus('offline');
     };
     const onOnline = () => {
-      if (myToken !== this.connectionToken) return;
       this.reconnectAttempt = 0;
       if (!this.isChannelJoined()) {
         this.scheduleReconnect(300);
       }
     };
     const onWake = () => {
-      if (myToken !== this.connectionToken || document.hidden || this.intentionalDisconnect || !this.profile) {
-        return;
-      }
+      if (document.hidden || this.intentionalDisconnect || !this.profile) return;
       if (!navigator.onLine) {
         this.setConnectionStatus('offline');
         return;
@@ -1495,24 +1355,58 @@ export class SupabaseBackend implements OfficeBackend {
   }
 
   async disconnect(): Promise<void> {
-    this.connectionToken++;
     this.intentionalDisconnect = true;
     this.channelGen++;
     this.isReconnecting = false;
-    this.pendingManualRebuild = false;
     this.hasSubscribedOnce = false;
 
-    this.clearTimersAndListeners();
+    if (this.keepaliveTimer !== null) {
+      window.clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.trackFlushTimer !== null) {
+      window.clearTimeout(this.trackFlushTimer);
+      this.trackFlushTimer = null;
+    }
+    this.trackDirty = false;
+    if (this.authUnsubscribe) {
+      this.authUnsubscribe();
+      this.authUnsubscribe = null;
+    }
+    if (this.lifecycleCleanup) {
+      this.lifecycleCleanup();
+      this.lifecycleCleanup = null;
+    }
+    for (const tid of this.leaveTimers.values()) {
+      window.clearTimeout(tid);
+    }
+    this.leaveTimers.clear();
     this.activePeers.clear();
-    this.lastKnownPeers.clear();
-    this.knownCustomDeskIds.clear();
-    this.localSentChatIds.clear();
-    this.localSentStrokeIds.clear();
 
     if (this.channel) {
       const ch = this.channel;
       this.channel = null;
-      await this.teardownChannel(ch);
+      if (this.profile && ch.state === 'joined') {
+        try {
+          await ch.send({
+            type: 'broadcast',
+            event: 'explicit_leave',
+            payload: { userId: this.profile.id },
+          });
+          await ch.untrack();
+        } catch {
+          // Ignore teardown transport errors
+        }
+      }
+      try {
+        await this.client.removeChannel(ch);
+      } catch {
+        // Ignore teardown transport errors
+      }
     }
   }
 
@@ -1533,6 +1427,10 @@ export class SupabaseBackend implements OfficeBackend {
 
   broadcastEmote(payload: EmotePayload): void {
     this.sendBroadcast('emote', payload);
+  }
+
+  broadcastSoundboard(payload: SoundboardPayload): void {
+    this.sendBroadcast('soundboard', payload);
   }
 
   broadcastWhiteboardBatch(payload: WhiteboardBatchPayload): void {
@@ -1579,20 +1477,36 @@ export class SupabaseBackend implements OfficeBackend {
     this.sendBroadcast('hp_pack_pickup', payload);
   }
 
+  broadcastGolfRoomAnnounce(payload: GolfRoomAnnouncePayload): void {
+    this.sendBroadcast('golf_room_announce', payload);
+  }
+
+  broadcastGolfJoin(payload: GolfJoinPayload): void {
+    this.sendBroadcast('golf_join', payload);
+  }
+
+  broadcastGolfStart(payload: GolfStartPayload): void {
+    this.sendBroadcast('golf_start', payload);
+  }
+
+  broadcastGolfState(payload: GolfStatePayload): void {
+    this.sendBroadcast('golf_state', payload);
+  }
+
+  broadcastGolfBump(payload: GolfBumpPayload): void {
+    this.sendBroadcast('golf_bump', payload);
+  }
+
+  broadcastGolfChaos(payload: GolfChaosPayload): void {
+    this.sendBroadcast('golf_chaos', payload);
+  }
+
+  broadcastGolfHoleAdvance(payload: GolfHoleAdvancePayload): void {
+    this.sendBroadcast('golf_hole_advance', payload);
+  }
+
   async saveLayout(layout: OfficeLayout): Promise<void> {
     if (!this.profile) throw new Error('Not signed in');
-    const floorsList = layout.floors && layout.floors.length > 0 ? layout.floors : [layout];
-    if (floorsList.length > MAX_FLOORS) {
-      throw new Error(
-        `Cannot save layout: floor count (${floorsList.length}) exceeds maximum of ${MAX_FLOORS}.`
-      );
-    }
-    const totalTiles = floorsList.reduce((sum, f) => sum + f.width * f.height, 0);
-    if (totalTiles > MAX_TOTAL_TILES) {
-      throw new Error(
-        `Cannot save layout: total tile count (${totalTiles.toLocaleString()}) exceeds maximum of ${MAX_TOTAL_TILES.toLocaleString()}.`
-      );
-    }
     const { error } = await this.client.from('office_layouts').upsert({
       id: 'main',
       layout,
@@ -1612,193 +1526,17 @@ export class SupabaseBackend implements OfficeBackend {
     userId: string,
     ownerName: string
   ): Promise<DeskAssignment[]> {
-    // Check if target desk is already claimed by another user BEFORE deleting user's old desk
-    const { data: existingTarget, error: checkErr } = await this.client
-      .from('desk_assignments')
-      .select('desk_id, user_id, owner_name')
-      .eq('desk_id', deskId)
-      .maybeSingle();
-    if (checkErr) throw new Error(checkErr.message);
-    if (existingTarget && existingTarget.user_id !== userId) {
-      throw new Error(`Desk already claimed by ${existingTarget.owner_name}`);
-    }
+    // Release user's previous desk if any, then claim target desk
+    await this.client.from('desk_assignments').delete().eq('user_id', userId);
+    const { error } = await this.client.from('desk_assignments').insert({
+      desk_id: deskId,
+      user_id: userId,
+      owner_name: ownerName,
+    });
+    if (error) throw new Error(error.message);
 
-    // Only release previous desk & insert when claiming a different/unclaimed desk.
-    // Note: desk_assignments.user_id is UNIQUE and desk_customizations.desk_id uses
-    // ON DELETE CASCADE without ON UPDATE CASCADE. An atomic Postgres RPC would
-    // eliminate the remaining delete-then-insert race window when moving a
-    // desk that already has a saved customization.
-    if (!existingTarget) {
-      const throwClaimConflict = async (err: { code?: string; message: string }): Promise<never> => {
-        if (err.code === '23505') {
-          const { data: taken } = await this.client
-            .from('desk_assignments')
-            .select('user_id, owner_name')
-            .eq('desk_id', deskId)
-            .maybeSingle();
-          if (taken && taken.user_id !== userId) {
-            throw new Error(`Desk already claimed by ${taken.owner_name}`);
-          }
-          throw new Error('Could not claim desk due to a concurrent update. Please try again.');
-        }
-        throw new Error(err.message);
-      };
-
-      const { data: prevOwn, error: prevErr } = await this.client
-        .from('desk_assignments')
-        .select('desk_id, user_id, owner_name, claimed_at')
-        .eq('user_id', userId);
-      if (prevErr) throw new Error(prevErr.message);
-
-      const prevRows = prevOwn ?? [];
-      if (prevRows.length === 0) {
-        const { error } = await this.client.from('desk_assignments').insert({
-          desk_id: deskId,
-          user_id: userId,
-          owner_name: ownerName,
-        });
-        if (error) await throwClaimConflict(error);
-      } else {
-        const prevDeskIds = prevRows.map((r) => r.desk_id).filter(Boolean);
-        let { data: prevCustoms, error: customFetchErr } = await this.client
-          .from('desk_customizations')
-          .select('desk_id, owner_id, config, updated_at')
-          .in('desk_id', prevDeskIds);
-        if (customFetchErr) throw new Error(customFetchErr.message);
-
-        let moved = false;
-
-        // When no customization references the old desk, UPDATE moves desk_id
-        // atomically in Postgres so a 23505 conflict leaves the old desk intact.
-        if ((prevCustoms ?? []).length === 0 && prevRows.length === 1) {
-          const prev = prevRows[0];
-          const { data: updatedRows, error: updateErr } = await this.client
-            .from('desk_assignments')
-            .update({
-              desk_id: deskId,
-              owner_name: ownerName,
-              claimed_at: new Date().toISOString(),
-            })
-            .eq('user_id', userId)
-            .eq('desk_id', prev.desk_id)
-            .select('desk_id');
-
-          if (!updateErr) {
-            if (updatedRows && updatedRows.length > 0) {
-              moved = true;
-            } else {
-              // Previous desk was concurrently removed; safe to insert directly
-              const { error: insertErr } = await this.client.from('desk_assignments').insert({
-                desk_id: deskId,
-                user_id: userId,
-                owner_name: ownerName,
-              });
-              if (insertErr) await throwClaimConflict(insertErr);
-              moved = true;
-            }
-          } else if (updateErr.code === '23503') {
-            // A customization row appeared concurrently; re-fetch and fall through to backup/restore
-            const refetch = await this.client
-              .from('desk_customizations')
-              .select('desk_id, owner_id, config, updated_at')
-              .in('desk_id', prevDeskIds);
-            if (refetch.error) throw new Error(refetch.error.message);
-            prevCustoms = refetch.data ?? [];
-          } else {
-            await throwClaimConflict(updateErr);
-          }
-        }
-
-        if (!moved) {
-          const backedUpCustoms = prevCustoms ?? [];
-          const { error: delErr } = await this.client
-            .from('desk_assignments')
-            .delete()
-            .eq('user_id', userId);
-          if (delErr) throw new Error(delErr.message);
-
-          const { error: insertErr } = await this.client.from('desk_assignments').insert({
-            desk_id: deskId,
-            user_id: userId,
-            owner_name: ownerName,
-          });
-
-          if (insertErr) {
-            // Restore previous assignment(s) and cascaded customization(s) on failure
-            const restoredDeskIds = new Set<string>();
-            for (const row of prevRows) {
-              const { error: restoreAssignErr } = await this.client
-                .from('desk_assignments')
-                .insert({
-                  desk_id: row.desk_id,
-                  user_id: row.user_id,
-                  owner_name: row.owner_name,
-                  claimed_at: row.claimed_at,
-                });
-              if (!restoreAssignErr) {
-                restoredDeskIds.add(row.desk_id);
-              }
-            }
-            for (const custom of backedUpCustoms) {
-              if (!restoredDeskIds.has(custom.desk_id)) continue;
-              const { error: restoreCustomErr } = await this.client
-                .from('desk_customizations')
-                .upsert({
-                  desk_id: custom.desk_id,
-                  owner_id: custom.owner_id,
-                  config: custom.config,
-                  updated_at: custom.updated_at,
-                });
-              if (!restoreCustomErr && custom.config) {
-                this.knownCustomDeskIds.add(custom.desk_id);
-                this.handlers.onDeskCustomizationUpdated?.({
-                  ...(custom.config as DeskCustomization),
-                  deskId: custom.desk_id,
-                  ownerId: custom.owner_id,
-                  updatedAt: custom.updated_at,
-                });
-              } else {
-                this.knownCustomDeskIds.delete(custom.desk_id);
-                this.handlers.onDeskCustomizationDeleted?.(custom.desk_id);
-              }
-            }
-            for (const row of prevRows) {
-              if (!restoredDeskIds.has(row.desk_id)) {
-                this.knownCustomDeskIds.delete(row.desk_id);
-                this.handlers.onDeskCustomizationDeleted?.(row.desk_id);
-              }
-            }
-            try {
-              const { data: freshRows } = await this.client.from('desk_assignments').select('*');
-              if (freshRows) {
-                this.handlers.onDeskAssignmentsUpdated?.(
-                  freshRows.map((r) => ({
-                    deskId: r.desk_id,
-                    userId: r.user_id,
-                    ownerName: r.owner_name,
-                    claimedAt: r.claimed_at,
-                  }))
-                );
-              }
-            } catch {
-              // ignore refresh failure; original conflict error is thrown below
-            }
-            await throwClaimConflict(insertErr);
-          }
-
-          for (const row of prevRows) {
-            if (row.desk_id && row.desk_id !== deskId) {
-              this.knownCustomDeskIds.delete(row.desk_id);
-              this.handlers.onDeskCustomizationDeleted?.(row.desk_id);
-            }
-          }
-        }
-      }
-    }
-
-    const { data, error: selectErr } = await this.client.from('desk_assignments').select('*');
-    if (selectErr || !data) throw new Error(selectErr?.message ?? 'Failed to load desk assignments');
-    const next: DeskAssignment[] = data.map((r) => ({
+    const { data } = await this.client.from('desk_assignments').select('*');
+    const next: DeskAssignment[] = (data ?? []).map((r) => ({
       deskId: r.desk_id,
       userId: r.user_id,
       ownerName: r.owner_name,
@@ -1815,12 +1553,8 @@ export class SupabaseBackend implements OfficeBackend {
       .eq('desk_id', deskId);
     if (error) throw new Error(error.message);
 
-    this.knownCustomDeskIds.delete(deskId);
-    this.handlers.onDeskCustomizationDeleted?.(deskId);
-
-    const { data, error: selectErr } = await this.client.from('desk_assignments').select('*');
-    if (selectErr || !data) throw new Error(selectErr?.message ?? 'Failed to load desk assignments');
-    const next: DeskAssignment[] = data.map((r) => ({
+    const { data } = await this.client.from('desk_assignments').select('*');
+    const next: DeskAssignment[] = (data ?? []).map((r) => ({
       deskId: r.desk_id,
       userId: r.user_id,
       ownerName: r.owner_name,
@@ -1852,7 +1586,6 @@ export class SupabaseBackend implements OfficeBackend {
       ownerId: data.owner_id,
       updatedAt: data.updated_at,
     };
-    this.knownCustomDeskIds.add(out.deskId);
     this.handlers.onDeskCustomizationUpdated?.(out);
     return out;
   }
@@ -1880,11 +1613,6 @@ export class SupabaseBackend implements OfficeBackend {
       text: data.text,
       createdAt: data.created_at,
     };
-    this.localSentChatIds.add(full.id);
-    if (this.localSentChatIds.size > 60) {
-      const oldest = this.localSentChatIds.values().next().value;
-      if (oldest) this.localSentChatIds.delete(oldest);
-    }
     this.handlers.onChatMessage?.(full);
     return full;
   }
@@ -1892,11 +1620,6 @@ export class SupabaseBackend implements OfficeBackend {
   async saveWhiteboardStroke(
     stroke: Omit<WhiteboardStroke, 'createdAt'>
   ): Promise<void> {
-    this.localSentStrokeIds.add(stroke.id);
-    if (this.localSentStrokeIds.size > 100) {
-      const oldest = this.localSentStrokeIds.values().next().value;
-      if (oldest) this.localSentStrokeIds.delete(oldest);
-    }
     const { error } = await this.client.from('whiteboard_strokes').insert({
       id: stroke.id,
       user_id: stroke.userId,
@@ -1904,10 +1627,7 @@ export class SupabaseBackend implements OfficeBackend {
       width: stroke.width,
       points: stroke.points,
     });
-    if (error) {
-      this.localSentStrokeIds.delete(stroke.id);
-      throw new Error(error.message);
-    }
+    if (error) throw new Error(error.message);
     this.handlers.onWhiteboardStrokeSaved?.({
       ...stroke,
       createdAt: new Date().toISOString(),
@@ -1939,9 +1659,8 @@ export class SupabaseBackend implements OfficeBackend {
     });
     if (error) throw new Error(error.message);
 
-    const { data, error: selectErr } = await this.client.from('whiteboard_stickies').select('*');
-    if (selectErr || !data) throw new Error(selectErr?.message ?? 'Failed to load stickies');
-    const next: WhiteboardSticky[] = data.map((r) => ({
+    const { data } = await this.client.from('whiteboard_stickies').select('*');
+    const next: WhiteboardSticky[] = (data ?? []).map((r) => ({
       id: r.id,
       userId: r.user_id,
       authorName: r.author_name,
@@ -1962,9 +1681,8 @@ export class SupabaseBackend implements OfficeBackend {
       .eq('id', stickyId);
     if (error) throw new Error(error.message);
 
-    const { data, error: selectErr } = await this.client.from('whiteboard_stickies').select('*');
-    if (selectErr || !data) throw new Error(selectErr?.message ?? 'Failed to load stickies');
-    const next: WhiteboardSticky[] = data.map((r) => ({
+    const { data } = await this.client.from('whiteboard_stickies').select('*');
+    const next: WhiteboardSticky[] = (data ?? []).map((r) => ({
       id: r.id,
       userId: r.user_id,
       authorName: r.author_name,
@@ -1987,13 +1705,12 @@ export class SupabaseBackend implements OfficeBackend {
     });
     if (error) throw new Error(error.message);
 
-    const { data, error: selectErr } = await this.client
+    const { data } = await this.client
       .from('dart_scores')
       .select('*')
       .order('score', { ascending: false })
       .limit(15);
-    if (selectErr || !data) throw new Error(selectErr?.message ?? 'Failed to load dart scores');
-    const next: DartScore[] = data.map((r) => ({
+    const next: DartScore[] = (data ?? []).map((r) => ({
       id: r.id,
       userId: r.user_id,
       playerName: r.player_name,
@@ -2001,6 +1718,45 @@ export class SupabaseBackend implements OfficeBackend {
       createdAt: r.created_at,
     }));
     this.handlers.onDartScoresUpdated?.(next);
+    return next;
+  }
+
+  async submitGolfScore(
+    entry: Omit<GolfScore, 'id' | 'userId' | 'createdAt'>
+  ): Promise<GolfScore[]> {
+    if (!this.profile) throw new Error('Not signed in');
+    const { error } = await this.client.from('golf_scores').insert({
+      user_id: this.profile.id,
+      player_name: entry.playerName.trim().slice(0, 40) || this.profile.displayName,
+      total_strokes: Math.max(3, Math.min(150, Math.round(entry.totalStrokes))),
+      par_total: Math.max(6, Math.min(60, Math.round(entry.parTotal))),
+      holes_played: entry.holesPlayed === 3 ? 3 : 9,
+      hole_in_ones: Math.max(0, Math.min(9, Math.round(entry.holeInOnes))),
+      chaos_mode: Boolean(entry.chaosMode),
+      multiplayer: Boolean(entry.multiplayer),
+    });
+    if (error) throw new Error(error.message);
+
+    const { data } = await this.client
+      .from('golf_scores')
+      .select('*')
+      .order('total_strokes', { ascending: true })
+      .order('hole_in_ones', { ascending: false })
+      .order('created_at', { ascending: true })
+      .limit(50);
+    const next: GolfScore[] = (data ?? []).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      playerName: r.player_name,
+      totalStrokes: r.total_strokes,
+      parTotal: r.par_total,
+      holesPlayed: (r.holes_played === 3 ? 3 : 9) as 3 | 9,
+      holeInOnes: r.hole_in_ones,
+      chaosMode: Boolean(r.chaos_mode),
+      multiplayer: Boolean(r.multiplayer),
+      createdAt: r.created_at,
+    }));
+    this.handlers.onGolfScoresUpdated?.(next);
     return next;
   }
 
@@ -2066,5 +1822,47 @@ export class SupabaseBackend implements OfficeBackend {
     });
     if (error) throw new Error(error.message);
     return (data as string | null) ?? null;
+  }
+
+  async awardDuelKrustyKash(
+    duelId: string,
+    reason: 'ko' | 'forfeit' | 'disconnect'
+  ): Promise<{ awarded: boolean; amount: number; balance: number }> {
+    if (!this.profile) throw new Error('Not signed in');
+    const { data, error } = await this.client.rpc('award_duel_krusty_kash', {
+      p_duel_id: duelId,
+      p_reason: reason,
+    });
+    if (error) throw new Error(error.message);
+    const res = (data ?? {}) as {
+      awarded?: boolean;
+      amount?: number;
+      balance?: number;
+    };
+    const balance =
+      typeof res.balance === 'number' ? res.balance : this.profile.krustyKash;
+    const awarded = Boolean(res.awarded);
+    const amount = typeof res.amount === 'number' ? res.amount : awarded ? 1 : 0;
+    this.profile = { ...this.profile, krustyKash: balance };
+    if (this.latestPresence) {
+      this.latestPresence = { ...this.latestPresence, krustyKash: balance };
+      this.scheduleTrack(true);
+    }
+    this.handlers.onProfileKrustyKashUpdated?.(this.profile.id, balance);
+    return { awarded, amount, balance };
+  }
+
+  async saveKrustyKashConfig(config: KrustyKashConfig): Promise<KrustyKashConfig> {
+    const clean = normalizeKrustyKashConfig(config);
+    const { data, error } = await this.client.rpc('set_krusty_kash_config', {
+      p_config: clean,
+    });
+    if (error) throw new Error(error.message);
+    const saved = normalizeKrustyKashConfig(
+      (data ?? clean) as Partial<KrustyKashConfig>
+    );
+    this.sendBroadcast('krusty_kash_config', saved);
+    this.handlers.onKrustyKashConfigUpdated?.(saved);
+    return saved;
   }
 }

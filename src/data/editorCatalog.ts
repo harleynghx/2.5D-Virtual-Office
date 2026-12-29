@@ -1,5 +1,4 @@
 import { getChairSpritePair, getOfficeSpriteAtlas } from '../engine/officeSprites';
-import { getOfficePetSpriteSet } from '../engine/officePetSprite';
 import type { Direction } from '../types/avatar';
 import { DEFAULT_CHAIR_COLOR, type FurnitureType, type TileType } from '../types/office';
 
@@ -42,6 +41,8 @@ export const TILE_CHOICES: { id: TileType; label: string }[] = [
   { id: 'glass_wall', label: 'Glass Wall' },
   { id: 'glass_wall_v', label: 'Glass Wall (V)' },
   { id: 'wall_top', label: 'Wall Block' },
+  { id: 'void', label: 'Atrium Void' },
+  { id: 'empty', label: 'Empty (Nothing)' },
 ];
 
 export const FURNITURE_CHOICES: FurnitureType[] = [
@@ -54,7 +55,6 @@ export const FURNITURE_CHOICES: FurnitureType[] = [
   'cabinet',
   'plant',
   'atrium_tree',
-  'spark_pet',
   'coffee_machine',
   'vending_machine',
   'water_cooler',
@@ -69,6 +69,7 @@ export const FURNITURE_CHOICES: FurnitureType[] = [
   'rug_entry',
   'filing_cabinet',
   'floor_lamp',
+  'signboard',
   'elevator',
   'stairs_up',
   'stairs_down',
@@ -110,7 +111,28 @@ export function getTileThumbUrl(tile: TileType): string {
   const ctx = c.getContext('2d');
   if (ctx) {
     ctx.imageSmoothingEnabled = false;
-    if (tile === 'floor_void') {
+    if (tile === 'empty') {
+      for (let cy = 0; cy < 32; cy += 8) {
+        for (let cx = 0; cx < 32; cx += 8) {
+          ctx.fillStyle = ((cx + cy) / 8) % 2 === 0 ? '#0d1322' : '#162033';
+          ctx.fillRect(cx, cy, 8, 8);
+        }
+      }
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(2, 2, 28, 28);
+      ctx.beginPath();
+      ctx.moveTo(6, 26);
+      ctx.lineTo(26, 6);
+      ctx.stroke();
+    } else if (tile === 'void') {
+      ctx.fillStyle = '#090e19';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(3, 3, 26, 26);
+    } else if (tile === 'floor_void') {
       const grad = ctx.createLinearGradient(0, 0, 0, 32);
       grad.addColorStop(0, '#38bdf8');
       grad.addColorStop(1, '#bae6fd');
@@ -153,8 +175,6 @@ export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string
     const sc = 1.25;
     ctx.drawImage(seat as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
     ctx.drawImage(back as CanvasImageSource, (W - 32 * sc) / 2, (H - 32 * sc) / 2, 32 * sc, 32 * sc);
-  } else if (ft === 'spark_pet') {
-    ctx.drawImage(getOfficePetSpriteSet().frames[`${dir ?? 'down'}_idle`] as CanvasImageSource, (W - 40) / 2, (H - 40) / 2, 40, 40);
   } else if (ft === 'desk_slot') {
     const deskSpr = atlas.furniture.desk_slot;
     if (deskSpr) {
@@ -175,6 +195,7 @@ export function getFurnitureThumbUrl(ft: FurnitureType, dir?: Direction): string
     if (spr) {
       const keepUpright =
         ft === 'atrium_tree' ||
+        ft === 'signboard' ||
         ft === 'elevator' ||
         ft === 'stairs_up' ||
         ft === 'stairs_down' ||

@@ -1,5 +1,6 @@
 import type { SfxName } from '../audio/soundEngine';
-import type { AvatarConfig, AvatarSkin, Direction } from '../types/avatar';
+import type { AvatarSkin, Direction } from '../types/avatar';
+import type { FloorLevel } from '../types/office';
 import type { WeaponId } from '../types/realtime';
 import type { SimPlayer } from './simulation';
 
@@ -21,9 +22,6 @@ export interface WeaponSpec {
   arcRad?: number;
   speed?: number;
   cooldownMs: number;
-  windupMs: number;
-  activeMs: number;
-  recoverMs: number;
   knockback: number;
   shake: number;
   color: string;
@@ -41,9 +39,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 46,
     arcRad: Math.PI * 0.65,
     cooldownMs: 380,
-    windupMs: 45,
-    activeMs: 90,
-    recoverMs: 85,
     knockback: 55,
     shake: 2.5,
     color: '#f8fafc',
@@ -58,9 +53,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 68,
     arcRad: Math.PI * 0.85,
     cooldownMs: 520,
-    windupMs: 75,
-    activeMs: 115,
-    recoverMs: 100,
     knockback: 75,
     shake: 4,
     color: '#ef4444',
@@ -75,9 +67,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 66,
     arcRad: Math.PI * 0.8,
     cooldownMs: 440,
-    windupMs: 60,
-    activeMs: 105,
-    recoverMs: 90,
     knockback: 65,
     shake: 3.5,
     color: '#38bdf8',
@@ -92,9 +81,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 60,
     arcRad: Math.PI * 0.78,
     cooldownMs: 340,
-    windupMs: 45,
-    activeMs: 90,
-    recoverMs: 80,
     knockback: 55,
     shake: 3,
     color: '#4ade80',
@@ -109,9 +95,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 74,
     arcRad: Math.PI * 2,
     cooldownMs: 760,
-    windupMs: 110,
-    activeMs: 140,
-    recoverMs: 120,
     knockback: 145,
     shake: 6.5,
     color: '#22c55e',
@@ -126,9 +109,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 340,
     speed: 420,
     cooldownMs: 420,
-    windupMs: 40,
-    activeMs: 90,
-    recoverMs: 85,
     knockback: 45,
     shake: 2.5,
     color: '#ef4444',
@@ -143,9 +123,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 230,
     speed: 310,
     cooldownMs: 650,
-    windupMs: 80,
-    activeMs: 110,
-    recoverMs: 100,
     knockback: 85,
     shake: 3.5,
     color: '#2563eb',
@@ -160,9 +137,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 250,
     speed: 360,
     cooldownMs: 500,
-    windupMs: 55,
-    activeMs: 95,
-    recoverMs: 85,
     knockback: 55,
     shake: 2.5,
     color: '#facc15',
@@ -177,9 +151,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     range: 270,
     speed: 380,
     cooldownMs: 400,
-    windupMs: 40,
-    activeMs: 90,
-    recoverMs: 80,
     knockback: 35,
     shake: 2,
     color: '#f8fafc',
@@ -187,126 +158,19 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     sfx: 'webShot',
     slowsTarget: true,
   },
-  bubble_wand: {
-    id: 'bubble_wand',
-    label: 'Bubble Wand',
-    kind: 'projectile',
-    damage: 17,
-    range: 265,
-    speed: 290,
-    cooldownMs: 390,
-    windupMs: 50,
-    activeMs: 95,
-    recoverMs: 85,
-    knockback: 45,
-    shake: 2,
-    color: '#67e8f9',
-    glow: '#f472b6',
-    sfx: 'bubblePop',
-    slowsTarget: true,
-  },
-  star_smash: {
-    id: 'star_smash',
-    label: 'Star Smash',
-    kind: 'melee_aoe',
-    damage: 28,
-    range: 70,
-    arcRad: Math.PI * 2,
-    cooldownMs: 700,
-    windupMs: 100,
-    activeMs: 130,
-    recoverMs: 115,
-    knockback: 135,
-    shake: 6,
-    color: '#f472b6',
-    glow: '#fde047',
-    sfx: 'starSmash',
-  },
-  pixel_sword: {
-    id: 'pixel_sword',
-    label: 'Pixel Sword',
-    kind: 'melee',
-    damage: 23,
-    range: 66,
-    arcRad: Math.PI * 0.88,
-    cooldownMs: 460,
-    windupMs: 65,
-    activeMs: 105,
-    recoverMs: 95,
-    knockback: 75,
-    shake: 3.5,
-    color: '#e2e8f0',
-    glow: '#38bdf8',
-    sfx: 'swordSlash',
-  },
-  shuriken: {
-    id: 'shuriken',
-    label: 'Shuriken',
-    kind: 'projectile',
-    damage: 15,
-    range: 295,
-    speed: 450,
-    cooldownMs: 310,
-    windupMs: 40,
-    activeMs: 90,
-    recoverMs: 80,
-    knockback: 32,
-    shake: 1.8,
-    color: '#22d3ee',
-    glow: '#a5f3fc',
-    sfx: 'shurikenThrow',
-  },
-  arcane_staff: {
-    id: 'arcane_staff',
-    label: 'Arcane Staff',
+  doom_bolt: {
+    id: 'doom_bolt',
+    label: 'Doom Bolt',
     kind: 'projectile',
     damage: 21,
-    range: 280,
-    speed: 320,
-    cooldownMs: 500,
-    windupMs: 85,
-    activeMs: 100,
-    recoverMs: 100,
-    knockback: 60,
-    shake: 3,
-    color: '#a855f7',
-    glow: '#e9d5ff',
-    sfx: 'arcaneCast',
-    slowsTarget: true,
-  },
-  pixel_bow: {
-    id: 'pixel_bow',
-    label: 'Pixel Bow',
-    kind: 'projectile',
-    damage: 20,
-    range: 360,
-    speed: 500,
+    range: 310,
+    speed: 400,
     cooldownMs: 460,
-    windupMs: 90,
-    activeMs: 95,
-    recoverMs: 90,
-    knockback: 48,
-    shake: 2.4,
-    color: '#4ade80',
-    glow: '#bbf7d0',
-    sfx: 'bowShot',
-  },
-  plasma_hammer: {
-    id: 'plasma_hammer',
-    label: 'Plasma Hammer',
-    kind: 'melee_aoe',
-    damage: 29,
-    range: 72,
-    arcRad: Math.PI * 2,
-    cooldownMs: 720,
-    windupMs: 110,
-    activeMs: 135,
-    recoverMs: 120,
-    knockback: 140,
-    shake: 6,
-    color: '#38bdf8',
-    glow: '#fde047',
-    sfx: 'plasmaHammer',
+    knockback: 65,
+    shake: 3.2,
+    color: '#22c55e',
+    glow: '#86efac',
+    sfx: 'doomBolt',
   },
 };
 
@@ -328,32 +192,12 @@ export function getWeaponForSkin(skin?: AvatarSkin): WeaponSpec {
       return WEAPON_SPECS.saber_green;
     case 'stormtrooper':
       return WEAPON_SPECS.blaster;
+    case 'dr_doom':
+      return WEAPON_SPECS.doom_bolt;
     case 'spongebob':
-      return WEAPON_SPECS.bubble_wand;
     case 'patrick_star':
-      return WEAPON_SPECS.star_smash;
+    case 'pikachu':
     case 'none':
-    default:
-      return WEAPON_SPECS.fists;
-  }
-}
-
-export function getWeaponForAvatar(avatar?: AvatarConfig): WeaponSpec {
-  if (avatar?.skin && avatar.skin !== 'none') {
-    return getWeaponForSkin(avatar.skin);
-  }
-  switch (avatar?.characterClass) {
-    case 'knight':
-      return WEAPON_SPECS.pixel_sword;
-    case 'cyber_ninja':
-      return WEAPON_SPECS.shuriken;
-    case 'mage':
-      return WEAPON_SPECS.arcane_staff;
-    case 'ranger':
-      return WEAPON_SPECS.pixel_bow;
-    case 'mecha':
-      return WEAPON_SPECS.plasma_hammer;
-    case 'office':
     default:
       return WEAPON_SPECS.fists;
   }
@@ -364,13 +208,14 @@ export interface ActiveSlashEffect {
   weaponId: WeaponId;
   x: number;
   y: number;
+  z?: number;
+  floor?: FloorLevel;
   angle: number;
   range: number;
   arcRad: number;
   color: string;
   glow: string;
   kind: 'arc' | 'shockwave';
-  combo?: 0 | 1;
   createdAt: number;
   durationMs: number;
 }
@@ -383,6 +228,8 @@ export interface ActiveProjectile {
   weaponId: WeaponId;
   x: number;
   y: number;
+  z?: number;
+  floor?: FloorLevel;
   startX: number;
   startY: number;
   vx: number;
@@ -394,7 +241,6 @@ export interface ActiveProjectile {
   spin: number;
   color: string;
   glow: string;
-  trail?: Array<{ x: number; y: number }>;
   hitIds: Set<string>;
   isLocalOwned: boolean;
 }

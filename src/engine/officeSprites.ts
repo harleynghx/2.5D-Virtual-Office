@@ -15,7 +15,7 @@ import type {
 } from '../types/office';
 import type { Direction, HeldItem } from '../types/avatar';
 import type { AutoWallFamily } from './mapEditorUtils';
-import { getOfficePetSpriteSet } from './officePetSprite';
+import { createSignboardThumbSurface } from './signboardRenderer';
 
 export interface OfficeSpriteAtlas {
   tiles: Record<TileType, SpriteSurface>;
@@ -41,6 +41,14 @@ function makeTile(drawFn: (ctx: OffscreenCanvasRenderingContext2D | CanvasRender
 
 function buildTiles(): Record<TileType, SpriteSurface> {
   return {
+    empty: makeTile(() => {
+      // Completely empty space (nothing rendered)
+    }),
+
+    void: makeTile(() => {
+      // Transparent atrium opening cut through the 2nd floor mezzanine
+    }),
+
     floor_check: makeTile((ctx) => {
       ctx.fillStyle = '#c8cdd6';
       ctx.fillRect(0, 0, 32, 32);
@@ -1028,7 +1036,7 @@ function buildFurniture(): Record<string, SpriteSurface> {
     ],
   });
 
-  map.spark_pet = getOfficePetSpriteSet().frames.down_idle;
+  map.signboard = createSignboardThumbSurface();
 
   // Whiteboard (64x44)
   map.whiteboard = (() => {

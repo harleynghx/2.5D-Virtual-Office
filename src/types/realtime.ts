@@ -1,5 +1,7 @@
 import type { UserStatus, HeldItem, EmoteId, Direction, AvatarConfig } from './avatar';
 import type { UserRole } from './backend';
+import type { FloorLevel } from './office';
+import type { MemeSoundId } from './soundboard';
 
 export interface PresenceState {
   userId: string;
@@ -13,12 +15,14 @@ export interface PresenceState {
   x: number;
   y: number;
   dir: Direction;
+  floor?: FloorLevel;
+  floorId?: string;
   sittingChairId: string | null;
   activeEmote: EmoteId | null;
-  floorId?: string;
   hp?: number;
   maxHp?: number;
   isDead?: boolean;
+  krustyKash?: number;
   lastSeen: number;
 }
 
@@ -32,13 +36,7 @@ export type WeaponId =
   | 'saber_blue'
   | 'saber_green'
   | 'blaster'
-  | 'bubble_wand'
-  | 'star_smash'
-  | 'pixel_sword'
-  | 'shuriken'
-  | 'arcane_staff'
-  | 'pixel_bow'
-  | 'plasma_hammer';
+  | 'doom_bolt';
 
 export interface AttackPayload {
   attackId: string;
@@ -50,7 +48,8 @@ export interface AttackPayload {
   targetX: number;
   targetY: number;
   angle: number;
-  combo?: 0 | 1;
+  pitch?: number;
+  floor?: FloorLevel;
   duelId?: string;
   sentAt: number;
 }
@@ -63,6 +62,7 @@ export interface DamagePayload {
   weaponId: WeaponId;
   amount: number;
   isCrit: boolean;
+  isHeadshot?: boolean;
   newHp: number;
   knockbackX: number;
   knockbackY: number;
@@ -119,7 +119,6 @@ export interface HealthPackPickupPayload {
   duelId: string;
   id: string;
   playerId: string;
-  healAmount?: number;
   sentAt: number;
 }
 
@@ -129,7 +128,8 @@ export interface WalkTargetPayload {
   fromY: number;
   toTileX: number;
   toTileY: number;
-  floorId?: string;
+  floor?: FloorLevel;
+  toFloor?: FloorLevel;
   sentAt: number;
 }
 
@@ -140,16 +140,27 @@ export interface VelocityPayload {
   vx: number;
   vy: number;
   dir: Direction;
+  floor?: FloorLevel;
+  floorId?: string;
   sittingChairId: string | null;
   seq: number;
-  floorId?: string;
   duelId?: string;
   hp?: number;
+  yaw?: number;
+  jumpY?: number;
+  crouching?: boolean;
 }
 
 export interface EmotePayload {
   userId: string;
   emote: EmoteId | null;
+  sentAt: number;
+}
+
+export interface SoundboardPayload {
+  userId: string;
+  senderName: string;
+  soundId: MemeSoundId;
   sentAt: number;
 }
 
@@ -202,4 +213,121 @@ export interface DartScore {
   playerName: string;
   score: number;
   createdAt: string;
+}
+
+export type GolfChaosItem = 'magnet' | 'shockwave' | 'freeze' | 'super_bounce' | 'brake';
+
+export interface GolfScore {
+  id: string;
+  userId: string;
+  playerName: string;
+  totalStrokes: number;
+  parTotal: number;
+  holesPlayed: 3 | 9;
+  holeInOnes: number;
+  chaosMode: boolean;
+  multiplayer: boolean;
+  createdAt: string;
+}
+
+export interface GolfLobbyPlayer {
+  userId: string;
+  displayName: string;
+  avatar: AvatarConfig;
+  color: string;
+}
+
+export interface GolfRoomAnnouncePayload {
+  roomId: string;
+  hostId: string;
+  hostName: string;
+  hostAvatar: AvatarConfig;
+  chaosMode: boolean;
+  totalHoles: 3 | 9;
+  status: 'lobby' | 'playing' | 'closed';
+  players: GolfLobbyPlayer[];
+  sentAt: number;
+}
+
+export interface GolfJoinPayload {
+  roomId: string;
+  userId: string;
+  displayName: string;
+  avatar: AvatarConfig;
+  action: 'join' | 'leave';
+  sentAt: number;
+}
+
+export interface GolfStartPayload {
+  roomId: string;
+  hostId: string;
+  chaosMode: boolean;
+  totalHoles: 3 | 9;
+  players: GolfLobbyPlayer[];
+  startedAt: number;
+}
+
+export interface GolfStatePayload {
+  roomId: string;
+  userId: string;
+  displayName: string;
+  holeIndex: number;
+  bx: number;
+  by?: number;
+  bz: number;
+  bvx: number;
+  bvy?: number;
+  bvz: number;
+  px: number;
+  pz: number;
+  yaw: number;
+  clubId?: string;
+  strokes: number;
+  sunk: boolean;
+  swingAt?: number;
+  chargePct?: number;
+  swingSeq?: number;
+  swingPower?: number;
+  crouching?: boolean;
+  cartId?: string | null;
+  cartSeat?: 'driver' | 'passenger' | null;
+  cartX?: number;
+  cartZ?: number;
+  cartYaw?: number;
+  cartSpeed?: number;
+  cartSteer?: number;
+  hornSeq?: number;
+  totalStrokes: number;
+  sentAt: number;
+}
+
+export interface GolfBumpPayload {
+  roomId: string;
+  holeIndex: number;
+  fromId: string;
+  fromName: string;
+  targetId: string;
+  dvx: number;
+  dvz: number;
+  kind: 'collision' | 'shockwave';
+  sentAt: number;
+}
+
+export interface GolfChaosPayload {
+  roomId: string;
+  holeIndex: number;
+  fromId: string;
+  fromName: string;
+  item: GolfChaosItem;
+  x: number;
+  z: number;
+  sentAt: number;
+}
+
+export interface GolfHoleAdvancePayload {
+  roomId: string;
+  nextHoleIndex: number;
+  hostId: string;
+  matchFinished?: boolean;
+  sentAt: number;
 }

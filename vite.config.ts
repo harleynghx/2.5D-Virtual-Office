@@ -27,6 +27,7 @@ function virtualOfficeLanRelay(): Plugin {
     whiteboardStrokes: unknown[] | null;
     whiteboardStickies: unknown[] | null;
     dartScores: unknown[] | null;
+    golfScores: unknown[];
     peers: Record<string, { lastSeen: number; state: unknown }>;
   } = {
     layout: null,
@@ -36,6 +37,7 @@ function virtualOfficeLanRelay(): Plugin {
     whiteboardStrokes: null,
     whiteboardStickies: null,
     dartScores: null,
+    golfScores: [],
     peers: {},
   };
 
@@ -124,6 +126,7 @@ function virtualOfficeLanRelay(): Plugin {
               whiteboardStrokes: store.whiteboardStrokes,
               whiteboardStickies: store.whiteboardStickies,
               dartScores: store.dartScores,
+              golfScores: store.golfScores,
               peers: activePeers,
             })
           );
@@ -207,6 +210,9 @@ function virtualOfficeLanRelay(): Plugin {
                 case 'dart_scores':
                   if (Array.isArray(msg.scores)) store.dartScores = msg.scores;
                   break;
+                case 'golf_scores':
+                  if (Array.isArray(msg.scores)) store.golfScores = msg.scores;
+                  break;
               }
               broadcast(msg);
               mRes.statusCode = 204;
@@ -241,6 +247,21 @@ export default defineConfig({
           }
           if (normalized.includes('/node_modules/@supabase/')) {
             return 'vendor-supabase';
+          }
+          if (
+            normalized.includes('/node_modules/framer-motion/') ||
+            normalized.includes('/node_modules/motion-dom/') ||
+            normalized.includes('/node_modules/motion-utils/')
+          ) {
+            return 'vendor-motion';
+          }
+          if (
+            normalized.includes('/node_modules/@radix-ui/') ||
+            normalized.includes('/node_modules/lucide-react/') ||
+            normalized.includes('/node_modules/sonner/') ||
+            normalized.includes('/node_modules/zustand/')
+          ) {
+            return 'vendor-ui';
           }
           if (normalized.endsWith('/src/engine/voxelStacks.ts')) {
             return 'engine-voxels';

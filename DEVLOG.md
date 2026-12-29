@@ -13,6 +13,26 @@
 
 ## Pending (Not on `main` yet)
 
+### Doctor Doom hero skin & Doom Bolt weapon (v1.30.0)
+2026-12-28 15:15 · `main` · **Harley** · `[SQL]`
+
+- **Summary:**
+  - Added Doctor Doom (`dr_doom`) as a procedural HD-2D avatar skin with emerald cloak/hood, steel iron mask, gold clasps, steel gauntlets, and emerald sleeves in 1P/3P Duel and Golf.
+  - Added Doom Bolt (`doom_bolt`) emerald arcane projectile weapon with 2D/2.5D/3D visuals, 1P gauntlet blast animation, and procedural audio SFX.
+  - Updated Supabase `set_user_skin` RPC via migration so owners can assign Doctor Doom live.
+  - Updated patch notes to v1.30.0.
+- **Supabase SQL touched:** `supabase/schema.sql`, `supabase/migrations/20261228151500_dr_doom_skin.sql`
+
+### Golf 3D swing sync, free-walk alignment, and drivable 2-seater carts (v1.29.0)
+2026-12-28 11:19 · `main` · **Harley**
+
+- **Summary:**
+  - Added 3D multiplayer golf club models, live synced backswing animation and nameplate power bar, plus downswing swoosh, follow-through, and divot/swing SFX.
+  - Replaced locked address stance with always-on free walking so players walk up to their ball, align manually inside the strike ring, and swing freely (with optional R warp and distant ball beacon).
+  - Added procedural 2-seater drivable golf carts with driver and shotgun passenger seats, synced horn, call-cart button, water/tree collisions, and 1st/3rd-person cart cameras.
+  - Updated patch notes to v1.29.0.
+- **Supabase SQL touched:** None
+
 ### Add companion pet color tints, floor invite links, and chat message copy
 2026-12-28 09:46 · `aryan-dev` · **Aryan**
 

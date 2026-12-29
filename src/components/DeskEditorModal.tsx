@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import {
   DEFAULT_CHAIR_COLOR,
   DEFAULT_DESK_CUSTOMIZATION,
@@ -10,7 +11,7 @@ import {
   type MugStyle,
   type PlushieStyle,
 } from '../types/office';
-import { getChairSpritePair, getOfficeSpriteAtlas } from '../engine/officeSprites';
+import { IconClose, IconDesk } from './PixelIcons';
 import { RgbColorWheel } from './RgbColorWheel';
 
 interface DeskEditorModalProps {
@@ -35,175 +36,9 @@ const RUG_COLORS = [
   { id: '#7e22ce', label: 'Plum' },
 ];
 
-const PREVIEW_W = 112;
-const PREVIEW_H = 76;
-const PREVIEW_DESK_BASE_X = 24;
-const PREVIEW_DESK_BASE_Y = 18;
-const PREVIEW_DESK_ORIGIN_X = PREVIEW_DESK_BASE_X;
-const PREVIEW_DESK_ORIGIN_Y = PREVIEW_DESK_BASE_Y - 4;
-const PREVIEW_CHAIR_X = PREVIEW_DESK_BASE_X + 32 - 16;
-const PREVIEW_CHAIR_Y = 40;
-
-function drawPreviewGlow(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  radius: number,
-  color: string
-) {
-  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-  grad.addColorStop(0, color);
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
-}
-
-function renderDeskPreview(canvas: HTMLCanvasElement, cfg: DeskCustomization) {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  const atlas = getOfficeSpriteAtlas();
-  ctx.imageSmoothingEnabled = false;
-  ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
-
-  // Tiled office floor using the real atlas carpet tile
-  const floorTile = atlas.tiles.floor_carpet_blue;
-  if (floorTile) {
-    for (let y = 0; y < PREVIEW_H; y += 32) {
-      for (let x = 0; x < PREVIEW_W; x += 32) {
-        ctx.drawImage(floorTile as CanvasImageSource, x, y);
-      }
-    }
-  } else {
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
-  }
-  // Subtle dark tint so the preview integrates with the dark-glass modal tray
-  ctx.fillStyle = 'rgba(7, 11, 19, 0.22)';
-  ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
-
-  // Desk rug (matches renderer.ts getDeskRugRect for a down-facing 2x1 desk)
-  if (cfg.rugColor && cfg.rugColor !== 'none') {
-    ctx.save();
-    ctx.fillStyle = cfg.rugColor;
-    ctx.globalAlpha = 0.48;
-    ctx.fillRect(PREVIEW_DESK_BASE_X - 4, PREVIEW_DESK_BASE_Y - 4, 72, 58);
-    ctx.restore();
-  }
-
-  // Base desk furniture sprite
-  const deskSprite = atlas.furniture.desk_slot;
-  if (deskSprite) {
-    ctx.drawImage(
-      deskSprite as CanvasImageSource,
-      PREVIEW_DESK_ORIGIN_X,
-      PREVIEW_DESK_ORIGIN_Y
-    );
-  }
-
-  // Desk props (exact sprite keys & offsets from renderer.ts)
-  if (cfg.monitorStyle && cfg.monitorStyle !== 'none') {
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 18, PREVIEW_DESK_ORIGIN_Y + 13, 24, 6);
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 21, PREVIEW_DESK_ORIGIN_Y + 14, 14, 3);
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 37, PREVIEW_DESK_ORIGIN_Y + 14, 3, 3);
-
-    const monSpr = atlas.monitors[`${cfg.monitorStyle}_on`];
-    if (monSpr) {
-      ctx.drawImage(
-        monSpr as CanvasImageSource,
-        PREVIEW_DESK_ORIGIN_X + 8,
-        PREVIEW_DESK_ORIGIN_Y - 12
-      );
-    }
-  }
-
-  if (cfg.lampStyle !== 'none') {
-    const lampSpr = atlas.lamps[cfg.lampStyle];
-    if (lampSpr) {
-      ctx.drawImage(
-        lampSpr as CanvasImageSource,
-        PREVIEW_DESK_ORIGIN_X + 4,
-        PREVIEW_DESK_ORIGIN_Y + 2
-      );
-    }
-  }
-
-  if (cfg.plantStyle !== 'none') {
-    const plantSpr = atlas.deskPlants[cfg.plantStyle];
-    if (plantSpr) {
-      ctx.drawImage(
-        plantSpr as CanvasImageSource,
-        PREVIEW_DESK_ORIGIN_X + 51,
-        PREVIEW_DESK_ORIGIN_Y + 3
-      );
-    }
-  }
-
-  if (cfg.mugStyle !== 'none') {
-    const mugSpr = atlas.mugs[cfg.mugStyle];
-    if (mugSpr) {
-      ctx.drawImage(
-        mugSpr as CanvasImageSource,
-        PREVIEW_DESK_ORIGIN_X + 44,
-        PREVIEW_DESK_ORIGIN_Y + 11
-      );
-    }
-  }
-
-  if (cfg.plushieStyle !== 'none') {
-    const plushSpr = atlas.plushies[cfg.plushieStyle];
-    if (plushSpr) {
-      ctx.drawImage(
-        plushSpr as CanvasImageSource,
-        PREVIEW_DESK_ORIGIN_X + 5,
-        PREVIEW_DESK_ORIGIN_Y + 12
-      );
-    }
-  }
-
-  if (cfg.stickyText) {
-    ctx.fillStyle = cfg.stickyColor || '#fef08a';
-    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 50, PREVIEW_DESK_ORIGIN_Y + 14, 7, 6);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
-    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 51, PREVIEW_DESK_ORIGIN_Y + 16, 4, 1);
-    ctx.fillRect(PREVIEW_DESK_ORIGIN_X + 51, PREVIEW_DESK_ORIGIN_Y + 18, 3, 1);
-  }
-
-  // Paired chair facing up into the desk
-  const chairColor = cfg.chairColor || DEFAULT_CHAIR_COLOR;
-  const { seat, back } = getChairSpritePair(atlas, chairColor, 'up');
-  ctx.drawImage(seat as CanvasImageSource, PREVIEW_CHAIR_X, PREVIEW_CHAIR_Y);
-  ctx.drawImage(back as CanvasImageSource, PREVIEW_CHAIR_X, PREVIEW_CHAIR_Y);
-
-  // Subtle ambient glow from lit monitor & desk lamp
-  if (cfg.monitorStyle && cfg.monitorStyle !== 'none') {
-    const isBattlestation =
-      cfg.monitorStyle === 'triple' ||
-      cfg.monitorStyle === 'quad' ||
-      cfg.monitorStyle === 'quad_wing' ||
-      cfg.monitorStyle === 'hexa';
-    drawPreviewGlow(
-      ctx,
-      PREVIEW_DESK_BASE_X + 32,
-      PREVIEW_DESK_BASE_Y + 12,
-      isBattlestation ? 42 : 30,
-      isBattlestation ? 'rgba(56, 189, 248, 0.22)' : 'rgba(56, 189, 248, 0.14)'
-    );
-  }
-
-  if (cfg.lampStyle && cfg.lampStyle !== 'none') {
-    const lampGlow =
-      cfg.lampStyle === 'green'
-        ? 'rgba(74, 222, 128, 0.22)'
-        : cfg.lampStyle === 'neon'
-        ? 'rgba(244, 114, 182, 0.22)'
-        : 'rgba(251, 191, 36, 0.24)';
-    drawPreviewGlow(ctx, PREVIEW_DESK_BASE_X + 8, PREVIEW_DESK_BASE_Y + 4, 28, lampGlow);
-  }
-}
+const SELECT_CLS =
+  'w-full bg-black/30 border border-white/15 rounded-xl px-3 py-2 text-[13px] text-white focus:outline-none focus:border-[var(--hud-accent)] cursor-pointer';
+const OPT_CLS = 'bg-[#0d1422] text-slate-100';
 
 export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   deskId,
@@ -220,42 +55,10 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   const isClaimedByOther = Boolean(assignment && assignment.userId !== userId);
 
   const [cfg, setCfg] = useState<DeskCustomization>(
-    () => initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId)
+    initialCustomization ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId)
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const backdropPointerDownRef = useRef(false);
-  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const initialCustomizationRef = useRef(initialCustomization);
-  initialCustomizationRef.current = initialCustomization;
-  const lastResetKeyRef = useRef(`${deskId}:${userId}`);
-
-  useEffect(() => {
-    const nextKey = `${deskId}:${userId}`;
-    if (lastResetKeyRef.current === nextKey) return;
-    lastResetKeyRef.current = nextKey;
-    setCfg(initialCustomizationRef.current ?? DEFAULT_DESK_CUSTOMIZATION(deskId, userId));
-    setErr(null);
-  }, [deskId, userId]);
-
-  useEffect(() => {
-    if (!isOwner) return;
-    const canvas = previewCanvasRef.current;
-    if (!canvas) return;
-    renderDeskPreview(canvas, cfg);
-  }, [isOwner, cfg]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const handleClaim = async () => {
     setBusy(true);
@@ -287,7 +90,7 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
     setBusy(true);
     setErr(null);
     try {
-      await onSaveCustomization({ ...cfg, deskId, ownerId: userId });
+      await onSaveCustomization(cfg);
       onClose();
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : 'Failed to save desk zone');
@@ -297,338 +100,294 @@ export const DeskEditorModal: React.FC<DeskEditorModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="desk-editor-title"
-      onPointerDown={(e) => {
-        backdropPointerDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (backdropPointerDownRef.current && e.target === e.currentTarget) {
-          onClose();
-        }
-        backdropPointerDownRef.current = false;
-      }}
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
-    >
-      <div className="w-full max-w-lg bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden max-h-[calc(100vh-2rem)] flex flex-col">
-        <div className="shrink-0 px-5 py-3 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3">
-          <div>
-            <h2 id="desk-editor-title" className="font-pixel text-sm font-bold text-amber-300">
-              PERSONAL DESK ZONE — {deskLabel}
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              {isOwner
-                ? 'Claimed by you • Customize your setup'
-                : assignment
-                ? `Claimed by ${assignment.ownerName}`
-                : 'Open desk • Claim to make it yours'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Desk Editor"
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 shrink-0"
-          >
-            [ESC] CLOSE
-          </button>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-          {err && (
-            <div
-              role="alert"
-              className="bg-red-500/15 border border-red-500/40 text-red-200 text-xs px-3 py-2 rounded-lg"
-            >
-              {err}
-            </div>
-          )}
-
-          {!isOwner ? (
-            <div className="bg-[#070b13]/60 border border-white/10 rounded-lg p-4 text-center space-y-3">
-              {isClaimedByOther ? (
-                <p className="text-xs text-slate-300">
-                  This desk belongs to <strong className="text-amber-300">{assignment?.ownerName}</strong>.
-                  Pick any open desk to claim and decorate it!
-                </p>
-              ) : (
-                <>
-                  <p className="text-xs text-slate-300">
-                    Claiming this desk sets your nameplate and lets you add monitors, lamp, plant,
-                    mug, plushie, rug, and sticky note from this menu.
-                  </p>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleClaim}
-                    className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-pixel font-bold text-xs cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1220]"
-                  >
-                    {busy ? 'CLAIMING...' : 'CLAIM THIS DESK'}
-                  </button>
-                </>
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="bg-[#070b13]/80 border border-white/10 rounded-lg p-2 flex flex-col items-center gap-1">
-                <canvas
-                  ref={previewCanvasRef}
-                  width={PREVIEW_W}
-                  height={PREVIEW_H}
-                  role="img"
-                  aria-label={`Live preview of ${deskLabel} setup`}
-                  className="w-[224px] h-[152px] rounded border border-white/10"
-                  style={{ imageRendering: 'pixelated' }}
-                />
-                <span className="text-[10px] font-pixel text-slate-400">
-                  LIVE DESK PREVIEW
-                </span>
+    <Dialog.Root open onOpenChange={(next) => !next && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[3px]" />
+        <Dialog.Content
+          data-hud-modal="true"
+          className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(36rem,calc(100vw-2rem))] max-h-[90vh] hud-glass-strong rounded-3xl overflow-hidden flex flex-col focus:outline-none text-slate-100"
+        >
+          {/* Header */}
+          <div className="px-6 py-4 bg-white/[0.03] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-2xl bg-[var(--hud-accent-soft)] border border-[var(--hud-border-strong)] flex items-center justify-center text-[var(--hud-accent)] shrink-0">
+                <IconDesk className="w-4 h-4" />
               </div>
+              <div className="min-w-0">
+                <Dialog.Title className="font-pixel text-sm font-bold text-[var(--hud-accent)] truncate">
+                  DESK ZONE — {deskLabel}
+                </Dialog.Title>
+                <Dialog.Description className="text-xs text-slate-400 mt-0.5 truncate">
+                  {isOwner
+                    ? 'Claimed by you • Customize your workstation'
+                    : assignment
+                    ? `Claimed by ${assignment.ownerName}`
+                    : 'Open desk • Claim to make it yours'}
+                </Dialog.Description>
+              </div>
+            </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="Close desk editor"
+                className="hud-focus-ring w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer transition shrink-0"
+              >
+                <IconClose className="w-4 h-4" />
+              </button>
+            </Dialog.Close>
+          </div>
 
-              <form onSubmit={handleSave} className="space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="desk-monitor-style"
-                    className="block text-[10px] font-pixel text-slate-400 mb-1"
-                  >
-                    MONITOR SETUP
-                  </label>
-                  <select
-                    id="desk-monitor-style"
-                    value={cfg.monitorStyle}
-                    onChange={(e) =>
-                      setCfg({ ...cfg, monitorStyle: e.target.value as MonitorStyle })
-                    }
-                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
-                  >
-                    <option value="none">None (Clean Table)</option>
-                    <option value="single">Single Display</option>
-                    <option value="dual">Dual Monitors</option>
-                    <option value="ultrawide">Ultrawide Curved</option>
-                    <option value="triple">Triple Surround (3×)</option>
-                    <option value="quad">Quad Wall (2×2)</option>
-                    <option value="quad_wing">Quad Dev Rig (Vertical Wings)</option>
-                    <option value="hexa">6-Screen Command Center (3×2)</option>
-                    <option value="retro">Retro CRT Terminal</option>
-                  </select>
-                </div>
+          <div className="p-6 space-y-4 overflow-y-auto">
+            {err && (
+              <div className="bg-rose-500/15 border border-rose-400/40 text-rose-200 text-xs px-4 py-2.5 rounded-2xl">
+                {err}
+              </div>
+            )}
 
-                <div>
-                  <label
-                    htmlFor="desk-lamp-style"
-                    className="block text-[10px] font-pixel text-slate-400 mb-1"
-                  >
-                    DESK LAMP
-                  </label>
-                  <select
-                    id="desk-lamp-style"
-                    value={cfg.lampStyle}
-                    onChange={(e) => setCfg({ ...cfg, lampStyle: e.target.value as LampStyle })}
-                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
-                  >
-                    <option value="none">None</option>
-                    <option value="warm">Warm Studio Lamp</option>
-                    <option value="green">Banker Green Lamp</option>
-                    <option value="neon">Neon Pink Lamp</option>
-                  </select>
-                </div>
+            {!isOwner ? (
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-6 text-center space-y-4">
+                {isClaimedByOther ? (
+                  <p className="text-[13px] text-slate-300 leading-relaxed">
+                    This desk belongs to{' '}
+                    <strong className="text-[var(--hud-accent)]">{assignment?.ownerName}</strong>.
+                    Pick any open desk to claim and decorate it!
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-[13px] text-slate-300 leading-relaxed">
+                      Claiming this desk sets your nameplate and lets you add monitors, lamp, plant,
+                      mug, plushie, rug, and sticky note from this menu.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleClaim}
+                      className="hud-focus-ring rounded-full px-5 py-2.5 font-pixel font-bold text-[11px] cursor-pointer disabled:opacity-50 transition"
+                      style={{
+                        backgroundColor: 'var(--hud-accent)',
+                        color: 'var(--hud-accent-ink)',
+                      }}
+                    >
+                      {busy ? 'CLAIMING...' : 'CLAIM THIS DESK'}
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleSave} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-[10px] font-pixel text-slate-400 mb-1.5">
+                      MONITOR SETUP
+                    </label>
+                    <select
+                      value={cfg.monitorStyle}
+                      onChange={(e) =>
+                        setCfg({ ...cfg, monitorStyle: e.target.value as MonitorStyle })
+                      }
+                      className={SELECT_CLS}
+                    >
+                      <option value="none" className={OPT_CLS}>None (Clean Table)</option>
+                      <option value="single" className={OPT_CLS}>Single Display</option>
+                      <option value="dual" className={OPT_CLS}>Dual Monitors</option>
+                      <option value="ultrawide" className={OPT_CLS}>Ultrawide Curved</option>
+                      <option value="triple" className={OPT_CLS}>Triple Surround (3×)</option>
+                      <option value="quad" className={OPT_CLS}>Quad Wall (2×2)</option>
+                      <option value="quad_wing" className={OPT_CLS}>Quad Dev Rig (Vertical Wings)</option>
+                      <option value="hexa" className={OPT_CLS}>6-Screen Command Center (3×2)</option>
+                      <option value="retro" className={OPT_CLS}>Retro CRT Terminal</option>
+                    </select>
+                  </div>
 
-                <div>
-                  <label
-                    htmlFor="desk-plant-style"
-                    className="block text-[10px] font-pixel text-slate-400 mb-1"
-                  >
-                    DESK PLANT
-                  </label>
-                  <select
-                    id="desk-plant-style"
-                    value={cfg.plantStyle}
-                    onChange={(e) =>
-                      setCfg({ ...cfg, plantStyle: e.target.value as DeskPlantStyle })
-                    }
-                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
-                  >
-                    <option value="none">None</option>
-                    <option value="succulent">Succulent</option>
-                    <option value="bonsai">Mini Bonsai</option>
-                    <option value="cactus">Cactus</option>
-                  </select>
-                </div>
+                  <div>
+                    <label className="block text-[10px] font-pixel text-slate-400 mb-1.5">
+                      DESK LAMP
+                    </label>
+                    <select
+                      value={cfg.lampStyle}
+                      onChange={(e) => setCfg({ ...cfg, lampStyle: e.target.value as LampStyle })}
+                      className={SELECT_CLS}
+                    >
+                      <option value="none" className={OPT_CLS}>None</option>
+                      <option value="warm" className={OPT_CLS}>Warm Studio Lamp</option>
+                      <option value="green" className={OPT_CLS}>Banker Green Lamp</option>
+                      <option value="neon" className={OPT_CLS}>Neon Pink Lamp</option>
+                    </select>
+                  </div>
 
-                <div>
-                  <label
-                    htmlFor="desk-mug-style"
-                    className="block text-[10px] font-pixel text-slate-400 mb-1"
-                  >
-                    MUG
-                  </label>
-                  <select
-                    id="desk-mug-style"
-                    value={cfg.mugStyle}
-                    onChange={(e) => setCfg({ ...cfg, mugStyle: e.target.value as MugStyle })}
-                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
-                  >
-                    <option value="none">None</option>
-                    <option value="coffee">Coffee Mug</option>
-                    <option value="tea">Tea Cup</option>
-                    <option value="matcha">Matcha Cup</option>
-                  </select>
-                </div>
+                  <div>
+                    <label className="block text-[10px] font-pixel text-slate-400 mb-1.5">
+                      DESK PLANT
+                    </label>
+                    <select
+                      value={cfg.plantStyle}
+                      onChange={(e) =>
+                        setCfg({ ...cfg, plantStyle: e.target.value as DeskPlantStyle })
+                      }
+                      className={SELECT_CLS}
+                    >
+                      <option value="none" className={OPT_CLS}>None</option>
+                      <option value="succulent" className={OPT_CLS}>Succulent</option>
+                      <option value="bonsai" className={OPT_CLS}>Mini Bonsai</option>
+                      <option value="cactus" className={OPT_CLS}>Cactus</option>
+                    </select>
+                  </div>
 
-                <div>
-                  <label
-                    htmlFor="desk-plushie-style"
-                    className="block text-[10px] font-pixel text-slate-400 mb-1"
-                  >
-                    DESK PLUSHIE
-                  </label>
-                  <select
-                    id="desk-plushie-style"
-                    value={cfg.plushieStyle}
-                    onChange={(e) =>
-                      setCfg({ ...cfg, plushieStyle: e.target.value as PlushieStyle })
-                    }
-                    className="w-full bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
-                  >
-                    <option value="none">None</option>
-                    <option value="duck">Rubber Duck</option>
-                    <option value="cat">Pixel Cat</option>
-                    <option value="sprout">Sprout Buddy</option>
-                  </select>
-                </div>
+                  <div>
+                    <label className="block text-[10px] font-pixel text-slate-400 mb-1.5">
+                      MUG
+                    </label>
+                    <select
+                      value={cfg.mugStyle}
+                      onChange={(e) => setCfg({ ...cfg, mugStyle: e.target.value as MugStyle })}
+                      className={SELECT_CLS}
+                    >
+                      <option value="none" className={OPT_CLS}>None</option>
+                      <option value="coffee" className={OPT_CLS}>Coffee Mug</option>
+                      <option value="tea" className={OPT_CLS}>Tea Cup</option>
+                      <option value="matcha" className={OPT_CLS}>Matcha Cup</option>
+                    </select>
+                  </div>
 
-                <div>
-                  <label
-                    htmlFor="desk-sticky-note"
-                    className="block text-[10px] font-pixel text-slate-400 mb-1"
-                  >
-                    STICKY NOTE
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="desk-sticky-note"
-                      type="text"
-                      maxLength={28}
-                      value={cfg.stickyText}
-                      onChange={(e) => setCfg({ ...cfg, stickyText: e.target.value })}
-                      placeholder="e.g. Ship v1!"
-                      className="flex-1 min-w-0 bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
-                    />
-                    <RgbColorWheel
-                      size="sm"
-                      label="Sticky Note"
-                      value={cfg.stickyColor}
-                      onChange={(c) => setCfg({ ...cfg, stickyColor: c })}
-                    />
+                  <div>
+                    <label className="block text-[10px] font-pixel text-slate-400 mb-1.5">
+                      DESK PLUSHIE
+                    </label>
+                    <select
+                      value={cfg.plushieStyle}
+                      onChange={(e) =>
+                        setCfg({ ...cfg, plushieStyle: e.target.value as PlushieStyle })
+                      }
+                      className={SELECT_CLS}
+                    >
+                      <option value="none" className={OPT_CLS}>None</option>
+                      <option value="duck" className={OPT_CLS}>Rubber Duck</option>
+                      <option value="cat" className={OPT_CLS}>Pixel Cat</option>
+                      <option value="sprout" className={OPT_CLS}>Sprout Buddy</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-pixel text-slate-400 mb-1.5">
+                      STICKY NOTE
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={28}
+                        value={cfg.stickyText}
+                        onChange={(e) => setCfg({ ...cfg, stickyText: e.target.value })}
+                        placeholder="e.g. Ship v1!"
+                        className="flex-1 bg-black/30 border border-white/15 rounded-xl px-3 py-2 text-[13px] text-white placeholder-slate-400 focus:outline-none focus:border-[var(--hud-accent)]"
+                      />
+                      <RgbColorWheel
+                        size="sm"
+                        label="Sticky Note"
+                        value={cfg.stickyColor}
+                        onChange={(c) => setCfg({ ...cfg, stickyColor: c })}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div>
-                  <span className="block text-[10px] font-pixel text-slate-400 mb-1">
-                    CHAIR COLOR
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {CHAIR_COLORS.map((c) => {
-                      const active = cfg.chairColor === c;
-                      return (
+                <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <span className="block text-[10px] font-pixel text-slate-400 mb-1.5">
+                      CHAIR COLOR
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {CHAIR_COLORS.map((c) => (
                         <button
                           key={c}
                           type="button"
-                          aria-label={`Chair color ${c}`}
-                          aria-pressed={active}
-                          title={c}
                           onClick={() => setCfg({ ...cfg, chairColor: c })}
-                          className={`w-6 h-6 rounded border-2 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b1220] ${
-                            active ? 'border-white scale-110' : 'border-white/20 hover:border-white/50'
+                          className={`w-6 h-6 rounded-full border-2 cursor-pointer transition ${
+                            cfg.chairColor === c
+                              ? 'border-white scale-110 shadow'
+                              : 'border-white/20 hover:scale-105'
                           }`}
                           style={{ backgroundColor: c }}
+                          aria-label={`Chair color ${c}`}
                         />
-                      );
-                    })}
-                    <RgbColorWheel
-                      size="md"
-                      label="Chair Color"
-                      value={cfg.chairColor}
-                      isCustomActive={!CHAIR_COLORS.includes(cfg.chairColor)}
-                      onChange={(c) => setCfg({ ...cfg, chairColor: c })}
-                    />
+                      ))}
+                      <RgbColorWheel
+                        size="md"
+                        label="Chair Color"
+                        value={cfg.chairColor}
+                        isCustomActive={!CHAIR_COLORS.includes(cfg.chairColor)}
+                        onChange={(c) => setCfg({ ...cfg, chairColor: c })}
+                      />
+                    </div>
                   </div>
-                </div>
 
-                <div>
-                  <span className="block text-[10px] font-pixel text-slate-400 mb-1">
-                    DESK RUG
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1">
-                    {RUG_COLORS.map((r) => {
-                      const active = cfg.rugColor === r.id;
-                      return (
+                  <div>
+                    <span className="block text-[10px] font-pixel text-slate-400 mb-1.5">
+                      DESK RUG
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {RUG_COLORS.map((r) => (
                         <button
                           key={r.id}
                           type="button"
-                          aria-label={`Desk rug ${r.label}`}
-                          aria-pressed={active}
                           onClick={() => setCfg({ ...cfg, rugColor: r.id })}
-                          className={`px-2 py-1 rounded-md text-[10px] border cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
-                            active
-                              ? 'border-sky-400 bg-sky-500/20 text-sky-100'
-                              : 'border-white/10 bg-[#070b13]/80 text-slate-300 hover:border-white/30'
+                          className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer transition ${
+                            cfg.rugColor === r.id
+                              ? 'border-[var(--hud-accent)] bg-[var(--hud-accent-soft)] text-white'
+                              : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.09]'
                           }`}
                         >
                           {r.label}
                         </button>
-                      );
-                    })}
-                    <RgbColorWheel
-                      size="sm"
-                      label="Desk Rug"
-                      value={cfg.rugColor === 'none' ? '#3b82f6' : cfg.rugColor}
-                      isCustomActive={
-                        cfg.rugColor !== 'none' &&
-                        !RUG_COLORS.some((r) => r.id === cfg.rugColor)
-                      }
-                      onChange={(c) => setCfg({ ...cfg, rugColor: c })}
-                    />
+                      ))}
+                      <RgbColorWheel
+                        size="sm"
+                        label="Desk Rug"
+                        value={cfg.rugColor === 'none' ? '#3b82f6' : cfg.rugColor}
+                        isCustomActive={
+                          cfg.rugColor !== 'none' &&
+                          !RUG_COLORS.some((r) => r.id === cfg.rugColor)
+                        }
+                        onChange={(c) => setCfg({ ...cfg, rugColor: c })}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-white/10">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleUnclaim}
-                  className="px-3 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 border border-red-500/40 text-red-300 text-xs font-pixel cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
-                >
-                  RELEASE DESK
-                </button>
-                <div className="flex gap-2">
+                <div className="flex items-center justify-between pt-4 border-t border-white/10">
                   <button
                     type="button"
-                    onClick={onClose}
-                    className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-pixel text-slate-200 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
-                  >
-                    CANCEL
-                  </button>
-                  <button
-                    type="submit"
                     disabled={busy}
-                    className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-pixel font-bold cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1220]"
+                    onClick={handleUnclaim}
+                    className="hud-focus-ring rounded-full px-4 py-2 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-[11px] font-pixel cursor-pointer disabled:opacity-50 transition"
                   >
-                    {busy ? 'SAVING...' : 'SAVE DESK'}
+                    RELEASE DESK
                   </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="hud-focus-ring rounded-full px-4 py-2 bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[11px] font-pixel text-slate-200 cursor-pointer transition"
+                    >
+                      CANCEL
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="hud-focus-ring rounded-full px-5 py-2.5 text-[11px] font-pixel font-bold cursor-pointer disabled:opacity-50 transition"
+                      style={{
+                        backgroundColor: 'var(--hud-accent)',
+                        color: 'var(--hud-accent-ink)',
+                      }}
+                    >
+                      {busy ? 'SAVING...' : 'SAVE DESK'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </form>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+              </form>
+            )}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };

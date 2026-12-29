@@ -12,9 +12,221 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.20.0';
+export const CURRENT_VERSION = 'v1.30.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.30.0',
+    date: '2026-12-28',
+    title: 'Doctor Doom Hero Skin & Mystic Doom Bolt',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added Doctor Doom as an owner-assigned HD-2D hero skin featuring his emerald Latverian cloak and hood, sculpted steel iron mask with glowing green eyes, gold clasps, and steel gauntlets across 2D, 2.5D, Duel, and Golf.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Equipped Doctor Doom with the signature Doom Bolt mystic projectile (21 damage, emerald energy orb with rotating arcane ring in 2D/2.5D/3D, 1st-person gauntlet blast animation, and crackling arcane SFX).',
+      },
+    ],
+  },
+  {
+    version: 'v1.29.0',
+    date: '2026-12-28',
+    title: 'Golf Swing Sync, Free-Walk Alignment & Drivable Golf Carts',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Friends now see your full 3D golf club, live backswing coil, and an overhead backswing power meter as you charge, followed by a swoosh downswing, follow-through, divot burst, and swing audio.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Removed forced stance lock — freely walk around your ball (WASD), align yourself with the mouse inside the glowing strike ring, and hold LMB/Enter to swing (R warps to ball anytime, tall locator beam marks distant balls).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added procedural 2-seater drivable golf carts by every tee box: press G to drive or ride shotgun with a friend, Shift to boost, Space to handbrake drift, F to honk, H to call an empty cart, and V to toggle 1st-person wheel / 3rd-person chase cam.',
+      },
+    ],
+  },
+  {
+    version: 'v1.28.0',
+    date: '2026-12-28',
+    title: 'Golf Free-Roam Course Inspection & Crouch',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Press W, S, F, or click WALK (F) before any shot to freely walk around the course, sprint with Shift, jump with Space, and crouch low with C or Ctrl to read greens and slopes.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Your 3D aim arc and landing ring stay locked in place while inspecting, with a live blue directional chevron on the minimap, underfoot lie readout, relaxed walking club carry pose, and smooth return glide (F / R / BACK TO BALL).',
+      },
+      {
+        tag: 'FIX',
+        text: 'Fixed left/right strafing direction in golf walk mode and enabled smooth crouching both while inspecting and directly at address.',
+      },
+    ],
+  },
+  {
+    version: 'v1.27.1',
+    date: '2026-12-28',
+    title: 'Faster Multi-Browser Load & Realtime Stability',
+    changes: [
+      {
+        tag: 'IMPROVED',
+        text: 'Office map now renders immediately after core layout and desk data load (~150 ms) while Realtime presence and whiteboard/leaderboard history hydrate in the background instead of blocking up to 6 seconds.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Reused the existing Supabase client on sign-in to prevent duplicate auth lock contention and redundant session restores when switching accounts or opening multiple browsers.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Added presence track coalescing and in-flight guards (5 s minimum interval) to eliminate ClientPresenceRateLimitReached errors.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Code-split React, Supabase, Framer Motion, and UI vendor libraries into separate cacheable chunks for faster cold browser loads.',
+      },
+    ],
+  },
+  {
+    version: 'v1.27.0',
+    date: '2026-12-28',
+    title: 'Championship 3D Golf Overhaul',
+    changes: [
+      {
+        tag: 'FIX',
+        text: 'Fixed the golf camera chasing the ball after every shot — you now stay at your standing stance watching the ball fly with a 3D flight tracer before smoothly moving to the new lie (press V to toggle Follow Cam).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added a full 7-club golf bag (Driver, 3-Wood, 5-Iron, 7-Iron, Pitching Wedge, Sand Wedge, Putter) with true 3D lofted ball flight, wind drift, auto-recommendations, matching 1st-person club viewmodels, and an overhead hole minimap.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Replaced the mini-golf setup with a 9-hole Championship Parkland Course featuring real Par 3/4/5 holes, striped fairways, contoured greens, sculpted sand bunkers, ponds/creeks, and tree-lined corridors.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Upgraded 3D visuals (gradient sky dome, drifting rounded clouds, dynamic sun shadows, realistic turf/sand/water textures, layered oak & pine trees, 3D landing arc preview) and removed all random power-ups / chaos crates.',
+      },
+    ],
+  },
+  {
+    version: 'v1.26.0',
+    date: '2026-12-28',
+    title: 'Playable Pikachu Avatar Skin',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Converted Pikachu into a full playable avatar skin with directional idle, walking, sitting, dancing, waving, and matching 1st-person duel paws in Avatar Studio & Roles.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Removed Pikachu (spark_pet) as a standalone map furniture object from the catalog and existing office layouts.',
+      },
+    ],
+  },
+  {
+    version: 'v1.25.1',
+    date: '2026-12-28',
+    title: 'Removed Hardcoded Wall Clock Overlay',
+    changes: [
+      {
+        tag: 'FIX',
+        text: 'Removed the hardcoded analog wall clock overlay so edited walls and empty areas no longer show a floating non-deletable clock.',
+      },
+    ],
+  },
+  {
+    version: 'v1.25.0',
+    date: '2026-12-28',
+    title: 'Empty Tile Eraser & Left Wing Removal',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added the Empty (Nothing) tile under Tiles → Cutout so you can unplace any 2F or 1F tile into true empty space (no floor, foundation slab, ceiling rim, or balcony railing).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added a 1-click undoable Remove Left Old Office option in Map Editor Studio settings to cleanly trim the left wing from both floors.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Pressing Ctrl+S in Map Editor Studio now saves your edited map directly without re-attaching the old left office.',
+      },
+    ],
+  },
+  {
+    version: 'v1.24.0',
+    date: '2026-12-28',
+    title: 'Krusty Kash Currency, Economy Config & Custom Signboards',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added the ultra-rare Krusty Kash currency with custom banknote icon, persistent Supabase & Demo balances, HUD counter pill, Team/Roles badges, and automatic idempotent duel victory rewards.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added the live-synced Krusty Kash Config page for Admins/Owners to configure earning ways, base rewards, enable/pause toggles, per-source multipliers, global multipliers (up to 10×), and event labels anytime.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added customizable 2D & 2.5D Signboards (2F & 1F) with live preview and controls for board width/height, stand height, border width & radius, 5 styles (Modern, Neon, Wood, Marquee, Minimal), 6 fonts, font size, text styles, and RGB colors.',
+      },
+    ],
+  },
+  {
+    version: 'v1.23.0',
+    date: '2026-12-28',
+    title: '1st-Person Office Duels, Headshots, Office Attacks & Camera Fixes',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Rebuilt 1v1 Duels into a 1st-person 3D office arena with exact pixel-art opponent sprites, matching pixel-art 1st-person hands/weapons, crouch (C/Ctrl), visible 3D swinging opponent lightsabers, and a true 3D headshot hitbox (1.75× damage + gold HEADSHOT hitmarker & SFX).',
+      },
+      {
+        tag: 'NEW',
+        text: 'Enabled synced visual-only weapon attack animations and SFX in the main office (Space, F, or quick Right-Click) with zero damage.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Resolved duel desync, duplicate lightsaber rendering, disconnect auto-wins, and invite timeouts; tightened zoom-out limits and centered 2.5D camera auto-follow across all rotation angles and floor elevations.',
+      },
+    ],
+  },
+  {
+    version: 'v1.22.0',
+    date: '2026-12-28',
+    title: 'Open-Atrium 2F/1F Mezzanine & Redesigned Map Studio',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added a 1st Floor open-atrium below the 2nd Floor mezzanine with stepped staircases, glass/wood balcony railings, and smooth ceiling cutaway when walking downstairs.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Redesigned Map Editor Studio with a full-bleed canvas, floating glass toolbars, live search, category filters, and full 2F + 1F editing with a dashed cyan 2F skylight guide on 1F.',
+      },
+    ],
+  },
+  {
+    version: 'v1.21.0',
+    date: '2026-12-28',
+    title: 'Spatial Glass HUD, Meme Soundboard & Global Clock',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Redesigned the HUD with larger rounded-rectangle Spatial Glass panels, surfaced high-value controls outside, Command Palette (⌘K), Zen mode (H), creative emotes, and a live 8-sound Meme Soundboard.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added a synced 30-minute global Day/Evening/Night lighting cycle alongside real local wall-clock time and a live next-phase countdown.',
+      },
+    ],
+  },
   {
     version: 'v1.20.0',
     date: '2026-12-24',

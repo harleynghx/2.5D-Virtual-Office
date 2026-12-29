@@ -6,7 +6,18 @@ import type {
   UserStatus,
 } from '../types/avatar';
 import type { UserRole } from '../types/backend';
-import { TILE_SIZE, type FurnitureItem, type OfficeLayout } from '../types/office';
+import {
+  TILE_SIZE,
+  type FloorLevel,
+  type FurnitureItem,
+  type OfficeLayout,
+} from '../types/office';
+import {
+  findStairAtWorld,
+  getFloorElevation,
+  getFloorFurniture,
+  getStairProgress,
+} from './lowerFloor';
 import type {
   PresenceState,
   VelocityPayload,
@@ -31,6 +42,8 @@ export interface SimPlayer {
   heldItem: HeldItem;
   x: number; // world px (center of foot anchor)
   y: number; // world px (foot anchor)
+  z: number; // world px elevation (0 = 1F, elevationPx = 2F)
+  floor: FloorLevel; // 0 = 1st floor downstairs, 1 = 2nd floor mezzanine
   vx: number;
   vy: number;
   dir: Direction;
@@ -46,6 +59,9 @@ export interface SimPlayer {
   lastVelAt: number;
   speechText: string | null;
   speechExpiresAt: number;
+  sfxText?: string | null;
+  sfxColor?: string;
+  sfxExpiresAt?: number;
   hp: number;
   maxHp: number;
   displayHp: number;
@@ -71,6 +87,7 @@ export interface Particle {
   maxLife: number;
   kind: 'confetti' | 'steam' | 'note' | 'spark' | 'heal' | 'web';
   label?: string;
+  z?: number;
 }
 
 export const PLAYER_SPEED = 128; // px / sec (4 tiles/sec)
@@ -82,65 +99,23 @@ export function tileCenterPx(tx: number, ty: number): { x: number; y: number } {
   };
 }
 
-const furnitureByIdCache = new WeakMap<OfficeLayout, Map<string, FurnitureItem>>();
-
-export function getFurnitureByIdMap(layout: OfficeLayout): Map<string, FurnitureItem> {
-  let map = furnitureByIdCache.get(layout);
-  if (!map) {
-    map = new Map<string, FurnitureItem>();
-    for (const item of layout.furniture) {
-      map.set(item.id, item);
-    }
-    furnitureByIdCache.set(layout, map);
-  }
-  return map;
-}
-
 /**
  * Exact anchor for rendering a chair and a player seated in it.
- * Desk-paired chairs center on their paired desk and tuck slightly toward it
- * when adjacent on the desk's facing side.
+ * Desk-paired chairs center dead-on their 2-tile desk and tuck slightly north.
  */
 export function getChairSeatAnchor(
   chair: FurnitureItem,
-  layout: OfficeLayout
+  layout: OfficeLayout,
+  floor: FloorLevel = 1
 ): { x: number; y: number } {
-  const pairedDeskId = chair.meta?.pairedDeskId;
-  if (pairedDeskId) {
-    const desk = getFurnitureByIdMap(layout).get(pairedDeskId);
+  if (chair.meta?.pairedDeskId) {
+    const furniture = getFloorFurniture(layout, floor);
+    const desk = furniture.find((f) => f.id === chair.meta?.pairedDeskId);
     if (desk) {
-      const ccx = chair.x + chair.w / 2;
-      const ccy = chair.y + chair.h / 2;
-      const nearX = Math.max(desk.x, Math.min(ccx, desk.x + desk.w));
-      const nearY = Math.max(desk.y, Math.min(ccy, desk.y + desk.h));
-      const distToDesk = Math.hypot(ccx - nearX, ccy - nearY);
-      if (distToDesk <= 1.6) {
-        const dir = desk.dir ?? 'down';
-        if (dir === 'down' && ccy >= desk.y + desk.h - 0.1) {
-          return {
-            x: (desk.x + desk.w / 2) * TILE_SIZE,
-            y: (chair.y + 0.44) * TILE_SIZE,
-          };
-        }
-        if (dir === 'up' && ccy <= desk.y + 0.1) {
-          return {
-            x: (desk.x + desk.w / 2) * TILE_SIZE,
-            y: (chair.y + 0.56) * TILE_SIZE,
-          };
-        }
-        if (dir === 'left' && ccx <= desk.x + 0.1) {
-          return {
-            x: (chair.x + 0.56) * TILE_SIZE,
-            y: (desk.y + desk.h / 2) * TILE_SIZE,
-          };
-        }
-        if (dir === 'right' && ccx >= desk.x + desk.w - 0.1) {
-          return {
-            x: (chair.x + 0.44) * TILE_SIZE,
-            y: (desk.y + desk.h / 2) * TILE_SIZE,
-          };
-        }
-      }
+      return {
+        x: (desk.x + desk.w / 2) * TILE_SIZE,
+        y: chair.y * TILE_SIZE + TILE_SIZE * 0.44,
+      };
     }
   }
   return {
@@ -168,6 +143,8 @@ export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
     heldItem: p.heldItem,
     x: p.x,
     y: p.y,
+    z: 0,
+    floor: p.floor === 0 ? 0 : 1,
     vx: 0,
     vy: 0,
     dir: p.dir,
@@ -183,6 +160,9 @@ export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
     lastVelAt: 0,
     speechText: null,
     speechExpiresAt: 0,
+    sfxText: null,
+    sfxColor: '#f5c84c',
+    sfxExpiresAt: 0,
     hp: p.hp ?? 100,
     maxHp: p.maxHp ?? 100,
     displayHp: p.hp ?? 100,
@@ -199,7 +179,29 @@ export function createSimPlayerFromPresence(p: PresenceState): SimPlayer {
   };
 }
 
-export function canOccupyPoint(layout: OfficeLayout, px: number, py: number): boolean {
+export function syncPlayerStairElevation(player: SimPlayer, layout: OfficeLayout): void {
+  if (!layout.lowerFloor) {
+    player.floor = 1;
+    player.z = 0;
+    return;
+  }
+  const elev = layout.lowerFloor.elevationPx;
+  const stair = findStairAtWorld(layout, player.x, player.y);
+  if (stair) {
+    const t = getStairProgress(stair, player.x, player.y);
+    player.z = t * elev;
+    player.floor = t >= 0.5 ? 1 : 0;
+  } else {
+    player.z = getFloorElevation(layout, player.floor);
+  }
+}
+
+export function canOccupyPoint(
+  layout: OfficeLayout,
+  px: number,
+  py: number,
+  floor: FloorLevel = 1
+): boolean {
   const halfW = 7;
   const footTop = -6;
   const footBottom = 2;
@@ -213,16 +215,14 @@ export function canOccupyPoint(layout: OfficeLayout, px: number, py: number): bo
     const tx = Math.floor(cx / TILE_SIZE);
     const ty = Math.floor(cy / TILE_SIZE);
     if (
-      isBaseTileBlocking(layout, tx, ty) ||
-      isWorldPointBlockedByFurniture(layout, cx, cy, { allowChairTiles: true })
+      isBaseTileBlocking(layout, tx, ty, floor) ||
+      isWorldPointBlockedByFurniture(layout, cx, cy, { allowChairTiles: true, floor })
     ) {
       return false;
     }
   }
   return true;
 }
-
-const pathStuckTime = new WeakMap<SimPlayer, number>();
 
 export function stepLocalPlayer(
   player: SimPlayer,
@@ -250,7 +250,6 @@ export function stepLocalPlayer(
     player.vy = 0;
     player.path = [];
     player.isMoving = false;
-    pathStuckTime.delete(player);
     player.knockbackVx = 0;
     player.knockbackVy = 0;
     if (player.speechText && now >= player.speechExpiresAt) {
@@ -267,12 +266,10 @@ export function stepLocalPlayer(
   const moveSpeed = now < player.slowedUntil ? PLAYER_SPEED * 0.55 : PLAYER_SPEED;
   let vx = inputVx;
   let vy = inputVy;
-  let followingPathStep = false;
 
   // Keyboard overrides click-to-walk path
   if (vx !== 0 || vy !== 0) {
     player.path = [];
-    pathStuckTime.delete(player);
     if (player.sittingChairId) {
       player.sittingChairId = null;
       stoodUp = true;
@@ -303,8 +300,8 @@ export function stepLocalPlayer(
     if (dist <= stepDist) {
       player.x = dest.x;
       player.y = dest.y;
+      if (next.floor !== undefined) player.floor = next.floor;
       player.path.shift();
-      pathStuckTime.delete(player);
       if (player.path.length === 0) {
         arrivedTile = next;
       }
@@ -313,16 +310,13 @@ export function stepLocalPlayer(
     } else {
       vx = (dx / dist) * moveSpeed;
       vy = (dy / dist) * moveSpeed;
-      followingPathStep = true;
     }
-  } else {
-    pathStuckTime.delete(player);
   }
 
   player.vx = vx;
   player.vy = vy;
 
-  let isMoving = vx !== 0 || vy !== 0 || player.path.length > 0;
+  const isMoving = vx !== 0 || vy !== 0 || player.path.length > 0;
   player.isMoving = isMoving;
 
   if (vx !== 0 || vy !== 0) {
@@ -332,48 +326,24 @@ export function stepLocalPlayer(
       player.dir = vy < 0 ? 'up' : 'down';
     }
 
-    const prevX = player.x;
-    const prevY = player.y;
     const nextX = player.x + vx * dt;
-    if (canOccupyPoint(layout, nextX, player.y)) {
+    if (canOccupyPoint(layout, nextX, player.y, player.floor)) {
       player.x = nextX;
     }
     const nextY = player.y + vy * dt;
-    if (canOccupyPoint(layout, player.x, nextY)) {
+    if (canOccupyPoint(layout, player.x, nextY, player.floor)) {
       player.y = nextY;
     }
-
-    if (followingPathStep) {
-      const movedDist = Math.hypot(player.x - prevX, player.y - prevY);
-      if (movedDist < 0.01) {
-        const stuckSec = (pathStuckTime.get(player) ?? 0) + dt;
-        if (stuckSec >= 0.25) {
-          pathStuckTime.delete(player);
-          player.path = [];
-          player.vx = 0;
-          player.vy = 0;
-          isMoving = false;
-          player.isMoving = false;
-        } else {
-          pathStuckTime.set(player, stuckSec);
-        }
-      } else {
-        pathStuckTime.delete(player);
-      }
-    }
-
-    if (isMoving) {
-      player.walkAnimTime += dt;
-    }
+    player.walkAnimTime += dt;
   }
 
   if (Math.abs(player.knockbackVx) > 0.5 || Math.abs(player.knockbackVy) > 0.5) {
     const kbx = player.x + player.knockbackVx * dt;
-    if (canOccupyPoint(layout, kbx, player.y)) {
+    if (canOccupyPoint(layout, kbx, player.y, player.floor)) {
       player.x = kbx;
     }
     const kby = player.y + player.knockbackVy * dt;
-    if (canOccupyPoint(layout, player.x, kby)) {
+    if (canOccupyPoint(layout, player.x, kby, player.floor)) {
       player.y = kby;
     }
     const damp = Math.exp(-12 * dt);
@@ -383,6 +353,8 @@ export function stepLocalPlayer(
     player.knockbackVx = 0;
     player.knockbackVy = 0;
   }
+
+  syncPlayerStairElevation(player, layout);
 
   if (player.speechText && now >= player.speechExpiresAt) {
     player.speechText = null;
@@ -407,7 +379,18 @@ export function applyRemoteWalkTarget(
     remote.activeEmote = null;
   }
   const start = pxToTile(payload.fromX, payload.fromY);
-  remote.path = findPath(layout, start.tx, start.ty, payload.toTileX, payload.toTileY);
+  const startFloor: FloorLevel = payload.floor ?? remote.floor;
+  const targetFloor: FloorLevel = payload.toFloor ?? startFloor;
+  remote.floor = startFloor;
+  remote.path = findPath(
+    layout,
+    start.tx,
+    start.ty,
+    payload.toTileX,
+    payload.toTileY,
+    startFloor,
+    targetFloor
+  );
 }
 
 export function applyRemoteVelocity(
@@ -421,6 +404,9 @@ export function applyRemoteVelocity(
   remote.vx = payload.vx;
   remote.vy = payload.vy;
   remote.dir = payload.dir;
+  if (payload.floor === 0 || payload.floor === 1) {
+    remote.floor = payload.floor;
+  }
   remote.sittingChairId = payload.sittingChairId;
   remote.targetX = payload.x;
   remote.targetY = payload.y;
@@ -521,20 +507,14 @@ export function stepRemotePlayer(
   }
   if (movingByVel) {
     const nx = remote.x + remote.vx * dt;
-    if (canOccupyPoint(layout, nx, remote.y)) remote.x = nx;
+    if (canOccupyPoint(layout, nx, remote.y, remote.floor)) remote.x = nx;
     const ny = remote.y + remote.vy * dt;
-    if (canOccupyPoint(layout, remote.x, ny)) remote.y = ny;
+    if (canOccupyPoint(layout, remote.x, ny, remote.floor)) remote.y = ny;
     remote.walkAnimTime += dt;
   }
 
   // Smooth exponential correction toward 2Hz heartbeat position
   if (remote.targetX !== null && remote.targetY !== null) {
-    if (movingByVel) {
-      const tnx = remote.targetX + remote.vx * dt;
-      if (canOccupyPoint(layout, tnx, remote.targetY)) remote.targetX = tnx;
-      const tny = remote.targetY + remote.vy * dt;
-      if (canOccupyPoint(layout, remote.targetX, tny)) remote.targetY = tny;
-    }
     const dx = remote.targetX - remote.x;
     const dy = remote.targetY - remote.y;
     const dist = Math.hypot(dx, dy);
@@ -545,10 +525,8 @@ export function stepRemotePlayer(
       remote.targetY = null;
     } else if (dist > 1) {
       const alpha = 1 - Math.exp(-10 * dt);
-      const cx = remote.x + dx * alpha;
-      const cy = remote.y + dy * alpha;
-      if (canOccupyPoint(layout, cx, remote.y)) remote.x = cx;
-      if (canOccupyPoint(layout, remote.x, cy)) remote.y = cy;
+      remote.x += dx * alpha;
+      remote.y += dy * alpha;
     } else {
       remote.x = remote.targetX;
       remote.y = remote.targetY;
@@ -557,47 +535,40 @@ export function stepRemotePlayer(
     }
   }
 
+  syncPlayerStairElevation(remote, layout);
   remote.isMoving = movingByVel;
 }
-
-const INTERACTIVE_FURNITURE_TYPES: ReadonlySet<FurnitureItem['type']> = new Set([
-  'chair',
-  'desk_slot',
-  'coffee_machine',
-  'vending_machine',
-  'water_cooler',
-  'whiteboard',
-  'jukebox',
-  'ping_pong',
-  'dartboard',
-  'sofa',
-  'atrium_tree',
-  'floor_lamp',
-  'elevator',
-  'stairs_up',
-  'stairs_down',
-  'arcade_cabinet',
-  'treadmill',
-  'bench_press',
-  'dumbbell_rack',
-  'yoga_mat',
-  'punching_bag',
-  'pullup_rig',
-]);
 
 export function findNearestInteractiveFurniture(
   layout: OfficeLayout,
   px: number,
   py: number,
-  maxDistTiles = 1.65
+  maxDistTiles = 1.65,
+  floor: FloorLevel = 1
 ): FurnitureItem | null {
   const { tx, ty } = pxToTile(px, py);
+  const interactiveTypes = new Set([
+    'chair',
+    'desk_slot',
+    'coffee_machine',
+    'vending_machine',
+    'water_cooler',
+    'whiteboard',
+    'jukebox',
+    'ping_pong',
+    'dartboard',
+    'sofa',
+    'atrium_tree',
+    'floor_lamp',
+    'signboard',
+  ]);
 
   let best: FurnitureItem | null = null;
   let bestDist = Infinity;
 
-  for (const item of layout.furniture) {
-    if (!INTERACTIVE_FURNITURE_TYPES.has(item.type)) continue;
+  const furniture = getFloorFurniture(layout, floor);
+  for (const item of furniture) {
+    if (!interactiveTypes.has(item.type)) continue;
     const cx = Math.max(item.x, Math.min(tx, item.x + item.w - 1));
     const cy = Math.max(item.y, Math.min(ty, item.y + item.h - 1));
     const dist = Math.hypot(tx - cx, ty - cy);
@@ -613,10 +584,10 @@ export interface SavedLocalSpot {
   x: number;
   y: number;
   dir: Direction;
+  floor?: FloorLevel;
   sittingChairId: string | null;
   status: UserStatus;
   customStatus: string;
-  floorId?: string;
 }
 
 const VALID_DIRS: ReadonlySet<string> = new Set(['up', 'down', 'left', 'right']);
@@ -667,19 +638,14 @@ export function loadSavedLocalSpot(
       return null;
     }
 
-    const floorId =
-      typeof parsed.floorId === 'string' && parsed.floorId.trim().length > 0
-        ? parsed.floorId.trim().slice(0, 32)
-        : undefined;
-
     return {
       x: parsed.x,
       y: parsed.y,
       dir: parsed.dir as Direction,
+      floor: parsed.floor === 0 ? 0 : 1,
       sittingChairId: parsed.sittingChairId,
       status: parsed.status as UserStatus,
       customStatus: parsed.customStatus.slice(0, 64),
-      ...(floorId ? { floorId } : {}),
     };
   } catch {
     return null;

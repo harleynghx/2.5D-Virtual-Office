@@ -1,12 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import { FURNITURE_SPECS, getRotatedFootprint } from '../data/defaultOffice';
 import {
   computeFitScale,
   fitCameraToOffice,
-  getZoomScale,
-  isCameraFlat,
-  projectWorld,
+  getCenteredCameraTarget,
   rotateCamera,
   screenDeltaToWorld,
   stepCamera,
@@ -17,12 +15,17 @@ import {
   type ViewMode,
 } from '../engine/camera';
 import {
-  stepCompanionPets,
-  triggerPetReaction,
-  type CompanionPetRenderItem,
-  type CompanionPetSim,
-} from '../engine/companionPet';
-import { ensureDeskChairs } from '../engine/mapEditorUtils';
+  angleToDirection,
+  getWeaponForSkin,
+  WEAPON_SPECS,
+  type ActiveProjectile,
+  type ActiveSlashEffect,
+} from '../engine/combat';
+import {
+  getFloorElevation,
+  getFloorFurniture,
+  getStairEntryTile,
+} from '../engine/lowerFloor';
 import {
   findAdjacentWalkableTile,
   findPath,
@@ -37,7 +40,6 @@ import {
   createSimPlayerFromPresence,
   findNearestInteractiveFurniture,
   getChairSeatAnchor,
-  getFurnitureByIdMap,
   pxToTile,
   saveLocalSpot,
   stepLocalPlayer,
@@ -45,22 +47,25 @@ import {
   type Particle,
   type SimPlayer,
 } from '../engine/simulation';
-import { EMOTE_META, type Direction, type EmoteId } from '../types/avatar';
+import type { Direction, EmoteId } from '../types/avatar';
 import {
   TILE_SIZE,
   type DeskAssignment,
   type DeskCustomization,
+  type FloorLevel,
   type FurnitureItem,
   type LightingMode,
   type OfficeLayout,
 } from '../types/office';
 import type {
+  AttackPayload,
   EmotePayload,
   PresenceState,
+  SoundboardPayload,
   VelocityPayload,
   WalkTargetPayload,
 } from '../types/realtime';
-import { type GymActivityKey } from '../data/dailyRituals';
+import { MEME_SOUNDS, type MemeSoundId } from '../types/soundboard';
 import type { AdminToolMode, CatalogDragPayload } from '../data/editorCatalog';
 import { MapControls } from './MapControls';
 
@@ -70,24 +75,22 @@ export interface OfficeCanvasHandle {
   fitOffice: () => void;
   rotateView: (steps: number) => void;
   toggleView: () => void;
-  triggerLocalEmote: (emote: EmoteId, opts?: { silent?: boolean }) => void;
+  triggerLocalEmote: (emote: EmoteId) => void;
+  triggerLocalSoundboard: (soundId: MemeSoundId) => void;
+  applyRemoteSoundboard: (payload: SoundboardPayload) => void;
   showLocalSpeech: (text: string) => void;
   showRemoteSpeech: (userId: string, text: string) => void;
   applyRemoteWalk: (payload: WalkTargetPayload) => void;
   applyRemoteVel: (payload: VelocityPayload) => void;
   applyRemoteEmote: (payload: EmotePayload) => void;
+  applyRemoteAttack: (payload: AttackPayload) => void;
   standUpLocal: () => void;
   respawnLocal: () => void;
-  walkToWorld: (wx: number, wy: number) => void;
-  celebratePomodoro: () => void;
-  showWorkoutProgress: (kind: GymActivityKey, totalReps: number) => void;
+  goToFloor: (floor: FloorLevel) => void;
 }
 
-export interface OfficeCanvasProps {
+interface OfficeCanvasProps {
   layout: OfficeLayout;
-  activeFloorId?: string;
-  stairsUpLabel?: string;
-  stairsDownLabel?: string;
   localUserId: string;
   localPresence: PresenceState;
   peers: Record<string, PresenceState>;
@@ -95,7 +98,6 @@ export interface OfficeCanvasProps {
   deskCustomizations: Record<string, DeskCustomization>;
   floorLampStates: Record<string, boolean>;
   lighting: LightingMode;
-  rainIntensity?: number;
   jukeboxPlaying: boolean;
   cameraRef: React.MutableRefObject<CameraState>;
   zoomIndex: number;
@@ -104,13 +106,13 @@ export interface OfficeCanvasProps {
   onViewModeChange: (nextMode: ViewMode) => void;
   onBroadcastWalk: (payload: WalkTargetPayload) => void;
   onBroadcastVel: (payload: VelocityPayload) => void;
+  onBroadcastAttack?: (payload: AttackPayload) => void;
   onSyncLocalState: (patch: Partial<PresenceState>) => void;
   onInteractFurniture: (item: FurnitureItem) => void;
   onChallengePlayer?: (player: PresenceState) => void;
   onStandFromChair: () => void;
   onLocalEmoteTriggered: (emote: EmoteId) => void;
-  followTargetUserId?: string | null;
-  onCancelFollow?: () => void;
+  inputSuspended?: boolean;
   adminEditMode: boolean;
   adminTool: AdminToolMode;
   selectedFurnitureId: string | null;
@@ -124,35 +126,12 @@ export interface OfficeCanvasProps {
   onNudgeSelectedFurniture?: (dxPx: number, dyPx: number) => void;
   onDeleteSelectedFurniture?: () => void;
   handleRef: React.MutableRefObject<OfficeCanvasHandle | null>;
-  paused?: boolean;
-  inputDisabled?: boolean;
 }
 
 const INACTIVITY_MS = 7 * 60 * 1000;
-const FOLLOW_START_DIST_PX = 2.5 * TILE_SIZE; // 80px
-const FOLLOW_STOP_DIST_PX = 2.0 * TILE_SIZE; // 64px
-const FOLLOW_REPATH_MS = 500;
-const FOLLOW_UNREACHABLE_BACKOFF_MS = 1500;
-const PROXIMITY_HALO_PX = 4.5 * TILE_SIZE; // 144px
-const ONBOARD_DISMISSED_KEY = 'vo:onboard_dismissed_v1';
-
-const WORKOUT_BAR_PRESETS: Record<
-  GymActivityKey,
-  { durationMs: number; color: string; label: string }
-> = {
-  treadmill: { durationMs: 1800, color: '#22d3ee', label: 'CARDIO' },
-  bench_press: { durationMs: 1600, color: '#f87171', label: 'BENCH' },
-  dumbbell_rack: { durationMs: 1500, color: '#fb923c', label: 'CURLS' },
-  pullup_rig: { durationMs: 1700, color: '#eab308', label: 'PULL-UPS' },
-  punching_bag: { durationMs: 1300, color: '#fb7185', label: 'COMBO' },
-  yoga_mat: { durationMs: 1600, color: '#2dd4bf', label: 'BREATH' },
-};
 
 export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   layout,
-  activeFloorId = 'floor-1',
-  stairsUpLabel,
-  stairsDownLabel,
   localUserId,
   localPresence,
   peers,
@@ -160,7 +139,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   deskCustomizations,
   floorLampStates,
   lighting,
-  rainIntensity = 0,
   jukeboxPlaying,
   cameraRef,
   zoomIndex,
@@ -169,13 +147,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   onViewModeChange,
   onBroadcastWalk,
   onBroadcastVel,
+  onBroadcastAttack,
   onSyncLocalState,
   onInteractFurniture,
   onChallengePlayer,
   onStandFromChair,
   onLocalEmoteTriggered,
-  followTargetUserId = null,
-  onCancelFollow,
+  inputSuspended = false,
   adminEditMode,
   adminTool,
   selectedFurnitureId,
@@ -189,19 +167,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   onNudgeSelectedFurniture,
   onDeleteSelectedFurniture,
   handleRef,
-  paused = false,
-  inputDisabled = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const effectiveLayout = useMemo(() => ensureDeskChairs(layout), [layout]);
-
   const propsRef = useRef({
-    layout: effectiveLayout,
-    activeFloorId,
-    stairsUpLabel,
-    stairsDownLabel,
+    layout,
     localUserId,
     localPresence,
     peers,
@@ -209,22 +180,16 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     deskCustomizations,
     floorLampStates,
     lighting,
-    rainIntensity,
     jukeboxPlaying,
-    followTargetUserId,
+    inputSuspended,
     adminEditMode,
     adminTool,
     selectedFurnitureId,
     snapPx,
     catalogDragItem,
-    paused,
-    inputDisabled,
   });
   propsRef.current = {
-    layout: effectiveLayout,
-    activeFloorId,
-    stairsUpLabel,
-    stairsDownLabel,
+    layout,
     localUserId,
     localPresence,
     peers,
@@ -232,16 +197,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     deskCustomizations,
     floorLampStates,
     lighting,
-    rainIntensity,
     jukeboxPlaying,
-    followTargetUserId,
+    inputSuspended,
     adminEditMode,
     adminTool,
     selectedFurnitureId,
     snapPx,
     catalogDragItem,
-    paused,
-    inputDisabled,
   };
 
   const callbacksRef = useRef({
@@ -249,12 +211,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onViewModeChange,
     onBroadcastWalk,
     onBroadcastVel,
+    onBroadcastAttack,
     onSyncLocalState,
     onInteractFurniture,
     onChallengePlayer,
     onStandFromChair,
     onLocalEmoteTriggered,
-    onCancelFollow,
     onAdminCanvasClick,
     onRotateAdminTool,
     onSelectFurniture,
@@ -268,12 +230,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     onViewModeChange,
     onBroadcastWalk,
     onBroadcastVel,
+    onBroadcastAttack,
     onSyncLocalState,
     onInteractFurniture,
     onChallengePlayer,
     onStandFromChair,
     onLocalEmoteTriggered,
-    onCancelFollow,
     onAdminCanvasClick,
     onRotateAdminTool,
     onSelectFurniture,
@@ -284,34 +246,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   };
 
   const localSimRef = useRef<SimPlayer>(createSimPlayerFromPresence(localPresence));
-  const lastSyncedPresenceRef = useRef<{
-    userId: string;
-    x: number;
-    y: number;
-    sittingChairId: string | null;
-  }>({
-    userId: localPresence.userId,
-    x: localPresence.x,
-    y: localPresence.y,
-    sittingChairId: localPresence.sittingChairId,
-  });
-  const loopControlRef = useRef<{ start: () => void; stop: () => void } | null>(null);
   const remoteSimsRef = useRef<Map<string, SimPlayer>>(new Map());
   const lastKnownRemoteRef = useRef<Map<string, SimPlayer>>(new Map());
-  const companionPetsRef = useRef<Map<string, CompanionPetSim>>(new Map());
-  const companionPetRenderRef = useRef<CompanionPetRenderItem[]>([]);
-  const hoveredPetUserIdRef = useRef<string | null>(null);
-  const petStreakRef = useRef<Map<string, { count: number; lastAt: number }>>(new Map());
-  const propImpulsesRef = useRef<Record<string, { startedAt: number; power: number }>>({});
-  const workoutBarRef = useRef<{
-    startedAt: number;
-    durationMs: number;
-    label: string;
-    color: string;
-    repCount: number;
-  } | null>(null);
-  const lastSitPetGreetAtRef = useRef(0);
   const particlesRef = useRef<Particle[]>([]);
+  const slashesRef = useRef<ActiveSlashEffect[]>([]);
+  const projectilesRef = useRef<ActiveProjectile[]>([]);
+  const lastAttackAtRef = useRef<number>(0);
+  const hasHoverWorldRef = useRef<boolean>(false);
   const walkMarkerRef = useRef<{ x: number; y: number; until: number } | null>(null);
   const pendingInteractRef = useRef<FurnitureItem | null>(null);
   const hoveredItemRef = useRef<FurnitureItem | null>(null);
@@ -329,181 +270,162 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const lastFootstepRef = useRef(0);
   const lastInputTimeRef = useRef(Date.now());
   const autoIdleSentRef = useRef(false);
-  const cameraFollowRef = useRef(false);
-  const prevFloorIdRef = useRef<string>(activeFloorId);
-  const lastFollowPathAtRef = useRef(0);
-  const lastFollowGoalRef = useRef<{ tx: number; ty: number } | null>(null);
-  const followBackoffUntilRef = useRef(0);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const shortcutsRef = useRef<HTMLDivElement | null>(null);
-  const [onboardDismissed, setOnboardDismissed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(ONBOARD_DISMISSED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const onboardDismissedRef = useRef(onboardDismissed);
-  onboardDismissedRef.current = onboardDismissed;
+  const cameraFollowRef = useRef(true);
+  const upperAlphaRef = useRef(1);
+  const lastReportedFloorRef = useRef<FloorLevel>(localPresence.floor ?? 1);
 
-  const dismissOnboardTip = useCallback(() => {
-    if (onboardDismissedRef.current) return;
-    onboardDismissedRef.current = true;
-    setOnboardDismissed(true);
-    try {
-      localStorage.setItem(ONBOARD_DISMISSED_KEY, '1');
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
-  useEffect(() => {
-    if (adminEditMode || paused) setShortcutsOpen(false);
-  }, [adminEditMode, paused]);
-
-  useEffect(() => {
-    if (!shortcutsOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (e.defaultPrevented) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setShortcutsOpen(false);
-      }
-    };
-    const onMouseDown = (e: MouseEvent) => {
-      if (shortcutsRef.current && !shortcutsRef.current.contains(e.target as Node)) {
-        setShortcutsOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('mousedown', onMouseDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('mousedown', onMouseDown);
-    };
-  }, [shortcutsOpen]);
-
-  useEffect(() => {
-    lastFollowPathAtRef.current = 0;
-    lastFollowGoalRef.current = null;
-    followBackoffUntilRef.current = 0;
-  }, [followTargetUserId]);
+  const getPlayerCenterTarget = (cam: CameraState, p: SimPlayer) =>
+    getCenteredCameraTarget(
+      cam,
+      p.x,
+      p.y,
+      (p.z ?? getFloorElevation(propsRef.current.layout, p.floor ?? 1)) + 12
+    );
 
   const spawnConfetti = (wx: number, wy: number) => {
     const colors = ['#facc15', '#f472b6', '#38bdf8', '#4ade80', '#fb923c'];
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 24; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 30 + Math.random() * 75;
+      const spd = 34 + Math.random() * 82;
       particlesRef.current.push({
         x: wx,
         y: wy - 20,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 40,
+        vy: Math.sin(ang) * spd - 45,
         color: colors[i % colors.length],
-        life: 1.1,
-        maxLife: 1.1,
+        life: 1.25,
+        maxLife: 1.25,
         kind: 'confetti',
       });
     }
   };
 
-  const spawnPetHearts = (
-    wx: number,
-    wy: number,
-    label: '♥' | '♪' = '♥',
-    count = 4
-  ) => {
-    const colors =
-      label === '♪'
-        ? ['#fde047', '#38bdf8', '#f472b6']
-        : ['#f472b6', '#fb7185', '#fda4af'];
-    for (let i = 0; i < count; i++) {
+  const spawnEmoteBurst = (wx: number, wy: number, emote: EmoteId) => {
+    switch (emote) {
+      case 'wave': {
+        for (let i = 0; i < 7; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 24,
+            y: wy - 26,
+            vx: (Math.random() - 0.5) * 32,
+            vy: -26 - Math.random() * 20,
+            color: i % 2 === 0 ? '#fde047' : '#fef08a',
+            life: 1.0,
+            maxLife: 1.0,
+            kind: 'spark',
+            label: '✦',
+          });
+        }
+        break;
+      }
+      case 'dance': {
+        for (let i = 0; i < 6; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 26,
+            y: wy - 24,
+            vx: (Math.random() - 0.5) * 34,
+            vy: -24 - Math.random() * 22,
+            color: i % 2 === 0 ? '#f472b6' : '#38bdf8',
+            life: 1.25,
+            maxLife: 1.25,
+            kind: 'note',
+            label: i % 2 === 0 ? '♪' : '♫',
+          });
+        }
+        break;
+      }
+      case 'coffee': {
+        for (let i = 0; i < 7; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 14,
+            y: wy - 22,
+            vx: (Math.random() - 0.5) * 10,
+            vy: -18 - Math.random() * 14,
+            color: 'rgba(254, 243, 199, 0.85)',
+            life: 1.1,
+            maxLife: 1.1,
+            kind: 'steam',
+          });
+        }
+        break;
+      }
+      case 'heart': {
+        for (let i = 0; i < 8; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 26,
+            y: wy - 22,
+            vx: (Math.random() - 0.5) * 26,
+            vy: -28 - Math.random() * 24,
+            color: i % 2 === 0 ? '#fb7185' : '#f43f5e',
+            life: 1.2,
+            maxLife: 1.2,
+            kind: 'note',
+            label: '♥',
+          });
+        }
+        break;
+      }
+      case 'sweat': {
+        for (let i = 0; i < 6; i++) {
+          particlesRef.current.push({
+            x: wx + (Math.random() - 0.5) * 20,
+            y: wy - 26,
+            vx: (Math.random() - 0.5) * 28,
+            vy: -8 + Math.random() * 12,
+            color: '#60a5fa',
+            life: 0.95,
+            maxLife: 0.95,
+            kind: 'spark',
+            label: '💧',
+          });
+        }
+        break;
+      }
+      case 'party': {
+        spawnConfetti(wx, wy);
+        break;
+      }
+      case 'focus': {
+        for (let i = 0; i < 9; i++) {
+          const ang = (i / 9) * Math.PI * 2;
+          particlesRef.current.push({
+            x: wx + Math.cos(ang) * 8,
+            y: wy - 20 + Math.sin(ang) * 6,
+            vx: Math.cos(ang) * 44,
+            vy: Math.sin(ang) * 32 - 20,
+            color: i % 2 === 0 ? '#facc15' : '#38bdf8',
+            life: 0.9,
+            maxLife: 0.9,
+            kind: 'spark',
+            label: i % 3 === 0 ? '⚡' : undefined,
+          });
+        }
+        break;
+      }
+    }
+  };
+
+  const spawnSoundboardBurst = (wx: number, wy: number, soundId: MemeSoundId) => {
+    const meta = MEME_SOUNDS[soundId];
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const spd = 28 + Math.random() * 52;
       particlesRef.current.push({
-        x: wx + (Math.random() - 0.5) * 14,
-        y: wy - 14 - Math.random() * 6,
-        vx: (Math.random() - 0.5) * 18,
-        vy: -24 - Math.random() * 14,
-        color: colors[i % colors.length],
+        x: wx,
+        y: wy - 22,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 24,
+        color: meta.accent,
         life: 0.95 + Math.random() * 0.25,
         maxLife: 1.2,
-        kind: 'note',
-        label,
+        kind: 'spark',
+        label: i % 4 === 0 ? meta.icon : undefined,
       });
     }
   };
 
   useEffect(() => {
-    if (prevFloorIdRef.current === activeFloorId) return;
-    prevFloorIdRef.current = activeFloorId;
-
-    remoteSimsRef.current.clear();
-    lastKnownRemoteRef.current.clear();
-    companionPetsRef.current.clear();
-    companionPetRenderRef.current = [];
-    hoveredPetUserIdRef.current = null;
-    petStreakRef.current.clear();
-    propImpulsesRef.current = {};
-    workoutBarRef.current = null;
-    pendingInteractRef.current = null;
-    walkMarkerRef.current = null;
-    hoveredItemRef.current = null;
-    draggedFurnitureRef.current = null;
-    particlesRef.current = [];
-    keysDownRef.current.clear();
-    lastVelVectorRef.current = { vx: 0, vy: 0 };
-    lastFollowPathAtRef.current = 0;
-    lastFollowGoalRef.current = null;
-    followBackoffUntilRef.current = 0;
-
     const me = localSimRef.current;
-    const maxX = Math.max(48, (effectiveLayout.width - 1.5) * TILE_SIZE);
-    const maxY = Math.max(80, (effectiveLayout.height - 1.5) * TILE_SIZE);
-    me.path = [];
-    me.vx = 0;
-    me.vy = 0;
-    me.isMoving = false;
-    me.sittingChairId = null;
-    me.targetX = null;
-    me.targetY = null;
-    me.x = Math.max(48, Math.min(maxX, localPresence.x));
-    me.y = Math.max(80, Math.min(maxY, localPresence.y));
-    me.dir = localPresence.dir;
-
-    lastSyncedPresenceRef.current = {
-      userId: localPresence.userId,
-      x: me.x,
-      y: me.y,
-      sittingChairId: null,
-    };
-
-    const container = containerRef.current;
-    if (container) {
-      cameraRef.current.baseScale = computeFitScale(
-        cameraRef.current,
-        effectiveLayout.width * TILE_SIZE,
-        effectiveLayout.height * TILE_SIZE,
-        container.clientWidth,
-        container.clientHeight
-      );
-    }
-    if (cameraRef.current.zoomIndex === 0) {
-      cameraFollowRef.current = false;
-      cameraRef.current.x = (effectiveLayout.width * TILE_SIZE) / 2;
-      cameraRef.current.y = (effectiveLayout.height * TILE_SIZE) / 2;
-    } else {
-      cameraFollowRef.current = true;
-      cameraRef.current.x = me.x;
-      cameraRef.current.y = me.y;
-    }
-  }, [activeFloorId, effectiveLayout, localPresence, cameraRef]);
-
-  useEffect(() => {
-    const me = localSimRef.current;
-    const prevSynced = lastSyncedPresenceRef.current;
-    const userChanged = prevSynced.userId !== localPresence.userId;
-
-    me.userId = localPresence.userId;
     me.displayName = localPresence.displayName;
     me.roleTitle = localPresence.roleTitle;
     me.role = localPresence.role;
@@ -511,76 +433,11 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     me.status = localPresence.status;
     me.customStatus = localPresence.customStatus;
     me.heldItem = localPresence.heldItem;
-
-    const posChangedExternally =
-      userChanged ||
-      Math.abs(localPresence.x - prevSynced.x) > 0.5 ||
-      Math.abs(localPresence.y - prevSynced.y) > 0.5;
-    const curLayout = propsRef.current.layout;
-    const maxX = Math.max(48, (curLayout.width - 1.5) * TILE_SIZE);
-    const maxY = Math.max(80, (curLayout.height - 1.5) * TILE_SIZE);
-    const meOutOfBounds = me.x < 48 || me.x > maxX || me.y < 80 || me.y > maxY;
-
-    if (
-      userChanged ||
-      meOutOfBounds ||
-      (posChangedExternally &&
-        !me.isMoving &&
-        me.path.length === 0 &&
-        keysDownRef.current.size === 0 &&
-        Math.hypot(localPresence.x - me.x, localPresence.y - me.y) > 2)
-    ) {
-      me.x = Math.max(48, Math.min(maxX, localPresence.x));
-      me.y = Math.max(80, Math.min(maxY, localPresence.y));
-      me.dir = localPresence.dir;
-      if (userChanged || meOutOfBounds) {
-        me.path = [];
-        me.vx = 0;
-        me.vy = 0;
-        me.isMoving = false;
-      }
-    }
-
-    if (
-      userChanged ||
-      (localPresence.sittingChairId === null &&
-        prevSynced.sittingChairId !== null &&
-        me.sittingChairId !== null)
-    ) {
-      me.sittingChairId = localPresence.sittingChairId;
-    }
-
-    lastSyncedPresenceRef.current = {
-      userId: localPresence.userId,
-      x: localPresence.x,
-      y: localPresence.y,
-      sittingChairId: localPresence.sittingChairId,
-    };
   }, [localPresence]);
-
-  useEffect(() => {
-    const me = localSimRef.current;
-    const maxX = Math.max(48, (effectiveLayout.width - 1.5) * TILE_SIZE);
-    const maxY = Math.max(80, (effectiveLayout.height - 1.5) * TILE_SIZE);
-    const clampedX = Math.max(48, Math.min(maxX, me.x));
-    const clampedY = Math.max(80, Math.min(maxY, me.y));
-    if (clampedX !== me.x || clampedY !== me.y) {
-      me.x = clampedX;
-      me.y = clampedY;
-      me.path = [];
-    }
-    if (me.sittingChairId) {
-      const chair = getFurnitureByIdMap(effectiveLayout).get(me.sittingChairId);
-      if (!chair || chair.type !== 'chair') {
-        me.sittingChairId = null;
-      }
-    }
-  }, [effectiveLayout]);
 
   useEffect(() => {
     const map = remoteSimsRef.current;
     const activeIds = new Set<string>();
-    const nowPerf = performance.now();
     for (const [uid, p] of Object.entries(peers)) {
       if (uid === localUserId) continue;
       activeIds.add(uid);
@@ -603,7 +460,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         if (
           !existing.isMoving &&
           existing.path.length === 0 &&
-          nowPerf - existing.lastVelAt > 3000 &&
           Math.hypot(p.x - existing.x, p.y - existing.y) > 4
         ) {
           existing.targetX = p.x;
@@ -618,68 +474,23 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         map.delete(uid);
       }
     }
-    for (const uid of lastKnownRemoteRef.current.keys()) {
-      if (!activeIds.has(uid)) {
-        lastKnownRemoteRef.current.delete(uid);
-      }
-    }
-  }, [peers, localUserId, activeFloorId]);
+  }, [peers, localUserId]);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     cameraRef.current.baseScale = computeFitScale(
       cameraRef.current,
-      effectiveLayout.width * TILE_SIZE,
-      effectiveLayout.height * TILE_SIZE,
+      layout.width * TILE_SIZE,
+      layout.height * TILE_SIZE,
       container.clientWidth,
       container.clientHeight
     );
     if (cameraRef.current.zoomIndex === 0 && !cameraFollowRef.current) {
-      cameraRef.current.x = (effectiveLayout.width * TILE_SIZE) / 2;
-      cameraRef.current.y = (effectiveLayout.height * TILE_SIZE) / 2;
+      cameraRef.current.x = (layout.width * TILE_SIZE) / 2;
+      cameraRef.current.y = (layout.height * TILE_SIZE) / 2;
     }
-  }, [effectiveLayout.width, effectiveLayout.height, cameraRef]);
-
-  const findNearestWalkableTile = (
-    curLayout: OfficeLayout,
-    startTx: number,
-    startTy: number,
-    maxRadius = 6
-  ): { tx: number; ty: number } | null => {
-    const cx = Math.max(0, Math.min(curLayout.width - 1, startTx));
-    const cy = Math.max(0, Math.min(curLayout.height - 1, startTy));
-    if (
-      !isTileSolid(curLayout, cx, cy, {
-        allowChairTiles: Boolean(getChairAtTile(curLayout, cx, cy)),
-      })
-    ) {
-      return { tx: cx, ty: cy };
-    }
-    for (let radius = 1; radius <= maxRadius; radius++) {
-      let best: { tx: number; ty: number; d: number } | null = null;
-      for (let dy = -radius; dy <= radius; dy++) {
-        for (let dx = -radius; dx <= radius; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
-          const tx = cx + dx;
-          const ty = cy + dy;
-          if (tx < 0 || ty < 0 || tx >= curLayout.width || ty >= curLayout.height) continue;
-          if (
-            !isTileSolid(curLayout, tx, ty, {
-              allowChairTiles: Boolean(getChairAtTile(curLayout, tx, ty)),
-            })
-          ) {
-            const d = dx * dx + dy * dy;
-            if (!best || d < best.d) {
-              best = { tx, ty, d };
-            }
-          }
-        }
-      }
-      if (best) return { tx: best.tx, ty: best.ty };
-    }
-    return null;
-  };
+  }, [layout.width, layout.height, cameraRef]);
 
   const runFitOffice = () => {
     const container = containerRef.current;
@@ -713,38 +524,51 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     handleRef.current = {
       recenter: () => {
         cameraFollowRef.current = true;
-        cameraRef.current.x = localSimRef.current.x;
-        cameraRef.current.y = localSimRef.current.y;
+        const tgt = getPlayerCenterTarget(cameraRef.current, localSimRef.current);
+        cameraRef.current.x = tgt.x;
+        cameraRef.current.y = tgt.y;
       },
       focusAt: (wx: number, wy: number) => {
         cameraFollowRef.current = false;
-        cameraRef.current.x = wx;
-        cameraRef.current.y = wy;
+        const tgt = getCenteredCameraTarget(
+          cameraRef.current,
+          wx,
+          wy,
+          getFloorElevation(propsRef.current.layout, 1) + 12
+        );
+        cameraRef.current.x = tgt.x;
+        cameraRef.current.y = tgt.y;
       },
       fitOffice: runFitOffice,
       rotateView: runRotate,
       toggleView: runToggleView,
-      triggerLocalEmote: (emote: EmoteId, opts?: { silent?: boolean }) => {
+      triggerLocalEmote: (emote: EmoteId) => {
         const me = localSimRef.current;
-        const now = performance.now();
         me.activeEmote = emote;
-        const durationMs = EMOTE_META[emote].durationMs;
-        me.emoteExpiresAt = durationMs === null ? null : now + durationMs;
-        if (emote === 'party') {
-          spawnConfetti(me.x, me.y);
+        me.emoteExpiresAt = emote === 'dance' ? null : performance.now() + 2600;
+        spawnEmoteBurst(me.x, me.y, emote);
+        soundEngine.playEmoteSfx(emote);
+      },
+      triggerLocalSoundboard: (soundId: MemeSoundId) => {
+        const me = localSimRef.current;
+        const meta = MEME_SOUNDS[soundId];
+        me.sfxText = `${meta.icon} ${meta.caption}`;
+        me.sfxColor = meta.accent;
+        me.sfxExpiresAt = performance.now() + 2400;
+        spawnSoundboardBurst(me.x, me.y, soundId);
+        soundEngine.playMemeSound(soundId);
+      },
+      applyRemoteSoundboard: (payload: SoundboardPayload) => {
+        const meta = MEME_SOUNDS[payload.soundId];
+        if (!meta) return;
+        const r = remoteSimsRef.current.get(payload.userId) ?? lastKnownRemoteRef.current.get(payload.userId);
+        if (r) {
+          r.sfxText = `${meta.icon} ${meta.caption}`;
+          r.sfxColor = meta.accent;
+          r.sfxExpiresAt = performance.now() + 2400;
+          spawnSoundboardBurst(r.x, r.y, payload.soundId);
         }
-        const petKind: 'hop' | 'cheer' =
-          emote === 'party' || emote === 'dance' ? 'cheer' : 'hop';
-        triggerPetReaction(
-          companionPetsRef.current,
-          me.userId,
-          petKind,
-          now,
-          emote === 'dance' ? 1200 : 650
-        );
-        if (!opts?.silent) {
-          soundEngine.playSfx('emoteChime');
-        }
+        soundEngine.playMemeSound(payload.soundId);
       },
       showLocalSpeech: (text: string) => {
         localSimRef.current.speechText = text;
@@ -758,10 +582,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       },
       applyRemoteWalk: (payload: WalkTargetPayload) => {
-        if ((payload.floorId ?? 'floor-1') !== propsRef.current.activeFloorId) return;
         let r = remoteSimsRef.current.get(payload.userId);
         if (!r) {
-          if (!propsRef.current.peers[payload.userId]) return;
           const cached = lastKnownRemoteRef.current.get(payload.userId);
           if (!cached) return;
           remoteSimsRef.current.set(payload.userId, cached);
@@ -775,36 +597,38 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         r.targetX = null;
         r.targetY = null;
         r.sittingChairId = null;
-        if (r.activeEmote === 'dance') {
-          r.activeEmote = null;
-          r.emoteExpiresAt = null;
-        }
         r.path = findPath(
           propsRef.current.layout,
           start.tx,
           start.ty,
           payload.toTileX,
-          payload.toTileY
+          payload.toTileY,
+          payload.floor ?? r.floor,
+          payload.toFloor ?? payload.floor ?? r.floor
         );
+        if (payload.floor === 0 || payload.floor === 1) {
+          r.floor = payload.floor;
+        }
       },
       applyRemoteVel: (payload: VelocityPayload) => {
-        if ((payload.floorId ?? 'floor-1') !== propsRef.current.activeFloorId) return;
         let r = remoteSimsRef.current.get(payload.userId);
         if (!r) {
-          if (!propsRef.current.peers[payload.userId]) return;
           const cached = lastKnownRemoteRef.current.get(payload.userId);
           if (!cached) return;
           cached.lastSeq = 0;
           remoteSimsRef.current.set(payload.userId, cached);
           r = cached;
         }
-        if (payload.seq <= r.lastSeq && r.lastSeq - payload.seq <= 50) return;
+        if (payload.seq < r.lastSeq && r.lastSeq - payload.seq <= 50) return;
         r.lastSeq = payload.seq;
         r.lastVelAt = performance.now();
         r.path = [];
         r.vx = payload.vx;
         r.vy = payload.vy;
         r.dir = payload.dir;
+        if (payload.floor === 0 || payload.floor === 1) {
+          r.floor = payload.floor;
+        }
         r.sittingChairId = payload.sittingChairId;
         r.targetX = payload.x;
         r.targetY = payload.y;
@@ -815,42 +639,81 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       applyRemoteEmote: (payload: EmotePayload) => {
         let r = remoteSimsRef.current.get(payload.userId);
         if (!r) {
-          if (!propsRef.current.peers[payload.userId]) return;
           const cached = lastKnownRemoteRef.current.get(payload.userId);
           if (!cached) return;
           remoteSimsRef.current.set(payload.userId, cached);
           r = cached;
         }
-        const now = performance.now();
         r.activeEmote = payload.emote;
-        const durationMs = payload.emote ? EMOTE_META[payload.emote].durationMs : null;
-        r.emoteExpiresAt = durationMs === null ? null : now + durationMs;
+        r.emoteExpiresAt =
+          payload.emote && payload.emote !== 'dance' ? performance.now() + 2600 : null;
         if (payload.emote) {
-          const petKind: 'hop' | 'cheer' =
-            payload.emote === 'party' || payload.emote === 'dance' ? 'cheer' : 'hop';
-          triggerPetReaction(
-            companionPetsRef.current,
-            payload.userId,
-            petKind,
-            now,
-            payload.emote === 'dance' ? 1200 : 650
-          );
+          spawnEmoteBurst(r.x, r.y, payload.emote);
+          soundEngine.playEmoteSfx(payload.emote);
         }
-        if (payload.emote === 'party') {
-          spawnConfetti(r.x, r.y);
+      },
+      applyRemoteAttack: (payload: AttackPayload) => {
+        if (payload.duelId || payload.attackerId === propsRef.current.localUserId) return;
+        let r = remoteSimsRef.current.get(payload.attackerId);
+        if (!r) {
+          const cached = lastKnownRemoteRef.current.get(payload.attackerId);
+          if (!cached) return;
+          remoteSimsRef.current.set(payload.attackerId, cached);
+          r = cached;
         }
+        const weapon = WEAPON_SPECS[payload.weaponId] ?? WEAPON_SPECS.fists;
+        const floor = payload.floor ?? r.floor ?? 1;
+        spawnOfficeAttackVisual(
+          r,
+          weapon,
+          payload.originX,
+          payload.originY,
+          floor,
+          payload.angle,
+          payload.attackId,
+          false
+        );
       },
       standUpLocal: () => {
         localSimRef.current.sittingChairId = null;
       },
-      respawnLocal: () => {
-        if (propsRef.current.followTargetUserId) {
-          callbacksRef.current.onCancelFollow?.();
-        }
-        lastFollowGoalRef.current = null;
-        lastFollowPathAtRef.current = 0;
-        followBackoffUntilRef.current = 0;
+      goToFloor: (targetFloor: FloorLevel) => {
         const curLayout = propsRef.current.layout;
+        const me = localSimRef.current;
+        if (!curLayout.lowerFloor) return;
+        if (me.floor === targetFloor) {
+          cameraFollowRef.current = true;
+          const tgt = getPlayerCenterTarget(cameraRef.current, me);
+          cameraRef.current.x = tgt.x;
+          cameraRef.current.y = tgt.y;
+          return;
+        }
+        const stair = curLayout.lowerFloor.stairs[0];
+        if (!stair) return;
+        const dest = getStairEntryTile(stair, targetFloor);
+        const myTile = pxToTile(me.x, me.y);
+        const path = findPath(curLayout, myTile.tx, myTile.ty, dest.x, dest.y, me.floor, targetFloor);
+        if (path.length > 0) {
+          pendingInteractRef.current = null;
+          me.path = path;
+          walkMarkerRef.current = { x: dest.x, y: dest.y, until: performance.now() + 1400 };
+          cameraFollowRef.current = true;
+          callbacksRef.current.onBroadcastWalk({
+            userId: propsRef.current.localUserId,
+            fromX: me.x,
+            fromY: me.y,
+            toTileX: dest.x,
+            toTileY: dest.y,
+            floor: me.floor,
+            toFloor: targetFloor,
+            sentAt: Date.now(),
+          });
+        }
+      },
+      respawnLocal: () => {
+        const curLayout = propsRef.current.layout;
+        localSimRef.current.floor = 1;
+        localSimRef.current.z = getFloorElevation(curLayout, 1);
         const sx = Math.max(1, Math.min(curLayout.width - 2, Math.round(curLayout.spawn.x)));
         const sy = Math.max(1, Math.min(curLayout.height - 2, Math.round(curLayout.spawn.y)));
         let bestX = sx;
@@ -889,8 +752,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         pendingInteractRef.current = null;
         lastVelVectorRef.current = { vx: 0, vy: 0 };
         cameraFollowRef.current = true;
-        cameraRef.current.x = wx;
-        cameraRef.current.y = wy;
+        const tgt = getPlayerCenterTarget(cameraRef.current, me);
+        cameraRef.current.x = tgt.x;
+        cameraRef.current.y = tgt.y;
         if (cameraRef.current.zoomIndex === 0) {
           cameraRef.current.zoomIndex = 1;
           callbacksRef.current.onZoomChange(1);
@@ -902,7 +766,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           sittingChairId: null,
           status: me.status,
           customStatus: me.customStatus,
-          floorId: propsRef.current.activeFloorId,
         });
         callbacksRef.current.onBroadcastVel({
           userId: propsRef.current.localUserId,
@@ -913,7 +776,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           dir: 'down',
           sittingChairId: null,
           seq: ++velSeqRef.current,
-          floorId: propsRef.current.activeFloorId,
         });
         callbacksRef.current.onSyncLocalState({
           x: wx,
@@ -923,149 +785,11 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         });
         soundEngine.playSfx('respawn');
       },
-      walkToWorld: (wx: number, wy: number) => {
-        if (propsRef.current.paused || propsRef.current.inputDisabled || propsRef.current.adminEditMode) {
-          return;
-        }
-        const curLayout = propsRef.current.layout;
-        if (propsRef.current.followTargetUserId) {
-          callbacksRef.current.onCancelFollow?.();
-        }
-        lastFollowGoalRef.current = null;
-        lastFollowPathAtRef.current = 0;
-
-        const maxW = Math.max(0, curLayout.width * TILE_SIZE - 1);
-        const maxH = Math.max(0, curLayout.height * TILE_SIZE - 1);
-        const clampedX = Math.max(0, Math.min(maxW, wx));
-        const clampedY = Math.max(0, Math.min(maxH, wy));
-        const clickedTile = pxToTile(clampedX, clampedY);
-        const goal = findNearestWalkableTile(curLayout, clickedTile.tx, clickedTile.ty, 6);
-        if (!goal) return;
-
-        const me = localSimRef.current;
-        const myTile = pxToTile(me.x, me.y);
-        if (myTile.tx === goal.tx && myTile.ty === goal.ty) return;
-
-        const path = findPath(curLayout, myTile.tx, myTile.ty, goal.tx, goal.ty);
-        if (path.length === 0) return;
-
-        const stoodUp = Boolean(me.sittingChairId);
-        if (stoodUp) {
-          me.sittingChairId = null;
-          soundEngine.playSfx('stand');
-          callbacksRef.current.onStandFromChair();
-        }
-        pendingInteractRef.current = null;
-        me.path = path;
-        walkMarkerRef.current = { x: goal.tx, y: goal.ty, until: performance.now() + 1200 };
-        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
-        callbacksRef.current.onBroadcastWalk({
-          userId: propsRef.current.localUserId,
-          fromX: me.x,
-          fromY: me.y,
-          toTileX: goal.tx,
-          toTileY: goal.ty,
-          floorId: propsRef.current.activeFloorId,
-          sentAt: Date.now(),
-        });
-        if (stoodUp) {
-          callbacksRef.current.onSyncLocalState({
-            x: me.x,
-            y: me.y,
-            dir: me.dir,
-            sittingChairId: null,
-          });
-        }
-      },
-      celebratePomodoro: () => {
-        const me = localSimRef.current;
-        const now = performance.now();
-        spawnConfetti(me.x, me.y);
-        triggerPetReaction(companionPetsRef.current, me.userId, 'cheer', now, 1800);
-        const pet = companionPetsRef.current.get(me.userId);
-        if (pet) {
-          spawnPetHearts(pet.x, pet.y, '♥', 4);
-        } else {
-          spawnPetHearts(me.x, me.y, '♥', 4);
-        }
-      },
-      showWorkoutProgress: (kind: GymActivityKey, totalReps: number) => {
-        const preset = WORKOUT_BAR_PRESETS[kind];
-        if (!preset) return;
-        workoutBarRef.current = {
-          startedAt: performance.now(),
-          durationMs: preset.durationMs,
-          label: preset.label,
-          color: preset.color,
-          repCount: totalReps,
-        };
-      },
     };
   });
 
-  // Pause/resume rAF loop & halt local movement when covered by full-screen overlays (DuelArena / MapEditorStudio)
-  useEffect(() => {
-    if (paused) {
-      loopControlRef.current?.stop();
-      keysDownRef.current.clear();
-      lastVelVectorRef.current = { vx: 0, vy: 0 };
-      pendingInteractRef.current = null;
-      const me = localSimRef.current;
-      me.vx = 0;
-      me.vy = 0;
-      me.isMoving = false;
-      me.path = [];
-    } else if (!document.hidden) {
-      loopControlRef.current?.start();
-    }
-  }, [paused]);
-
-  // Clear held keys and click-to-walk path when modals/overlays suppress office keyboard input
-  useEffect(() => {
-    if (!inputDisabled) return;
-    const hadKeys = keysDownRef.current.size > 0;
-    const me = localSimRef.current;
-    const hadPath = me.path.length > 0 || me.isMoving;
-    keysDownRef.current.clear();
-    pendingInteractRef.current = null;
-    walkMarkerRef.current = null;
-    const wasMovingByKeys =
-      hadKeys ||
-      hadPath ||
-      Math.abs(lastVelVectorRef.current.vx) > 1e-4 ||
-      Math.abs(lastVelVectorRef.current.vy) > 1e-4;
-    lastVelVectorRef.current = { vx: 0, vy: 0 };
-    me.path = [];
-    me.isMoving = false;
-    me.vx = 0;
-    me.vy = 0;
-    if (wasMovingByKeys && !propsRef.current.paused) {
-      velSeqRef.current += 1;
-      callbacksRef.current.onBroadcastVel({
-        userId: propsRef.current.localUserId,
-        x: me.x,
-        y: me.y,
-        vx: 0,
-        vy: 0,
-        dir: me.dir,
-        sittingChairId: me.sittingChairId,
-        seq: velSeqRef.current,
-        floorId: propsRef.current.activeFloorId,
-      });
-      callbacksRef.current.onSyncLocalState({
-        x: me.x,
-        y: me.y,
-        dir: me.dir,
-        sittingChairId: me.sittingChairId,
-      });
-    }
-  }, [inputDisabled]);
-
   // Compute world-space movement vector rotated by current camera yaw
   const getWorldInputVector = () => {
-    if (propsRef.current.paused || propsRef.current.inputDisabled) {
-      return { vx: 0, vy: 0 };
-    }
     const k = keysDownRef.current;
     let sx = 0;
     let sy = 0;
@@ -1087,6 +811,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
   useEffect(() => {
     const isInputFocused = (target: EventTarget | null) => {
+      if (document.querySelector('[data-hud-modal="true"]')) return true;
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName;
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
@@ -1098,7 +823,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
 
     const emitVelocityIfChanged = () => {
-      if (propsRef.current.paused) return;
       const { vx, vy } = getWorldInputVector();
       const prev = lastVelVectorRef.current;
       if (Math.abs(vx - prev.vx) < 1e-4 && Math.abs(vy - prev.vy) < 1e-4) return;
@@ -1106,21 +830,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
       const me = localSimRef.current;
       let dir: Direction = me.dir;
-      let stoodUp = false;
       if (vx !== 0 || vy !== 0) {
         if (Math.abs(vx) > Math.abs(vy)) dir = vx < 0 ? 'left' : 'right';
         else dir = vy < 0 ? 'up' : 'down';
-        if (me.sittingChairId) {
-          me.sittingChairId = null;
-          stoodUp = true;
-        }
+        me.sittingChairId = null;
         pendingInteractRef.current = null;
-        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
-      }
-
-      if (stoodUp) {
-        soundEngine.playSfx('stand');
-        callbacksRef.current.onStandFromChair();
+        cameraFollowRef.current = true;
       }
 
       const speed = vx !== 0 || vy !== 0 ? 128 / Math.hypot(vx, vy) : 0;
@@ -1132,15 +847,16 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         vx: vx * speed,
         vy: vy * speed,
         dir,
+        floor: me.floor,
         sittingChairId: me.sittingChairId,
         seq: velSeqRef.current,
-        floorId: propsRef.current.activeFloorId,
       });
       if (vx === 0 && vy === 0) {
         callbacksRef.current.onSyncLocalState({
           x: me.x,
           y: me.y,
           dir: me.dir,
+          floor: me.floor,
           sittingChairId: me.sittingChairId,
         });
       }
@@ -1154,26 +870,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       Digit5: 'sweat',
       Digit6: 'party',
       Digit7: 'focus',
-      Numpad1: 'wave',
-      Numpad2: 'dance',
-      Numpad3: 'coffee',
-      Numpad4: 'heart',
-      Numpad5: 'sweat',
-      Numpad6: 'party',
-      Numpad7: 'focus',
-    };
-    const emoteKeyFallback: Record<string, EmoteId> = {
-      '1': 'wave',
-      '2': 'dance',
-      '3': 'coffee',
-      '4': 'heart',
-      '5': 'sweat',
-      '6': 'party',
-      '7': 'focus',
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (propsRef.current.paused || propsRef.current.inputDisabled) return;
+      if (propsRef.current.inputSuspended) return;
       if (isInputFocused(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       markActive();
@@ -1232,14 +932,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         e.code === 'ArrowLeft' ||
         e.code === 'ArrowRight'
       ) {
-        if (!propsRef.current.adminEditMode) {
-          dismissOnboardTip();
-        }
-        if (propsRef.current.followTargetUserId) {
-          lastFollowGoalRef.current = null;
-          lastFollowPathAtRef.current = 0;
-          callbacksRef.current.onCancelFollow?.();
-        }
         if (!keysDownRef.current.has(e.code)) {
           keysDownRef.current.add(e.code);
           emitVelocityIfChanged();
@@ -1247,12 +939,17 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
-      if (e.code === 'KeyE') {
+      if (e.code === 'Space' || e.code === 'KeyF') {
         if (!propsRef.current.adminEditMode) {
-          dismissOnboardTip();
+          e.preventDefault();
+          triggerLocalAttack();
         }
+        return;
+      }
+
+      if (e.code === 'KeyE') {
         const me = localSimRef.current;
-        const nearest = findNearestInteractiveFurniture(propsRef.current.layout, me.x, me.y);
+        const nearest = findNearestInteractiveFurniture(propsRef.current.layout, me.x, me.y, 1.65, me.floor);
         if (nearest) interactWithFurniture(nearest);
         return;
       }
@@ -1274,22 +971,14 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
-      const emote = emoteKeys[e.code] ?? emoteKeyFallback[e.key];
+      const emote = emoteKeys[e.code];
       if (emote) {
-        if (e.repeat) return;
-        if (!propsRef.current.adminEditMode) {
-          dismissOnboardTip();
-        }
         handleRef.current?.triggerLocalEmote(emote);
         callbacksRef.current.onLocalEmoteTriggered(emote);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (propsRef.current.paused || propsRef.current.inputDisabled) {
-        keysDownRef.current.delete(e.code);
-        return;
-      }
       if (keysDownRef.current.delete(e.code)) {
         emitVelocityIfChanged();
       }
@@ -1298,9 +987,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     const onBlur = () => {
       if (keysDownRef.current.size > 0) {
         keysDownRef.current.clear();
-        if (!propsRef.current.paused && !propsRef.current.inputDisabled) {
-          emitVelocityIfChanged();
-        }
+        emitVelocityIfChanged();
       }
     };
 
@@ -1316,7 +1003,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         sittingChairId: me.sittingChairId,
         status: me.status,
         customStatus: me.customStatus,
-        floorId: propsRef.current.activeFloorId,
       });
     };
     window.addEventListener('pagehide', persistSpot);
@@ -1328,12 +1014,165 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       window.removeEventListener('pagehide', persistSpot);
       window.removeEventListener('beforeunload', persistSpot);
     };
-  }, [cameraRef, handleRef, dismissOnboardTip]);
+  }, [cameraRef, handleRef]);
+
+  useEffect(() => {
+    if (!inputSuspended) return;
+    if (keysDownRef.current.size === 0) return;
+    keysDownRef.current.clear();
+    lastVelVectorRef.current = { vx: 0, vy: 0 };
+    const me = localSimRef.current;
+    me.vx = 0;
+    me.vy = 0;
+    me.isMoving = false;
+    velSeqRef.current += 1;
+    callbacksRef.current.onBroadcastVel({
+      userId: propsRef.current.localUserId,
+      x: me.x,
+      y: me.y,
+      vx: 0,
+      vy: 0,
+      dir: me.dir,
+      floor: me.floor,
+      sittingChairId: me.sittingChairId,
+      seq: velSeqRef.current,
+    });
+    callbacksRef.current.onSyncLocalState({
+      x: me.x,
+      y: me.y,
+      dir: me.dir,
+      floor: me.floor,
+      sittingChairId: me.sittingChairId,
+    });
+  }, [inputSuspended]);
+
+  const spawnOfficeAttackVisual = (
+    attacker: SimPlayer,
+    weapon: ReturnType<typeof getWeaponForSkin>,
+    ox: number,
+    oy: number,
+    floor: FloorLevel,
+    angle: number,
+    attackId: string,
+    isLocalOwned: boolean
+  ) => {
+    const now = performance.now();
+    const z = getFloorElevation(propsRef.current.layout, floor);
+    attacker.dir = angleToDirection(angle);
+    attacker.attackAnimUntil = now + 260;
+    attacker.attackAngle = angle;
+    soundEngine.playSfx(weapon.sfx);
+
+    if (weapon.kind === 'melee' || weapon.kind === 'melee_aoe') {
+      slashesRef.current.push({
+        id: attackId,
+        weaponId: weapon.id,
+        x: ox,
+        y: oy,
+        z,
+        floor,
+        angle,
+        range: weapon.range,
+        arcRad: weapon.arcRad ?? Math.PI * 0.72,
+        color: weapon.color,
+        glow: weapon.glow,
+        kind: weapon.kind === 'melee_aoe' ? 'shockwave' : 'arc',
+        createdAt: now,
+        durationMs: weapon.kind === 'melee_aoe' ? 300 : 210,
+      });
+    } else {
+      const spd = weapon.speed ?? 380;
+      projectilesRef.current.push({
+        id: `${attackId}-p`,
+        attackId,
+        ownerId: attacker.userId,
+        ownerName: attacker.displayName,
+        weaponId: weapon.id,
+        x: ox + Math.cos(angle) * 14,
+        y: oy + Math.sin(angle) * 14,
+        z,
+        floor,
+        startX: ox,
+        startY: oy,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        speed: spd,
+        maxRange: weapon.range,
+        travelled: 0,
+        returning: false,
+        spin: 0,
+        color: weapon.color,
+        glow: weapon.glow,
+        hitIds: new Set<string>(),
+        isLocalOwned,
+      });
+    }
+
+    // Small visual spark burst (no damage)
+    const count = weapon.kind === 'melee_aoe' ? 10 : 6;
+    for (let i = 0; i < count; i++) {
+      const spread = weapon.kind === 'melee_aoe' ? Math.PI * 2 : 1.0;
+      const a = angle + (Math.random() - 0.5) * spread;
+      const spd = 45 + Math.random() * 75;
+      particlesRef.current.push({
+        x: ox + Math.cos(angle) * 12,
+        y: oy + Math.sin(angle) * 12,
+        z,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        color: i % 2 === 0 ? weapon.color : weapon.glow,
+        life: 0.25 + Math.random() * 0.18,
+        maxLife: 0.43,
+        kind: 'spark',
+      });
+    }
+  };
+
+  const triggerLocalAttack = (overrideTargetWorld?: { wx: number; wy: number }) => {
+    if (propsRef.current.inputSuspended || propsRef.current.adminEditMode) return;
+    const me = localSimRef.current;
+    const now = performance.now();
+    const weapon = getWeaponForSkin(me.avatar.skin);
+    if (now - lastAttackAtRef.current < weapon.cooldownMs) return;
+    lastAttackAtRef.current = now;
+
+    let tx: number;
+    let ty: number;
+    if (overrideTargetWorld) {
+      tx = overrideTargetWorld.wx;
+      ty = overrideTargetWorld.wy;
+    } else if (hasHoverWorldRef.current) {
+      tx = hoverWorldRef.current.fx * TILE_SIZE;
+      ty = hoverWorldRef.current.fy * TILE_SIZE;
+    } else {
+      const dirAngle =
+        me.dir === 'right' ? 0 : me.dir === 'down' ? Math.PI / 2 : me.dir === 'left' ? Math.PI : -Math.PI / 2;
+      tx = me.x + Math.cos(dirAngle) * 120;
+      ty = me.y + Math.sin(dirAngle) * 120;
+    }
+
+    const angle = Math.atan2(ty - me.y, tx - me.x);
+    const attackId = `off-atk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    spawnOfficeAttackVisual(me, weapon, me.x, me.y, me.floor, angle, attackId, true);
+    callbacksRef.current.onBroadcastAttack?.({
+      attackId,
+      attackerId: me.userId,
+      attackerName: me.displayName,
+      weaponId: weapon.id,
+      originX: me.x,
+      originY: me.y,
+      targetX: tx,
+      targetY: ty,
+      angle,
+      floor: me.floor,
+      sentAt: Date.now(),
+    });
+  };
 
   const interactWithFurniture = (item: FurnitureItem) => {
     const me = localSimRef.current;
     if (item.type === 'chair') {
-      const anchor = getChairSeatAnchor(item, propsRef.current.layout);
+      const anchor = getChairSeatAnchor(item, propsRef.current.layout, me.floor);
       me.x = anchor.x;
       me.y = anchor.y;
       me.dir = item.dir ?? 'up';
@@ -1348,104 +1187,17 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         vx: 0,
         vy: 0,
         dir: me.dir,
+        floor: me.floor,
         sittingChairId: item.id,
         seq: velSeqRef.current,
-        floorId: propsRef.current.activeFloorId,
       });
       callbacksRef.current.onSyncLocalState({
         x: me.x,
         y: me.y,
         dir: me.dir,
+        floor: me.floor,
         sittingChairId: item.id,
       });
-      const now = performance.now();
-      if (now - lastSitPetGreetAtRef.current >= 6000) {
-        const pet = companionPetsRef.current.get(me.userId);
-        if (pet) {
-          lastSitPetGreetAtRef.current = now;
-          triggerPetReaction(companionPetsRef.current, me.userId, 'hop', now, 750);
-          spawnPetHearts(pet.x, pet.y, '♥', 2);
-        }
-      }
-    } else if (item.type === 'punching_bag') {
-      const now = performance.now();
-      const prev = propImpulsesRef.current[item.id];
-      const power =
-        prev && now - prev.startedAt < 1500
-          ? Math.min(1.4, Number((prev.power + 0.2).toFixed(2)))
-          : 1.0;
-      propImpulsesRef.current[item.id] = { startedAt: now, power };
-
-      const bagX = (item.x + item.w / 2) * TILE_SIZE;
-      const bagY = (item.y + item.h / 2) * TILE_SIZE - 8;
-      const baseAngle = Math.atan2(bagY - me.y, bagX - me.x);
-      const sparkColors = ['#ffffff', '#fef08a', '#fbbf24', '#f8fafc', '#f59e0b'];
-      for (let i = 0; i < 5; i++) {
-        const ang = baseAngle + (i - 2) * 0.42 + (Math.random() - 0.5) * 0.35;
-        const spd = 48 + Math.random() * 52;
-        particlesRef.current.push({
-          x: bagX + (Math.random() - 0.5) * 6,
-          y: bagY + (Math.random() - 0.5) * 8,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 16,
-          color: sparkColors[i % sparkColors.length],
-          life: 0.24 + Math.random() * 0.14,
-          maxLife: 0.38,
-          kind: 'spark',
-        });
-      }
-    } else if (item.type === 'coffee_machine') {
-      const sx = (item.x + item.w / 2) * TILE_SIZE;
-      const sy = (item.y + item.h / 2) * TILE_SIZE - 8;
-      const steamColors = ['#fff7ed', '#fef3c7', '#fde68a', '#fbbf24', '#f59e0b'];
-      for (let i = 0; i < 6; i++) {
-        particlesRef.current.push({
-          x: sx + (Math.random() - 0.5) * 8,
-          y: sy + (Math.random() - 0.5) * 4,
-          vx: (Math.random() - 0.5) * 26,
-          vy: -24 - Math.random() * 22,
-          color: steamColors[i % steamColors.length],
-          life: 0.45 + Math.random() * 0.2,
-          maxLife: 0.65,
-          kind: 'steam',
-        });
-      }
-    } else if (item.type === 'water_cooler') {
-      const wx = (item.x + item.w / 2) * TILE_SIZE;
-      const wy = (item.y + item.h / 2) * TILE_SIZE - 6;
-      const splashColors = ['#ecfeff', '#a5f3fc', '#67e8f9', '#38bdf8', '#0ea5e9'];
-      for (let i = 0; i < 6; i++) {
-        const ang = -Math.PI / 2 + (i - 2.5) * 0.36 + (Math.random() - 0.5) * 0.22;
-        const spd = 34 + Math.random() * 28;
-        particlesRef.current.push({
-          x: wx + (Math.random() - 0.5) * 6,
-          y: wy + (Math.random() - 0.5) * 4,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 8,
-          color: splashColors[i % splashColors.length],
-          life: 0.38 + Math.random() * 0.16,
-          maxLife: 0.54,
-          kind: 'confetti',
-        });
-      }
-    } else if (item.type === 'vending_machine') {
-      const vx = (item.x + item.w / 2) * TILE_SIZE;
-      const vy = (item.y + item.h / 2) * TILE_SIZE - 6;
-      const fizzColors = ['#fff1f2', '#fda4af', '#fb7185', '#fde047', '#fbbf24'];
-      for (let i = 0; i < 6; i++) {
-        const ang = -Math.PI / 2 + (i - 2.5) * 0.38 + (Math.random() - 0.5) * 0.28;
-        const spd = 38 + Math.random() * 42;
-        particlesRef.current.push({
-          x: vx + (Math.random() - 0.5) * 10,
-          y: vy + (Math.random() - 0.5) * 6,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 10,
-          color: fizzColors[i % fizzColors.length],
-          life: 0.3 + Math.random() * 0.18,
-          maxLife: 0.48,
-          kind: 'spark',
-        });
-      }
     }
     callbacksRef.current.onInteractFurniture(item);
   };
@@ -1464,86 +1216,97 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     const snapCoord = (tileVal: number, snap: number) =>
       Math.round((tileVal * TILE_SIZE) / snap) * (snap / TILE_SIZE);
 
-    const findTopFurnitureAt = (layoutNow: OfficeLayout, ftx: number, fty: number) => {
-      for (let i = layoutNow.furniture.length - 1; i >= 0; i--) {
-        const f = layoutNow.furniture[i];
+    const findTopFurnitureAt = (layoutNow: OfficeLayout, ftx: number, fty: number, floor: FloorLevel = 1) => {
+      const list = getFloorFurniture(layoutNow, floor);
+      for (let i = list.length - 1; i >= 0; i--) {
+        const f = list[i];
         if (f.type === 'rug_lounge' || f.type === 'rug_entry') continue;
-        if (f.type === 'chair') {
-          const anchor = getChairSeatAnchor(f, layoutNow);
-          const ax = anchor.x / TILE_SIZE;
-          const ay = anchor.y / TILE_SIZE;
-          if (Math.abs(ftx - ax) <= 0.5 && Math.abs(fty - ay) <= 0.5) return f;
-          continue;
-        }
         if (ftx >= f.x && ftx < f.x + f.w && fty >= f.y && fty < f.y + f.h) return f;
       }
-      for (let i = layoutNow.furniture.length - 1; i >= 0; i--) {
-        const f = layoutNow.furniture[i];
-        if (f.type !== 'rug_lounge' && f.type !== 'rug_entry') continue;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const f = list[i];
         if (ftx >= f.x && ftx < f.x + f.w && fty >= f.y && fty < f.y + f.h) return f;
       }
       return null;
     };
 
-    const screenToWorldTile = (clientX: number, clientY: number) => {
+    const screenToWorldTile = (clientX: number, clientY: number): {
+      wx: number;
+      wy: number;
+      fx: number;
+      fy: number;
+      tx: number;
+      ty: number;
+      floor: FloorLevel;
+    } => {
       const rect = canvas.getBoundingClientRect();
       const sx = clientX - rect.left;
       const sy = clientY - rect.top;
-      const { wx, wy } = unprojectScreen(sx, sy, cameraRef.current, rect.width, rect.height, 0);
+      const layoutNow = propsRef.current.layout;
+      const cam = cameraRef.current;
+
+      if (layoutNow.lowerFloor && !propsRef.current.adminEditMode) {
+        if (cam.viewMode === '2.5d') {
+          if (upperAlphaRef.current > 0.35) {
+            const elev = layoutNow.lowerFloor.elevationPx;
+            const u = unprojectScreen(sx, sy, cam, rect.width, rect.height, elev);
+            const utx = Math.floor(u.wx / TILE_SIZE);
+            const uty = Math.floor(u.wy / TILE_SIZE);
+            if (
+              utx >= 0 &&
+              uty >= 0 &&
+              utx < layoutNow.width &&
+              uty < layoutNow.height &&
+              layoutNow.tiles[uty]?.[utx] !== 'void' &&
+              layoutNow.tiles[uty]?.[utx] !== 'empty'
+            ) {
+              return { wx: u.wx, wy: u.wy, fx: u.wx / TILE_SIZE, fy: u.wy / TILE_SIZE, tx: utx, ty: uty, floor: 1 };
+            }
+          }
+          const l = unprojectScreen(sx, sy, cam, rect.width, rect.height, 0);
+          return {
+            wx: l.wx,
+            wy: l.wy,
+            fx: l.wx / TILE_SIZE,
+            fy: l.wy / TILE_SIZE,
+            tx: Math.floor(l.wx / TILE_SIZE),
+            ty: Math.floor(l.wy / TILE_SIZE),
+            floor: 0,
+          };
+        } else {
+          // Flat 2D: clicking inside 'void' while on 2F targets 1F downstairs
+          const d = unprojectScreen(sx, sy, cam, rect.width, rect.height, 0);
+          const dtx = Math.floor(d.wx / TILE_SIZE);
+          const dty = Math.floor(d.wy / TILE_SIZE);
+          const myFloor = localSimRef.current.floor;
+          const upperT = layoutNow.tiles[dty]?.[dtx];
+          const pickFloor: FloorLevel =
+            myFloor === 1 && (upperT === 'void' || upperT === 'empty') ? 0 : myFloor;
+          return {
+            wx: d.wx,
+            wy: d.wy,
+            fx: d.wx / TILE_SIZE,
+            fy: d.wy / TILE_SIZE,
+            tx: dtx,
+            ty: dty,
+            floor: pickFloor,
+          };
+        }
+      }
+
+      const { wx, wy } = unprojectScreen(sx, sy, cam, rect.width, rect.height, 0);
       return {
-        rect,
-        sx,
-        sy,
         wx,
         wy,
         fx: wx / TILE_SIZE,
         fy: wy / TILE_SIZE,
         tx: Math.floor(wx / TILE_SIZE),
         ty: Math.floor(wy / TILE_SIZE),
+        floor: 1,
       };
     };
 
-    const findCompanionPetAtScreen = (
-      sx: number,
-      sy: number,
-      rectW: number,
-      rectH: number
-    ): CompanionPetRenderItem | null => {
-      const pets = companionPetRenderRef.current;
-      if (pets.length === 0) return null;
-      const cam = cameraRef.current;
-      const flat = isCameraFlat(cam);
-      const zoom = getZoomScale(cam);
-      const scale = flat ? zoom : zoom * 1.05;
-      const size = Math.round(24 * scale);
-
-      let hit: CompanionPetRenderItem | null = null;
-      let bestDist = Infinity;
-      for (const pet of pets) {
-        const pos = projectWorld(pet.x, pet.y, 0, cam, rectW, rectH);
-        // companionPet.ts encodes upward lift (hop, cheer, ghost hover) as negative bob.
-        const drawBottom = pos.sy + pet.bob * scale;
-        const left = pos.sx - size * 0.5;
-        const top = drawBottom - size;
-        const pad = Math.max(2, 2 * scale);
-        if (
-          sx >= left - pad &&
-          sx <= left + size + pad &&
-          sy >= top - pad &&
-          sy <= drawBottom + pad
-        ) {
-          const d = Math.hypot(sx - pos.sx, sy - (top + size * 0.5));
-          if (d < bestDist) {
-            bestDist = d;
-            hit = pet;
-          }
-        }
-      }
-      return hit;
-    };
-
     const onPointerDown = (e: PointerEvent) => {
-      if (propsRef.current.paused) return;
       lastInputTimeRef.current = Date.now();
       autoIdleSentRef.current = false;
 
@@ -1572,23 +1335,17 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (propsRef.current.paused) return;
-      const { rect, sx, sy, fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
+      const { fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
       hoverTileRef.current = { tx, ty };
       hoverWorldRef.current = { fx, fy };
+      hasHoverWorldRef.current = true;
 
       const layoutNow = propsRef.current.layout;
       hoveredItemRef.current = findTopFurnitureAt(layoutNow, fx, fy);
-      if (propsRef.current.adminEditMode) {
-        hoveredPetUserIdRef.current = null;
-      } else {
-        const hoveredPet = findCompanionPetAtScreen(sx, sy, rect.width, rect.height);
-        hoveredPetUserIdRef.current = hoveredPet ? hoveredPet.userId : null;
-      }
 
       if (draggedFurnitureRef.current) {
         const df = draggedFurnitureRef.current;
-        const item = getFurnitureByIdMap(layoutNow).get(df.id);
+        const item = layoutNow.furniture.find((f) => f.id === df.id);
         if (item) {
           const snap = propsRef.current.snapPx;
           const nx = Math.max(0, Math.min(layoutNow.width - item.w, snapCoord(fx - df.grabOffsetX, snap)));
@@ -1610,11 +1367,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
     };
 
-    const onPointerCancel = () => {
-      dragging = false;
-      draggedFurnitureRef.current = null;
-    };
-
     const onPointerUp = (e: PointerEvent) => {
       if (draggedFurnitureRef.current) {
         draggedFurnitureRef.current = null;
@@ -1622,9 +1374,16 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
       if (!dragging) return;
       dragging = false;
-      if (propsRef.current.paused || movedDist > 6 || e.button !== 0) return;
+      if (movedDist > 6) return;
 
-      const { rect, sx: clickSx, sy: clickSy, fx, fy, tx, ty } = screenToWorldTile(e.clientX, e.clientY);
+      const { wx, wy, fx, fy, tx, ty, floor: clickedFloor } = screenToWorldTile(e.clientX, e.clientY);
+      if (e.button === 2) {
+        if (!propsRef.current.adminEditMode && !propsRef.current.inputSuspended) {
+          triggerLocalAttack({ wx, wy });
+        }
+        return;
+      }
+      if (e.button !== 0) return;
       const layoutNow = propsRef.current.layout;
       if (tx < 0 || ty < 0 || tx >= layoutNow.width || ty >= layoutNow.height) return;
 
@@ -1652,51 +1411,13 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
       const me = localSimRef.current;
 
-      // Left-click another player in the office to challenge them to a duel (works in both 2D & rotated 2.5D)
+      // Left-click another player in the office to challenge them to a duel
       if (callbacksRef.current.onChallengePlayer) {
-        const cam = cameraRef.current;
-        const flat = isCameraFlat(cam);
-        const zoom = getZoomScale(cam);
-        const spriteScale = flat ? zoom : zoom * 1.1;
-        const furnById = getFurnitureByIdMap(layoutNow);
-
         let clickedPlayer: SimPlayer | null = null;
         let bestDist = Infinity;
         for (const r of remoteSimsRef.current.values()) {
-          if (r.isDead) continue;
-          const isSit = Boolean(r.sittingChairId);
-          let anchorX = r.x;
-          let anchorY = r.y;
-          if (r.sittingChairId) {
-            const chair = furnById.get(r.sittingChairId);
-            if (chair) {
-              const anchor = getChairSeatAnchor(chair, layoutNow);
-              anchorX = anchor.x;
-              anchorY = anchor.y;
-            }
-          }
-          const pos = projectWorld(
-            anchorX,
-            anchorY,
-            flat ? 0 : isSit ? 5 : 0,
-            cam,
-            rect.width,
-            rect.height
-          );
-          const drawW = 24 * spriteScale;
-          const drawH = 32 * spriteScale;
-          const left = pos.sx - drawW / 2;
-          const top = flat
-            ? pos.sy - (isSit ? 26 : 28) * zoom
-            : pos.sy - drawH + (isSit ? 5 : 3) * spriteScale;
-          const pad = Math.max(6, 5 * spriteScale);
-          if (
-            clickSx >= left - pad &&
-            clickSx <= left + drawW + pad &&
-            clickSy >= top - pad &&
-            clickSy <= top + drawH + pad
-          ) {
-            const d = Math.hypot(clickSx - pos.sx, clickSy - (top + drawH * 0.5));
+          if (Math.abs(r.x - wx) <= 20 && wy >= r.y - 34 && wy <= r.y + 10) {
+            const d = Math.hypot(r.x - wx, r.y - 12 - wy);
             if (d < bestDist) {
               bestDist = d;
               clickedPlayer = r;
@@ -1719,7 +1440,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
               dir: clickedPlayer.dir,
               sittingChairId: clickedPlayer.sittingChairId,
               activeEmote: clickedPlayer.activeEmote,
-              floorId: propsRef.current.activeFloorId,
               lastSeen: Date.now(),
             };
           callbacksRef.current.onChallengePlayer(peer);
@@ -1727,98 +1447,60 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         }
       }
 
-      const cancelFollowIfActive = () => {
-        if (propsRef.current.followTargetUserId) {
-          lastFollowGoalRef.current = null;
-          lastFollowPathAtRef.current = 0;
-          callbacksRef.current.onCancelFollow?.();
-        }
-      };
-
-      const clickedItem = findTopFurnitureAt(layoutNow, fx, fy);
+      const clickedItem = findTopFurnitureAt(layoutNow, fx, fy, clickedFloor);
 
       if (clickedItem && clickedItem.type === 'chair') {
-        cancelFollowIfActive();
         const myTile = pxToTile(me.x, me.y);
-        let goalTx = Math.max(0, Math.min(layoutNow.width - 1, Math.round(clickedItem.x)));
-        let goalTy = Math.max(0, Math.min(layoutNow.height - 1, Math.round(clickedItem.y)));
-        if (isTileSolid(layoutNow, goalTx, goalTy, { allowChairTiles: true })) {
-          goalTx = Math.max(0, Math.min(layoutNow.width - 1, Math.floor(clickedItem.x)));
-          goalTy = Math.max(0, Math.min(layoutNow.height - 1, Math.floor(clickedItem.y)));
-        }
-        if (myTile.tx === goalTx && myTile.ty === goalTy) {
+        const goalTx = Math.floor(clickedItem.x);
+        const goalTy = Math.floor(clickedItem.y);
+        if (myTile.tx === goalTx && myTile.ty === goalTy && me.floor === clickedFloor) {
           interactWithFurniture(clickedItem);
           return;
         }
-        const path = findPath(layoutNow, myTile.tx, myTile.ty, goalTx, goalTy);
+        const path = findPath(layoutNow, myTile.tx, myTile.ty, goalTx, goalTy, me.floor, clickedFloor);
         if (path.length > 0) {
           pendingInteractRef.current = clickedItem;
           me.path = path;
           walkMarkerRef.current = { x: goalTx, y: goalTy, until: performance.now() + 1200 };
-          if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+          cameraFollowRef.current = true;
           callbacksRef.current.onBroadcastWalk({
             userId: propsRef.current.localUserId,
             fromX: me.x,
             fromY: me.y,
             toTileX: goalTx,
             toTileY: goalTy,
-            floorId: propsRef.current.activeFloorId,
+            floor: me.floor,
+            toFloor: clickedFloor,
             sentAt: Date.now(),
           });
         }
         return;
       }
 
-      // Left-click any companion pet to pet it locally (0 Supabase network traffic)
-      // Checked AFTER players & chairs so pets never steal duel or seating clicks.
-      const clickedPet = findCompanionPetAtScreen(clickSx, clickSy, rect.width, rect.height);
-      if (clickedPet) {
-        const nowPet = performance.now();
-        const prevStreak = petStreakRef.current.get(clickedPet.userId);
-        const streakCount =
-          prevStreak && nowPet - prevStreak.lastAt < 2500 ? prevStreak.count + 1 : 1;
-        soundEngine.playSfx('petChirp', clickedPet.species);
-        if (streakCount >= 3) {
-          petStreakRef.current.set(clickedPet.userId, { count: 0, lastAt: nowPet });
-          spawnPetHearts(clickedPet.x, clickedPet.y, '♪', 4);
-          spawnPetHearts(clickedPet.x, clickedPet.y, '♥', 4);
-          triggerPetReaction(companionPetsRef.current, clickedPet.userId, 'cheer', nowPet, 1100);
-        } else if (streakCount === 2) {
-          petStreakRef.current.set(clickedPet.userId, { count: streakCount, lastAt: nowPet });
-          spawnPetHearts(clickedPet.x, clickedPet.y, '♪', 5);
-          triggerPetReaction(companionPetsRef.current, clickedPet.userId, 'hop', nowPet, 800);
-        } else {
-          petStreakRef.current.set(clickedPet.userId, { count: streakCount, lastAt: nowPet });
-          spawnPetHearts(clickedPet.x, clickedPet.y, '♥', 4);
-          triggerPetReaction(companionPetsRef.current, clickedPet.userId, 'hop', nowPet, 700);
-        }
-        return;
-      }
-
       if (clickedItem && FURNITURE_SPECS[clickedItem.type]?.interactive) {
-        cancelFollowIfActive();
         const myTile = pxToTile(me.x, me.y);
         const cx = Math.max(clickedItem.x, Math.min(myTile.tx, clickedItem.x + clickedItem.w - 1));
         const cy = Math.max(clickedItem.y, Math.min(myTile.ty, clickedItem.y + clickedItem.h - 1));
-        if (Math.hypot(myTile.tx - cx, myTile.ty - cy) <= 1.65) {
+        if (me.floor === clickedFloor && Math.hypot(myTile.tx - cx, myTile.ty - cy) <= 1.65) {
           interactWithFurniture(clickedItem);
           return;
         }
-        const adj = findAdjacentWalkableTile(layoutNow, clickedItem, myTile.tx, myTile.ty);
+        const adj = findAdjacentWalkableTile(layoutNow, clickedItem, myTile.tx, myTile.ty, clickedFloor);
         if (adj) {
-          const path = findPath(layoutNow, myTile.tx, myTile.ty, adj.x, adj.y);
+          const path = findPath(layoutNow, myTile.tx, myTile.ty, adj.x, adj.y, me.floor, clickedFloor);
           if (path.length > 0) {
             pendingInteractRef.current = clickedItem;
             me.path = path;
             walkMarkerRef.current = { x: adj.x, y: adj.y, until: performance.now() + 1200 };
-            if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+            cameraFollowRef.current = true;
             callbacksRef.current.onBroadcastWalk({
               userId: propsRef.current.localUserId,
               fromX: me.x,
               fromY: me.y,
               toTileX: adj.x,
               toTileY: adj.y,
-              floorId: propsRef.current.activeFloorId,
+              floor: me.floor,
+              toFloor: clickedFloor,
               sentAt: Date.now(),
             });
           }
@@ -1826,29 +1508,27 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         return;
       }
 
-      cancelFollowIfActive();
       const myTile = pxToTile(me.x, me.y);
-      const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty);
+      const path = findPath(layoutNow, myTile.tx, myTile.ty, tx, ty, me.floor, clickedFloor);
       if (path.length > 0) {
-        dismissOnboardTip();
         pendingInteractRef.current = null;
         me.path = path;
         walkMarkerRef.current = { x: tx, y: ty, until: performance.now() + 1200 };
-        if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
+        cameraFollowRef.current = true;
         callbacksRef.current.onBroadcastWalk({
           userId: propsRef.current.localUserId,
           fromX: me.x,
           fromY: me.y,
           toTileX: tx,
           toTileY: ty,
-          floorId: propsRef.current.activeFloorId,
+          floor: me.floor,
+          toFloor: clickedFloor,
           sentAt: Date.now(),
         });
       }
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (propsRef.current.paused) return;
       e.preventDefault();
       const delta = e.deltaY < 0 ? 1 : -1;
       const next = Math.max(0, Math.min(ZOOM_STEPS.length - 1, cameraRef.current.zoomIndex + delta));
@@ -1858,19 +1538,25 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
     };
 
+    const onContextMenu = (e: MouseEvent) => {
+      if (!propsRef.current.adminEditMode && !propsRef.current.inputSuspended) {
+        e.preventDefault();
+      }
+    };
+
     canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('contextmenu', onContextMenu);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
-      canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('wheel', onWheel);
     };
-  }, [cameraRef, dismissOnboardTip]);
+  }, [cameraRef]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1881,12 +1567,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
     let viewW = container.clientWidth;
     let viewH = container.clientHeight;
-    let dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    let dpr = Math.max(1, window.devicePixelRatio || 1);
 
     const resize = () => {
       viewW = container.clientWidth;
       viewH = container.clientHeight;
-      dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      dpr = Math.max(1, window.devicePixelRatio || 1);
       canvas.width = Math.max(1, Math.floor(viewW * dpr));
       canvas.height = Math.max(1, Math.floor(viewH * dpr));
       const curL = propsRef.current.layout;
@@ -1911,6 +1597,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       viewW,
       viewH
     );
+    const initTgt = getPlayerCenterTarget(cameraRef.current, localSimRef.current);
+    cameraRef.current.x = initTgt.x;
+    cameraRef.current.y = initTgt.y;
+    cameraFollowRef.current = true;
     callbacksRef.current.onZoomChange(0);
 
     const ro = new ResizeObserver(resize);
@@ -1921,11 +1611,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     let ambientTimer = 0;
 
     const frame = (now: number) => {
-      if (propsRef.current.paused || document.hidden) {
-        rafId = 0;
-        return;
-      }
-
       const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
 
@@ -1938,7 +1623,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         lighting: curLighting,
         jukeboxPlaying: jbPlaying,
         adminEditMode: editMode,
-        inputDisabled: curInputDisabled,
       } = propsRef.current;
 
       // Smoothly ease camera yaw & pitch (2D <-> 2.5D, Q/R turns, Edit Mode flat)
@@ -1972,11 +1656,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         soundEngine.playSfx('footstep');
       }
 
-      if (
-        !curInputDisabled &&
-        (ivx !== 0 || ivy !== 0) &&
-        now - lastHeartbeatRef.current >= 500
-      ) {
+      if ((ivx !== 0 || ivy !== 0) && now - lastHeartbeatRef.current >= 500) {
         lastHeartbeatRef.current = now;
         velSeqRef.current += 1;
         callbacksRef.current.onBroadcastVel({
@@ -1986,125 +1666,56 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           vx: me.vx,
           vy: me.vy,
           dir: me.dir,
+          floor: me.floor,
           sittingChairId: me.sittingChairId,
           seq: velSeqRef.current,
-          floorId: propsRef.current.activeFloorId,
+        });
+      }
+
+      if (me.floor !== lastReportedFloorRef.current) {
+        lastReportedFloorRef.current = me.floor;
+        callbacksRef.current.onSyncLocalState({
+          x: me.x,
+          y: me.y,
+          dir: me.dir,
+          floor: me.floor,
+          sittingChairId: me.sittingChairId,
         });
       }
 
       if (stepRes.arrivedTile) {
-        const pending = pendingInteractRef.current;
-        pendingInteractRef.current = null;
         const arrivedChair = getChairAtTile(
           curLayout,
           stepRes.arrivedTile.x,
-          stepRes.arrivedTile.y
+          stepRes.arrivedTile.y,
+          me.floor
         );
-        const isFollowing = Boolean(propsRef.current.followTargetUserId);
-        if (pending && pending.type !== 'chair') {
-          if (
-            !isFollowing &&
-            arrivedChair &&
-            pending.type === 'desk_slot' &&
-            arrivedChair.meta?.pairedDeskId === pending.id
-          ) {
-            interactWithFurniture(arrivedChair);
-          } else {
-            callbacksRef.current.onSyncLocalState({
-              x: me.x,
-              y: me.y,
-              dir: me.dir,
-              sittingChairId: me.sittingChairId,
-            });
-          }
-          interactWithFurniture(pending);
-        } else if (pending && pending.type === 'chair') {
-          interactWithFurniture(pending);
-        } else if (arrivedChair && !isFollowing) {
+        if (arrivedChair) {
           interactWithFurniture(arrivedChair);
+          pendingInteractRef.current = null;
+        } else if (pendingInteractRef.current) {
+          const item = pendingInteractRef.current;
+          pendingInteractRef.current = null;
+          interactWithFurniture(item);
         } else {
           callbacksRef.current.onSyncLocalState({
             x: me.x,
             y: me.y,
             dir: me.dir,
+            floor: me.floor,
             sittingChairId: me.sittingChairId,
           });
         }
       }
 
-      for (const r of remoteSimsRef.current.values()) {
-        stepRemotePlayer(r, curLayout, dt, now);
+      if (me.sfxText && me.sfxExpiresAt && now >= me.sfxExpiresAt) {
+        me.sfxText = null;
       }
 
-      // Gently auto-follow selected teammate (at most every 500ms, 1500ms backoff if unreachable)
-      const curFollowId = propsRef.current.followTargetUserId;
-      if (
-        curFollowId &&
-        !editMode &&
-        !curInputDisabled &&
-        keysDownRef.current.size === 0
-      ) {
-        const target = remoteSimsRef.current.get(curFollowId);
-        if (target && !target.isDead) {
-          const dist = Math.hypot(target.x - me.x, target.y - me.y);
-          if (dist > FOLLOW_START_DIST_PX) {
-            if (
-              now >= followBackoffUntilRef.current &&
-              now - lastFollowPathAtRef.current >= FOLLOW_REPATH_MS
-            ) {
-              lastFollowPathAtRef.current = now;
-              const targetTile = pxToTile(target.x, target.y);
-              const goal = findNearestWalkableTile(curLayout, targetTile.tx, targetTile.ty, 4);
-              const prevGoal = lastFollowGoalRef.current;
-              const sameGoal =
-                Boolean(goal && prevGoal && prevGoal.tx === goal.tx && prevGoal.ty === goal.ty);
-              if (!goal) {
-                followBackoffUntilRef.current = now + FOLLOW_UNREACHABLE_BACKOFF_MS;
-              } else if (!sameGoal || me.path.length === 0) {
-                const myTile = pxToTile(me.x, me.y);
-                const path = findPath(curLayout, myTile.tx, myTile.ty, goal.tx, goal.ty);
-                if (path.length > 0) {
-                  followBackoffUntilRef.current = 0;
-                  if (me.sittingChairId) {
-                    me.sittingChairId = null;
-                    soundEngine.playSfx('stand');
-                    callbacksRef.current.onStandFromChair();
-                  }
-                  pendingInteractRef.current = null;
-                  me.path = path;
-                  lastFollowGoalRef.current = goal;
-                  if (cameraRef.current.zoomIndex > 0) cameraFollowRef.current = true;
-                  callbacksRef.current.onBroadcastWalk({
-                    userId: uid,
-                    fromX: me.x,
-                    fromY: me.y,
-                    toTileX: goal.tx,
-                    toTileY: goal.ty,
-                    floorId: propsRef.current.activeFloorId,
-                    sentAt: Date.now(),
-                  });
-                } else {
-                  followBackoffUntilRef.current = now + FOLLOW_UNREACHABLE_BACKOFF_MS;
-                }
-              }
-            }
-          } else if (
-            lastFollowGoalRef.current &&
-            me.path.length > 0 &&
-            dist <= FOLLOW_STOP_DIST_PX
-          ) {
-            me.path = [];
-            me.vx = 0;
-            me.vy = 0;
-            lastFollowGoalRef.current = null;
-            followBackoffUntilRef.current = 0;
-            callbacksRef.current.onSyncLocalState({
-              x: me.x,
-              y: me.y,
-              dir: me.dir,
-              sittingChairId: me.sittingChairId,
-            });
-          }
+      for (const r of remoteSimsRef.current.values()) {
+        stepRemotePlayer(r, curLayout, dt, now);
+        if (r.sfxText && r.sfxExpiresAt && now >= r.sfxExpiresAt) {
+          r.sfxText = null;
         }
       }
 
@@ -2152,10 +1763,86 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         if (pt.kind === 'confetti') pt.vy += 120 * dt;
       }
 
+      // Step visual-only office slashes & projectiles (no damage)
+      const slashes = slashesRef.current;
+      for (let i = slashes.length - 1; i >= 0; i--) {
+        if (now - slashes[i].createdAt >= slashes[i].durationMs) {
+          slashes.splice(i, 1);
+        }
+      }
+
+      const projs = projectilesRef.current;
+      for (let i = projs.length - 1; i >= 0; i--) {
+        const proj = projs[i];
+        const weapon = WEAPON_SPECS[proj.weaponId] ?? WEAPON_SPECS.fists;
+        proj.spin += dt * 18;
+        if (weapon.kind === 'boomerang' && proj.returning) {
+          const owner =
+            proj.ownerId === me.userId ? me : remoteSimsRef.current.get(proj.ownerId);
+          if (!owner) {
+            projs.splice(i, 1);
+            continue;
+          }
+          const dx = owner.x - proj.x;
+          const dy = owner.y - proj.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 18) {
+            projs.splice(i, 1);
+            continue;
+          }
+          proj.vx = (dx / dist) * proj.speed;
+          proj.vy = (dy / dist) * proj.speed;
+        }
+
+        const sx = proj.vx * dt;
+        const sy = proj.vy * dt;
+        proj.x += sx;
+        proj.y += sy;
+        proj.travelled += Math.hypot(sx, sy);
+
+        const ptx = Math.floor(proj.x / TILE_SIZE);
+        const pty = Math.floor(proj.y / TILE_SIZE);
+        const hitWall =
+          ptx < 0 ||
+          pty < 0 ||
+          ptx >= curLayout.width ||
+          pty >= curLayout.height ||
+          isTileSolid(curLayout, ptx, pty, { floor: proj.floor ?? 1 });
+
+        if (weapon.kind === 'boomerang') {
+          if (!proj.returning && (proj.travelled >= proj.maxRange || hitWall)) {
+            proj.returning = true;
+          } else if (proj.returning && proj.travelled >= proj.maxRange * 2.5) {
+            projs.splice(i, 1);
+            continue;
+          }
+        } else if (hitWall || proj.travelled >= proj.maxRange) {
+          if (hitWall) {
+            for (let k = 0; k < 4; k++) {
+              const a = Math.random() * Math.PI * 2;
+              particlesRef.current.push({
+                x: proj.x,
+                y: proj.y,
+                z: proj.z ?? 0,
+                vx: Math.cos(a) * 55,
+                vy: Math.sin(a) * 55,
+                color: proj.color,
+                life: 0.22,
+                maxLife: 0.22,
+                kind: 'spark',
+              });
+            }
+          }
+          projs.splice(i, 1);
+          continue;
+        }
+      }
+
       if (cameraFollowRef.current) {
-        const alpha = 1 - Math.exp(-8 * dt);
-        cameraRef.current.x += (me.x - cameraRef.current.x) * alpha;
-        cameraRef.current.y += (me.y - cameraRef.current.y) * alpha;
+        const tgt = getPlayerCenterTarget(cameraRef.current, me);
+        const alpha = 1 - Math.exp(-14 * dt);
+        cameraRef.current.x += (tgt.x - cameraRef.current.x) * alpha;
+        cameraRef.current.y += (tgt.y - cameraRef.current.y) * alpha;
       }
 
       if (
@@ -2167,7 +1854,21 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         callbacksRef.current.onSyncLocalState({ status: 'idle' });
       }
 
-      const nearest = findNearestInteractiveFurniture(curLayout, me.x, me.y);
+      // Smooth Sims-style auto-cutaway when player walks underneath the 2F overhang
+      let targetUpperAlpha = 1;
+      if (curLayout.lowerFloor && !editMode) {
+        if (me.floor === 1) {
+          targetUpperAlpha = 1;
+        } else {
+          const mtx = Math.floor(me.x / TILE_SIZE);
+          const mty = Math.floor(me.y / TILE_SIZE);
+          const aboveTile = curLayout.tiles[mty]?.[mtx];
+          targetUpperAlpha = aboveTile === 'void' || aboveTile === 'empty' ? 0.86 : 0.18;
+        }
+      }
+      upperAlphaRef.current += (targetUpperAlpha - upperAlphaRef.current) * Math.min(1, dt * 8);
+
+      const nearest = findNearestInteractiveFurniture(curLayout, me.x, me.y, 1.65, me.floor);
       const nearestPrompt = nearest
         ? {
             item: nearest,
@@ -2180,26 +1881,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
                 ? lampStates[nearest.id] === false
                   ? 'Lamp On'
                   : 'Lamp Off'
-                : nearest.type === 'elevator'
-                ? 'Elevator'
-                : nearest.type === 'stairs_up'
-                ? propsRef.current.stairsUpLabel ?? 'Go Upstairs'
-                : nearest.type === 'stairs_down'
-                ? propsRef.current.stairsDownLabel ?? 'Go Downstairs'
-                : nearest.type === 'arcade_cabinet'
-                ? 'Arcade'
-                : nearest.type === 'treadmill'
-                ? 'Treadmill'
-                : nearest.type === 'bench_press'
-                ? 'Bench Press'
-                : nearest.type === 'dumbbell_rack'
-                ? 'Dumbbell Rack'
-                : nearest.type === 'yoga_mat'
-                ? 'Yoga Mat'
-                : nearest.type === 'punching_bag'
-                ? 'Punching Bag'
-                : nearest.type === 'pullup_rig'
-                ? 'Pull-up Rig'
                 : FURNITURE_SPECS[nearest.type]?.label ?? 'Interact',
           }
         : null;
@@ -2259,56 +1940,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           }
         : undefined;
 
-      const allPlayers = [me, ...Array.from(remoteSimsRef.current.values())];
-      const petOwners = [];
-      for (let i = 0; i < allPlayers.length; i++) {
-        const pl = allPlayers[i];
-        if (pl.isDead) continue;
-        petOwners.push({
-          userId: pl.userId,
-          x: pl.x,
-          y: pl.y,
-          dir: pl.dir,
-          sittingChairId: pl.sittingChairId,
-          status: pl.status,
-          activeEmote: pl.activeEmote,
-          pet: pl.avatar.pet,
-        });
-      }
-      const companionPets = stepCompanionPets(
-        companionPetsRef.current,
-        petOwners,
-        dt,
-        now,
-        curLayout
-      );
-      companionPetRenderRef.current = companionPets;
-      if (petStreakRef.current.size > 0) {
-        for (const id of petStreakRef.current.keys()) {
-          if (!companionPetsRef.current.has(id)) {
-            petStreakRef.current.delete(id);
-          }
-        }
-      }
-      if (
-        hoveredPetUserIdRef.current &&
-        !companionPets.some((pt) => pt.userId === hoveredPetUserIdRef.current)
-      ) {
-        hoveredPetUserIdRef.current = null;
-      }
-
-      const impulses = propImpulsesRef.current;
-      for (const impId in impulses) {
-        if (now - impulses[impId].startedAt >= 1800) {
-          delete impulses[impId];
-        }
-      }
-
-      const activeWorkout = workoutBarRef.current;
-      if (activeWorkout && now - activeWorkout.startedAt >= activeWorkout.durationMs) {
-        workoutBarRef.current = null;
-      }
-
       renderOfficeScene({
         ctx,
         width: viewW,
@@ -2318,7 +1949,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         layout: curLayout,
         camera: cameraRef.current,
         lighting: curLighting,
-        players: allPlayers,
+        players: [me, ...Array.from(remoteSimsRef.current.values())],
         localUserId: uid,
         deskAssignments: assigns,
         deskCustomizations: customs,
@@ -2328,192 +1959,17 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         nearestPrompt,
         jukeboxPlaying: jbPlaying,
         particles: pts,
+        slashes: slashesRef.current,
+        projectiles: projectilesRef.current,
+        upperFloorAlpha: upperAlphaRef.current,
         editorPreview,
-        companionPets,
-        hoveredPetUserId: hoveredPetUserIdRef.current,
-        rainIntensity: propsRef.current.rainIntensity,
-        propImpulses: impulses,
       });
 
-      // Proximity halo (4.5 tiles) & active follow indicator rendered cleanly at teammate feet
-      if (!editMode && remoteSimsRef.current.size > 0) {
-        const cam = cameraRef.current;
-        const scale = getZoomScale(cam);
-        const flat = isCameraFlat(cam);
-        const pulse = 0.5 + 0.5 * Math.sin(now * 0.0045);
-        const furnById = getFurnitureByIdMap(curLayout);
-
-        ctx.save();
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        for (const r of remoteSimsRef.current.values()) {
-          if (r.isDead) continue;
-          const dist = Math.hypot(r.x - me.x, r.y - me.y);
-          const isNear = dist <= PROXIMITY_HALO_PX;
-          const isFollow = Boolean(curFollowId && r.userId === curFollowId);
-          if (!isNear && !isFollow) continue;
-
-          let anchorX = r.x;
-          let anchorY = r.y;
-          if (r.sittingChairId) {
-            const chair = furnById.get(r.sittingChairId);
-            if (chair) {
-              const anchor = getChairSeatAnchor(chair, curLayout);
-              anchorX = anchor.x;
-              anchorY = anchor.y;
-            }
-          }
-          const pos = projectWorld(anchorX, anchorY, 0, cam, viewW, viewH);
-          const rx = (isFollow ? 21 : 19 + pulse * 2.2) * scale;
-          const ry = rx * (flat ? 0.58 : cam.squash * 0.85);
-          const cy = pos.sy + (flat ? 2 : 0) * scale;
-
-          // Soft ground aura gradient
-          ctx.save();
-          ctx.translate(pos.sx, cy);
-          ctx.scale(1, ry / Math.max(0.01, rx));
-          const grad = ctx.createRadialGradient(0, 0, rx * 0.25, 0, 0, rx * 1.15);
-          if (isFollow) {
-            grad.addColorStop(0, 'rgba(245, 200, 76, 0.0)');
-            grad.addColorStop(0.68, `rgba(245, 200, 76, ${0.14 + pulse * 0.1})`);
-            grad.addColorStop(1, 'rgba(245, 200, 76, 0.0)');
-          } else {
-            grad.addColorStop(0, 'rgba(56, 189, 248, 0.0)');
-            grad.addColorStop(0.7, `rgba(45, 212, 191, ${0.12 + pulse * 0.08})`);
-            grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
-          }
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(0, 0, rx * 1.15, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-
-          // Crisp thin translucent ring outline
-          ctx.beginPath();
-          ctx.ellipse(pos.sx, cy, rx, ry, 0, 0, Math.PI * 2);
-          if (isFollow) {
-            ctx.strokeStyle = `rgba(245, 200, 76, ${0.5 + pulse * 0.3})`;
-            ctx.lineWidth = Math.max(1.25, 1.5 * scale);
-            ctx.setLineDash([4 * scale, 3 * scale]);
-          } else {
-            ctx.strokeStyle = `rgba(56, 189, 248, ${0.28 + pulse * 0.18})`;
-            ctx.lineWidth = Math.max(1, 1.2 * scale);
-            ctx.setLineDash([]);
-          }
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        ctx.restore();
-      }
-
-      // Client-only floating workout rep progress bar (0 network messages)
-      const wb = workoutBarRef.current;
-      if (!editMode && !me.isDead && wb) {
-        const elapsed = Math.max(0, now - wb.startedAt);
-        if (elapsed < wb.durationMs) {
-          const cam = cameraRef.current;
-          const flat = isCameraFlat(cam);
-          const headPos = projectWorld(
-            me.x,
-            me.y - (flat ? 32 : 0),
-            flat ? 0 : me.sittingChairId ? 36 : 33,
-            cam,
-            viewW,
-            viewH
-          );
-          const hasSpeech = Boolean(
-            me.speechText && (!me.speechExpiresAt || me.speechExpiresAt > now)
-          );
-          const speechLift = hasSpeech
-            ? (me.speechText && (me.speechText.length > 28 || me.speechText.includes('\n')) ? 48 : 34)
-            : 0;
-          const hasEmote = Boolean(
-            me.activeEmote && (!me.emoteExpiresAt || me.emoteExpiresAt > now)
-          );
-          const emoteLift = hasEmote ? 20 : 0;
-          const barW = 68;
-          const barH = 7;
-          const barX = Math.max(8, Math.min(viewW - barW - 8, Math.round(headPos.sx - barW / 2)));
-          const barY = Math.max(
-            20,
-            Math.min(
-              viewH - barH - 8,
-              Math.round(headPos.sy - (me.customStatus ? 50 : 34) - speechLift - emoteLift)
-            )
-          );
-
-          const fillSpan = Math.max(1, wb.durationMs - 250);
-          const rawProgress = Math.max(0, Math.min(1, elapsed / fillSpan));
-          const eased = 1 - Math.pow(1 - rawProgress, 3);
-          const remaining = wb.durationMs - elapsed;
-          const alpha = remaining < 250 ? Math.max(0, remaining / 250) : 1;
-
-          const drawPillPath = (x: number, y: number, w: number, h: number) => {
-            const r = Math.min(h / 2, w / 2);
-            ctx.beginPath();
-            ctx.moveTo(x + r, y);
-            ctx.lineTo(x + w - r, y);
-            ctx.arcTo(x + w, y, x + w, y + r, r);
-            ctx.lineTo(x + w, y + h - r);
-            ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-            ctx.lineTo(x + r, y + h);
-            ctx.arcTo(x, y + h, x, y + h - r, r);
-            ctx.lineTo(x, y + r);
-            ctx.arcTo(x, y, x + r, y, r);
-            ctx.closePath();
-          };
-
-          ctx.save();
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.globalAlpha = alpha;
-
-          // Caption above pill
-          ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'bottom';
-          const caption = `${wb.label} #${wb.repCount}`;
-          const cx = barX + barW / 2;
-          const cy = barY - 3;
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = 'rgba(7, 11, 19, 0.9)';
-          ctx.strokeText(caption, cx, cy);
-          ctx.fillStyle = '#f8fafc';
-          ctx.fillText(caption, cx, cy);
-
-          // Dark-glass pill background
-          drawPillPath(barX, barY, barW, barH);
-          ctx.fillStyle = 'rgba(11, 18, 32, 0.86)';
-          ctx.fill();
-
-          // Clipped ease-out accent fill
-          const innerW = Math.max(0, Math.round((barW - 2) * eased));
-          if (innerW > 0) {
-            ctx.save();
-            drawPillPath(barX + 1, barY + 1, barW - 2, barH - 2);
-            ctx.clip();
-            ctx.fillStyle = wb.color;
-            ctx.fillRect(barX + 1, barY + 1, innerW, barH - 2);
-            ctx.restore();
-          }
-
-          // Subtle glass border
-          drawPillPath(barX + 0.5, barY + 0.5, barW - 1, barH - 1);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-
-          ctx.restore();
-        }
-      }
-
-      if (!propsRef.current.paused && !document.hidden) {
-        rafId = requestAnimationFrame(frame);
-      } else {
-        rafId = 0;
-      }
+      rafId = requestAnimationFrame(frame);
     };
 
     const startLoop = () => {
-      if (rafId || propsRef.current.paused || document.hidden) return;
+      if (rafId) return;
       lastTime = performance.now();
       rafId = requestAnimationFrame(frame);
     };
@@ -2525,8 +1981,6 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       }
     };
 
-    loopControlRef.current = { start: startLoop, stop: stopLoop };
-
     const onVisibilityChange = () => {
       if (document.hidden) stopLoop();
       else startLoop();
@@ -2535,11 +1989,10 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', startLoop);
     window.addEventListener('pageshow', startLoop);
-    if (!document.hidden && !propsRef.current.paused) startLoop();
+    if (!document.hidden) startLoop();
 
     return () => {
       stopLoop();
-      loopControlRef.current = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', startLoop);
       window.removeEventListener('pageshow', startLoop);
@@ -2599,16 +2052,16 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       const snap = propsRef.current.snapPx;
       const sx = Math.max(
         0,
-        Math.min(effectiveLayout.width - fp.w, Math.round(((fx - fp.w / 2) * TILE_SIZE) / snap) * (snap / TILE_SIZE))
+        Math.min(layout.width - fp.w, Math.round(((fx - fp.w / 2) * TILE_SIZE) / snap) * (snap / TILE_SIZE))
       );
       const sy = Math.max(
         0,
-        Math.min(effectiveLayout.height - fp.h, Math.round(((fy - fp.h / 2) * TILE_SIZE) / snap) * (snap / TILE_SIZE))
+        Math.min(layout.height - fp.h, Math.round(((fy - fp.h / 2) * TILE_SIZE) / snap) * (snap / TILE_SIZE))
       );
       callbacksRef.current.onDropCatalogItem?.(payload, sx, sy);
     } else {
-      const tx = Math.max(0, Math.min(effectiveLayout.width - 1, Math.floor(fx)));
-      const ty = Math.max(0, Math.min(effectiveLayout.height - 1, Math.floor(fy)));
+      const tx = Math.max(0, Math.min(layout.width - 1, Math.floor(fx)));
+      const ty = Math.max(0, Math.min(layout.height - 1, Math.floor(fy)));
       callbacksRef.current.onDropCatalogItem?.(payload, tx, ty);
     }
   };
@@ -2626,98 +2079,21 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           adminEditMode && adminTool.kind === 'move' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         }`}
       />
-      {!adminEditMode && !paused && (
-        <div ref={shortcutsRef} className="absolute top-3 left-3 z-20">
-          <button
-            type="button"
-            onClick={() => {
-              if (!shortcutsOpen) dismissOnboardTip();
-              setShortcutsOpen((open) => !open);
-            }}
-            aria-expanded={shortcutsOpen}
-            title="Controls & shortcuts"
-            className={`w-8 h-8 rounded-full backdrop-blur-md border text-xs font-pixel flex items-center justify-center cursor-pointer transition-colors ${
-              shortcutsOpen
-                ? 'bg-[#0b1220]/95 border-amber-400/50 text-amber-200'
-                : 'bg-[#0b1220]/85 border-white/10 hover:border-white/25 text-slate-300'
-            }`}
-          >
-            ?
-          </button>
-          {shortcutsOpen && (
-            <div className="mt-2 w-60 bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl p-3 shadow-2xl text-[11px]">
-              <div className="font-pixel text-[10px] text-amber-300 tracking-wide mb-2">
-                CONTROLS &amp; SHORTCUTS
-              </div>
-              <div className="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-1.5 items-center text-slate-300">
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  WASD / ↑↓←→
-                </kbd>
-                <span>Walk / click floor</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  Q / R
-                </kbd>
-                <span>Rotate view</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  V
-                </kbd>
-                <span>2D / 2.5D</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  E / Click
-                </kbd>
-                <span>Interact prop</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  Click Player
-                </kbd>
-                <span>Duel challenge</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  [ / ]
-                </kbd>
-                <span>Switch floor</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  M
-                </kbd>
-                <span>Minimap</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  0
-                </kbd>
-                <span>Fit office</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  1–7
-                </kbd>
-                <span>Emotes</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                  /
-                </kbd>
-                <span>Find teammate</span>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-      {!adminEditMode && !paused && !shortcutsOpen && !followTargetUserId && !onboardDismissed && (
-        <div
-          role="status"
-          className="absolute top-14 left-3 z-20 flex items-center gap-2 h-8 px-2.5 rounded-full bg-[#0b1220]/85 backdrop-blur-md border border-white/10 shadow-xl text-[11px] text-slate-200 max-w-[calc(100%-1.5rem)]"
-        >
-          <span className="truncate whitespace-nowrap">
-            WASD / Click walk · E interact · 1–7 emote · ? keys
-          </span>
-          <button
-            type="button"
-            onClick={dismissOnboardTip}
-            aria-label="Dismiss controls tip"
-            title="Dismiss tip"
-            className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-white/[0.08] cursor-pointer transition shrink-0 focus-visible:ring-2 focus-visible:ring-sky-400/60 focus-visible:outline-none"
-          >
-            ×
-          </button>
-        </div>
-      )}
       <MapControls
         zoomIndex={zoomIndex}
         viewMode={viewMode}
         adminEditMode={adminEditMode}
+        hasLowerFloor={Boolean(layout.lowerFloor)}
+        localFloor={localPresence.floor ?? 1}
+        floorCounts={Object.values(peers).reduce(
+          (acc, p) => {
+            if ((p.floor ?? 1) === 0) acc.f1 += 1;
+            else acc.f2 += 1;
+            return acc;
+          },
+          { f1: 0, f2: 0 }
+        )}
+        onGoToFloor={(fl) => handleRef.current?.goToFloor(fl)}
         onZoomIn={() => {
           const next = Math.min(ZOOM_STEPS.length - 1, cameraRef.current.zoomIndex + 1);
           cameraRef.current.zoomIndex = next;
@@ -2731,8 +2107,9 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         onFitOffice={runFitOffice}
         onRecenter={() => {
           cameraFollowRef.current = true;
-          cameraRef.current.x = localSimRef.current.x;
-          cameraRef.current.y = localSimRef.current.y;
+          const tgt = getPlayerCenterTarget(cameraRef.current, localSimRef.current);
+          cameraRef.current.x = tgt.x;
+          cameraRef.current.y = tgt.y;
           if (cameraRef.current.zoomIndex === 0) {
             cameraRef.current.zoomIndex = 1;
             onZoomChange(1);

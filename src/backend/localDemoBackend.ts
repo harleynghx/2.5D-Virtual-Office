@@ -1,13 +1,6 @@
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
-import { MAX_FLOORS, MAX_TOTAL_TILES } from '../engine/floorUtils';
-import {
-  COMPANION_PET_META,
-  DEFAULT_AVATAR_CONFIG,
-  type AvatarConfig,
-  type AvatarSkin,
-  type CompanionPetConfig,
-  type CompanionPetSpecies,
-} from '../types/avatar';
+import { ensureLowerFloor } from '../engine/lowerFloor';
+import type { AvatarConfig, AvatarSkin } from '../types/avatar';
 import {
   isAdminRole,
   isOwnerRole,
@@ -23,6 +16,12 @@ import type {
   DeskCustomization,
   OfficeLayout,
 } from '../types/office';
+import {
+  computeEffectiveKrustyKash,
+  DEFAULT_KRUSTY_KASH_CONFIG,
+  normalizeKrustyKashConfig,
+  type KrustyKashConfig,
+} from '../types/krustyKash';
 import type {
   AttackPayload,
   ChatMessage,
@@ -32,10 +31,19 @@ import type {
   DuelInvitePayload,
   DuelResponsePayload,
   EmotePayload,
+  GolfBumpPayload,
+  GolfChaosPayload,
+  GolfHoleAdvancePayload,
+  GolfJoinPayload,
+  GolfRoomAnnouncePayload,
+  GolfScore,
+  GolfStartPayload,
+  GolfStatePayload,
   HealthPackPickupPayload,
   HealthPackSpawnPayload,
   PresenceState,
   RespawnPayload,
+  SoundboardPayload,
   VelocityPayload,
   WalkTargetPayload,
   WhiteboardBatchPayload,
@@ -52,15 +60,20 @@ const CHAT_KEY = 'chat:v1';
 const WB_STROKES_KEY = 'whiteboard:v1';
 const WB_STICKIES_KEY = 'stickies:v1';
 const SCORES_KEY = 'scores:v1';
+const GOLF_SCORES_KEY = 'golf_scores:v1';
 const DEMO_INVITE_KEY = 'vo:invite_code:v1';
+const DEMO_KRUSTY_KASH_KEY = 'vo:demo:krusty_kash:v1';
+const DEMO_AWARDED_DUELS_KEY = 'vo:demo:kk_duels:v1';
+const DEMO_KK_CONFIG_KEY = 'vo:demo:kk_config:v1';
 
 const MAX_WB_STROKES = 500;
-const MAX_CHAT_MESSAGES = 80;
+const MAX_CHAT_MESSAGES = 120;
 
 type BroadcastBody =
   | { kind: 'presence_ping'; senderId: string; state: PresenceState }
   | { kind: 'presence_leave'; senderId: string }
   | { kind: 'walk_target'; senderId: string; payload: WalkTargetPayload }
+  | { kind: 'soundboard'; senderId: string; payload: SoundboardPayload }
   | { kind: 'vel_update'; senderId: string; payload: VelocityPayload }
   | { kind: 'emote'; senderId: string; payload: EmotePayload }
   | { kind: 'wb_batch'; senderId: string; payload: WhiteboardBatchPayload }
@@ -70,7 +83,6 @@ type BroadcastBody =
   | { kind: 'layout'; senderId: string; layout: OfficeLayout }
   | { kind: 'desk_assign'; senderId: string; assignments: DeskAssignment[] }
   | { kind: 'desk_custom'; senderId: string; customization: DeskCustomization }
-  | { kind: 'desk_custom_deleted'; senderId: string; deskId: string }
   | { kind: 'chat'; senderId: string; message: ChatMessage }
   | { kind: 'chat_deleted'; senderId: string; messageId: string }
   | { kind: 'role_updated'; senderId: string; userId: string; role: UserRole }
@@ -88,7 +100,16 @@ type BroadcastBody =
   | { kind: 'duel_response'; senderId: string; payload: DuelResponsePayload }
   | { kind: 'duel_end'; senderId: string; payload: DuelEndPayload }
   | { kind: 'hp_pack_spawn'; senderId: string; payload: HealthPackSpawnPayload }
-  | { kind: 'hp_pack_pickup'; senderId: string; payload: HealthPackPickupPayload };
+  | { kind: 'hp_pack_pickup'; senderId: string; payload: HealthPackPickupPayload }
+  | { kind: 'golf_room_announce'; senderId: string; payload: GolfRoomAnnouncePayload }
+  | { kind: 'golf_join'; senderId: string; payload: GolfJoinPayload }
+  | { kind: 'golf_start'; senderId: string; payload: GolfStartPayload }
+  | { kind: 'golf_state'; senderId: string; payload: GolfStatePayload }
+  | { kind: 'golf_bump'; senderId: string; payload: GolfBumpPayload }
+  | { kind: 'golf_chaos'; senderId: string; payload: GolfChaosPayload }
+  | { kind: 'golf_hole_advance'; senderId: string; payload: GolfHoleAdvancePayload }
+  | { kind: 'golf_scores'; senderId: string; scores: GolfScore[] }
+  | { kind: 'kk_config'; senderId: string; config: KrustyKashConfig };
 
 type BroadcastEnvelope = BroadcastBody & {
   msgId?: string;
@@ -106,11 +127,7 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 function writeJson(key: string, value: unknown): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // ignore storage quota/restricted errors
-  }
+  localStorage.setItem(key, JSON.stringify(value));
 }
 
 function makeId(prefix: string): string {
@@ -120,64 +137,15 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function normalizeFloorId(floorId: string | undefined | null): string {
-  return typeof floorId === 'string' && floorId ? floorId : 'floor-1';
-}
-
-const VALID_PET_SPECIES = new Set<string>(Object.keys(COMPANION_PET_META));
-const VALID_PET_TINT_RE = /^#[0-9a-fA-F]{6}$/;
-
-function sanitizeCompanionPet(raw: unknown): CompanionPetConfig {
-  if (!raw || typeof raw !== 'object') return { species: 'none' };
-  const obj = raw as Record<string, unknown>;
-  const species: CompanionPetSpecies =
-    typeof obj.species === 'string' && VALID_PET_SPECIES.has(obj.species)
-      ? (obj.species as CompanionPetSpecies)
-      : 'none';
-  if (species === 'none') return { species: 'none' };
-  const trimmedName = typeof obj.name === 'string' ? obj.name.trim().slice(0, 16) : '';
-  const rawTint = typeof obj.tint === 'string' ? obj.tint.trim() : '';
-  const cleanTint = VALID_PET_TINT_RE.test(rawTint) ? rawTint.toLowerCase() : '';
-  const pet: CompanionPetConfig = { species };
-  if (trimmedName) pet.name = trimmedName;
-  if (cleanTint) pet.tint = cleanTint;
-  return pet;
-}
-
-function sanitizeAvatarConfig(raw: unknown): AvatarConfig {
-  const obj = raw && typeof raw === 'object' ? (raw as Partial<AvatarConfig>) : {};
-  return {
-    ...DEFAULT_AVATAR_CONFIG,
-    ...obj,
-    pet: sanitizeCompanionPet(obj.pet),
-  };
-}
-
-function encodeAvatarForWire(avatar: AvatarConfig): AvatarConfig {
-  const { pet, ...rest } = avatar;
-  const cleanPet = sanitizeCompanionPet(pet);
-  if (cleanPet.species === 'none') {
-    return rest;
-  }
-  return { ...rest, pet: cleanPet };
-}
-
-function encodePresenceForWire(state: PresenceState): PresenceState {
-  return {
-    ...state,
-    floorId: normalizeFloorId(state.floorId),
-    avatar: encodeAvatarForWire(state.avatar),
-  };
-}
-
 type LanStateSnapshot = {
   layout?: OfficeLayout | null;
-  deskAssignments?: DeskAssignment[] | null;
-  deskCustomizations?: Record<string, DeskCustomization> | null;
-  chatMessages?: ChatMessage[] | null;
-  whiteboardStrokes?: WhiteboardStroke[] | null;
-  whiteboardStickies?: WhiteboardSticky[] | null;
-  dartScores?: DartScore[] | null;
+  deskAssignments?: DeskAssignment[];
+  deskCustomizations?: Record<string, DeskCustomization>;
+  chatMessages?: ChatMessage[];
+  whiteboardStrokes?: WhiteboardStroke[];
+  whiteboardStickies?: WhiteboardSticky[];
+  dartScores?: DartScore[];
+  golfScores?: GolfScore[];
   peers?: Record<string, PresenceState>;
 };
 
@@ -195,7 +163,7 @@ export class LocalDemoBackend implements OfficeBackend {
   private handlers: OfficeEventHandlers = {};
   private heartbeatTimer: number | null = null;
   private pruneTimer: number | null = null;
-  private unloadHandler: (() => void) | null = null;
+  private unloadBound = false;
   private seenMsgIds: string[] = [];
   private seenMsgSet = new Set<string>();
 
@@ -212,8 +180,12 @@ export class LocalDemoBackend implements OfficeBackend {
       }
       const raw = sessionStorage.getItem(TAB_PROFILE_KEY);
       if (!raw) return null;
-      const parsed = JSON.parse(raw) as UserProfile;
-      this.profile = { ...parsed, avatar: sanitizeAvatarConfig(parsed.avatar) };
+      const parsed = JSON.parse(raw) as Partial<UserProfile> & UserProfile;
+      const krustyKash =
+        typeof parsed.krustyKash === 'number'
+          ? parsed.krustyKash
+          : readJson<number>(DEMO_KRUSTY_KASH_KEY, 0);
+      this.profile = { ...parsed, krustyKash };
       return this.profile;
     } catch {
       return null;
@@ -231,7 +203,8 @@ export class LocalDemoBackend implements OfficeBackend {
       displayName: displayName.trim().slice(0, 32) || 'Guest',
       roleTitle: roleTitle.trim().slice(0, 40) || 'Team Member',
       role: 'owner',
-      avatar: sanitizeAvatarConfig(avatar),
+      avatar,
+      krustyKash: readJson<number>(DEMO_KRUSTY_KASH_KEY, 0),
     };
     this.profile = profile;
     sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(profile));
@@ -264,14 +237,7 @@ export class LocalDemoBackend implements OfficeBackend {
     patch: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'avatar'>>
   ): Promise<UserProfile> {
     if (!this.profile) throw new Error('Not signed in');
-    this.profile = {
-      ...this.profile,
-      ...patch,
-      avatar:
-        patch.avatar !== undefined
-          ? sanitizeAvatarConfig(patch.avatar)
-          : sanitizeAvatarConfig(this.profile.avatar),
-    };
+    this.profile = { ...this.profile, ...patch };
     sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
     if (this.localPresence) {
       this.localPresence = {
@@ -305,20 +271,11 @@ export class LocalDemoBackend implements OfficeBackend {
     this.disconnectSync();
     const myToken = ++this.connectionToken;
 
-    const cleanProfile: UserProfile = {
-      ...profile,
-      avatar: sanitizeAvatarConfig(profile.avatar),
-    };
-    this.profile = cleanProfile;
-    this.localPresence = {
-      ...initialPresence,
-      avatar: sanitizeAvatarConfig(initialPresence.avatar),
-      floorId: normalizeFloorId(initialPresence.floorId),
-      lastSeen: Date.now(),
-    };
+    this.profile = profile;
+    this.localPresence = { ...initialPresence, lastSeen: Date.now() };
     this.handlers = handlers;
     this.peers.clear();
-    this.peers.set(cleanProfile.id, this.localPresence);
+    this.peers.set(profile.id, this.localPresence);
 
     // 1. Same-browser multi-tab BroadcastChannel
     this.channel = new BroadcastChannel(CHANNEL_NAME);
@@ -341,6 +298,8 @@ export class LocalDemoBackend implements OfficeBackend {
             whiteboardStrokes: [],
             whiteboardStickies: [],
             dartScores: [],
+            golfScores: [],
+            krustyKashConfig: DEFAULT_KRUSTY_KASH_CONFIG,
           };
         }
         if (res.ok) {
@@ -383,18 +342,15 @@ export class LocalDemoBackend implements OfficeBackend {
         whiteboardStrokes: [],
         whiteboardStickies: [],
         dartScores: [],
+        golfScores: [],
+        krustyKashConfig: DEFAULT_KRUSTY_KASH_CONFIG,
       };
     }
 
     if (lanState?.peers) {
       for (const [uid, st] of Object.entries(lanState.peers)) {
         if (uid !== profile.id && st) {
-          this.peers.set(uid, {
-            ...st,
-            avatar: sanitizeAvatarConfig(st.avatar),
-            floorId: normalizeFloorId(st.floorId),
-            lastSeen: Date.now(),
-          });
+          this.peers.set(uid, { ...st, lastSeen: Date.now() });
         }
       }
     }
@@ -440,8 +396,9 @@ export class LocalDemoBackend implements OfficeBackend {
       }
     }, 3000);
 
-    if (!this.unloadHandler) {
-      this.unloadHandler = () => {
+    if (!this.unloadBound) {
+      this.unloadBound = true;
+      window.addEventListener('beforeunload', () => {
         if (this.profile) {
           const msg: BroadcastEnvelope = {
             kind: 'presence_leave',
@@ -454,46 +411,47 @@ export class LocalDemoBackend implements OfficeBackend {
             navigator.sendBeacon('/__vo_sync/emit', JSON.stringify(msg));
           }
         }
-      };
-      window.addEventListener('beforeunload', this.unloadHandler);
+      });
     }
 
-    const layout =
-      lanState?.layout ?? readJson<OfficeLayout>(LAYOUT_KEY, createDefaultOfficeLayout());
-    const deskAssignments = Array.isArray(lanState?.deskAssignments)
-      ? lanState.deskAssignments
-      : readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
-    const deskCustomizations: Record<string, DeskCustomization> = {};
-    if (lanState?.deskCustomizations && typeof lanState.deskCustomizations === 'object') {
-      Object.assign(deskCustomizations, lanState.deskCustomizations);
-    } else {
-      const deskIds = readJson<string[]>(DESK_CUSTOM_INDEX_KEY, []);
-      for (const did of deskIds) {
+    const layout = ensureLowerFloor(
+      lanState?.layout ?? readJson<OfficeLayout>(LAYOUT_KEY, createDefaultOfficeLayout())
+    );
+    const deskAssignments =
+      lanState?.deskAssignments && lanState.deskAssignments.length > 0
+        ? lanState.deskAssignments
+        : readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
+    const deskIds = readJson<string[]>(DESK_CUSTOM_INDEX_KEY, []);
+    const deskCustomizations: Record<string, DeskCustomization> = {
+      ...(lanState?.deskCustomizations ?? {}),
+    };
+    for (const did of deskIds) {
+      if (!deskCustomizations[did]) {
         const custom = readJson<DeskCustomization | null>(`desk:${did}`, null);
         if (custom) deskCustomizations[did] = custom;
       }
     }
-    const assignedDeskIds = new Set(deskAssignments.map((a) => a.deskId));
-    for (const did of Object.keys(deskCustomizations)) {
-      if (!assignedDeskIds.has(did)) {
-        delete deskCustomizations[did];
-      }
-    }
 
-    const chatMessages = (
-      Array.isArray(lanState?.chatMessages)
+    const chatMessages =
+      lanState?.chatMessages && lanState.chatMessages.length > 0
         ? lanState.chatMessages
-        : readJson<ChatMessage[]>(CHAT_KEY, [])
-    ).slice(-MAX_CHAT_MESSAGES);
-    const whiteboardStrokes = Array.isArray(lanState?.whiteboardStrokes)
-      ? lanState.whiteboardStrokes
-      : readJson<WhiteboardStroke[]>(WB_STROKES_KEY, []);
-    const whiteboardStickies = Array.isArray(lanState?.whiteboardStickies)
-      ? lanState.whiteboardStickies
-      : readJson<WhiteboardSticky[]>(WB_STICKIES_KEY, []);
-    const dartScores = Array.isArray(lanState?.dartScores)
-      ? lanState.dartScores
-      : readJson<DartScore[]>(SCORES_KEY, []);
+        : readJson<ChatMessage[]>(CHAT_KEY, []);
+    const whiteboardStrokes =
+      lanState?.whiteboardStrokes && lanState.whiteboardStrokes.length > 0
+        ? lanState.whiteboardStrokes
+        : readJson<WhiteboardStroke[]>(WB_STROKES_KEY, []);
+    const whiteboardStickies =
+      lanState?.whiteboardStickies && lanState.whiteboardStickies.length > 0
+        ? lanState.whiteboardStickies
+        : readJson<WhiteboardSticky[]>(WB_STICKIES_KEY, []);
+    const dartScores =
+      lanState?.dartScores && lanState.dartScores.length > 0
+        ? lanState.dartScores
+        : readJson<DartScore[]>(SCORES_KEY, []);
+    const golfScores =
+      lanState?.golfScores && lanState.golfScores.length > 0
+        ? lanState.golfScores
+        : readJson<GolfScore[]>(GOLF_SCORES_KEY, []);
 
     this.emitPresence();
     this.handlers.onConnectionStatusChange?.('connected');
@@ -506,6 +464,10 @@ export class LocalDemoBackend implements OfficeBackend {
       whiteboardStrokes,
       whiteboardStickies,
       dartScores,
+      golfScores,
+      krustyKashConfig: normalizeKrustyKashConfig(
+        readJson<Partial<KrustyKashConfig> | null>(DEMO_KK_CONFIG_KEY, null)
+      ),
     };
   }
 
@@ -518,10 +480,6 @@ export class LocalDemoBackend implements OfficeBackend {
     if (this.pruneTimer !== null) {
       window.clearInterval(this.pruneTimer);
       this.pruneTimer = null;
-    }
-    if (this.unloadHandler) {
-      window.removeEventListener('beforeunload', this.unloadHandler);
-      this.unloadHandler = null;
     }
     if (this.profile && (this.channel || this.lanRelayActive)) {
       this.post({ kind: 'presence_leave', senderId: this.profile.id });
@@ -536,7 +494,6 @@ export class LocalDemoBackend implements OfficeBackend {
     }
     this.lanRelayActive = false;
     this.peers.clear();
-    this.localPresence = null;
   }
 
   async disconnect(): Promise<void> {
@@ -556,12 +513,8 @@ export class LocalDemoBackend implements OfficeBackend {
   }
 
   private post(body: BroadcastBody): void {
-    const wireBody: BroadcastBody =
-      body.kind === 'presence_ping'
-        ? { ...body, state: encodePresenceForWire(body.state) }
-        : body;
     const envelope: BroadcastEnvelope = {
-      ...wireBody,
+      ...body,
       tabId: this.tabId,
       msgId: makeId('m'),
     };
@@ -600,12 +553,7 @@ export class LocalDemoBackend implements OfficeBackend {
     switch (msg.kind) {
       case 'presence_ping': {
         const isNew = !this.peers.has(msg.senderId);
-        this.peers.set(msg.senderId, {
-          ...msg.state,
-          avatar: sanitizeAvatarConfig(msg.state.avatar),
-          floorId: normalizeFloorId(msg.state.floorId),
-          lastSeen: Date.now(),
-        });
+        this.peers.set(msg.senderId, { ...msg.state, lastSeen: Date.now() });
         this.emitPresence();
         if (isNew && this.localPresence && this.profile) {
           this.post({
@@ -622,63 +570,18 @@ export class LocalDemoBackend implements OfficeBackend {
         }
         break;
       }
-      case 'walk_target': {
-        const floorId = normalizeFloorId(msg.payload.floorId);
-        const peer = this.peers.get(msg.senderId);
-        if (peer) {
-          const prevFloor = normalizeFloorId(peer.floorId);
-          const nextFloor = msg.payload.floorId ? floorId : prevFloor;
-          this.peers.set(msg.senderId, {
-            ...peer,
-            floorId: nextFloor,
-            lastSeen: Date.now(),
-          });
-          if (nextFloor !== prevFloor) {
-            this.emitPresence();
-          }
-        }
-        this.handlers.onWalkTarget?.({ ...msg.payload, floorId });
+      case 'walk_target':
+        this.handlers.onWalkTarget?.(msg.payload);
         break;
-      }
-      case 'vel_update': {
-        // Duel velocity packets carry duelId and must never mutate office PresenceState
-        const floorId = normalizeFloorId(msg.payload.floorId);
-        if (!msg.payload.duelId) {
-          const peer = this.peers.get(msg.senderId);
-          if (peer) {
-            const prevFloor = normalizeFloorId(peer.floorId);
-            const nextFloor = msg.payload.floorId ? floorId : prevFloor;
-            this.peers.set(msg.senderId, {
-              ...peer,
-              x: msg.payload.x,
-              y: msg.payload.y,
-              dir: msg.payload.dir,
-              sittingChairId: msg.payload.sittingChairId,
-              floorId: nextFloor,
-              lastSeen: Date.now(),
-            });
-            if (nextFloor !== prevFloor) {
-              this.emitPresence();
-            }
-          }
-        }
-        this.handlers.onVelocityUpdate?.(
-          msg.payload.duelId ? msg.payload : { ...msg.payload, floorId }
-        );
+      case 'vel_update':
+        this.handlers.onVelocityUpdate?.(msg.payload);
         break;
-      }
-      case 'emote': {
-        const peer = this.peers.get(msg.payload.userId);
-        if (peer) {
-          this.peers.set(msg.payload.userId, {
-            ...peer,
-            activeEmote: msg.payload.emote,
-            lastSeen: Date.now(),
-          });
-        }
+      case 'emote':
         this.handlers.onEmote?.(msg.payload);
         break;
-      }
+      case 'soundboard':
+        this.handlers.onSoundboard?.(msg.payload);
+        break;
       case 'wb_batch':
         this.handlers.onWhiteboardBatch?.(msg.payload);
         break;
@@ -699,9 +602,6 @@ export class LocalDemoBackend implements OfficeBackend {
         break;
       case 'desk_custom':
         this.handlers.onDeskCustomizationUpdated?.(msg.customization);
-        break;
-      case 'desk_custom_deleted':
-        this.handlers.onDeskCustomizationDeleted?.(msg.deskId);
         break;
       case 'chat':
         this.handlers.onChatMessage?.(msg.message);
@@ -761,41 +661,12 @@ export class LocalDemoBackend implements OfficeBackend {
       case 'attack':
         this.handlers.onAttack?.(msg.payload);
         break;
-      case 'damage': {
-        // Duel damage packets carry duelId and must never mutate office PresenceState
-        if (msg.payload.targetId && !msg.payload.duelId) {
-          const peer = this.peers.get(msg.payload.targetId);
-          if (peer) {
-            this.peers.set(msg.payload.targetId, {
-              ...peer,
-              hp: msg.payload.newHp,
-              isDead: msg.payload.killed,
-              lastSeen: Date.now(),
-            });
-          }
-        }
+      case 'damage':
         this.handlers.onDamage?.(msg.payload);
         break;
-      }
-      case 'respawn': {
-        // Duel respawn packets carry duelId and must never mutate office PresenceState
-        if (msg.payload.userId && !msg.payload.duelId) {
-          const peer = this.peers.get(msg.payload.userId);
-          if (peer) {
-            this.peers.set(msg.payload.userId, {
-              ...peer,
-              x: msg.payload.x,
-              y: msg.payload.y,
-              hp: msg.payload.hp,
-              maxHp: msg.payload.maxHp,
-              isDead: false,
-              lastSeen: Date.now(),
-            });
-          }
-        }
+      case 'respawn':
         this.handlers.onRespawn?.(msg.payload);
         break;
-      }
       case 'duel_invite':
         this.handlers.onDuelInvite?.(msg.payload);
         break;
@@ -811,16 +682,38 @@ export class LocalDemoBackend implements OfficeBackend {
       case 'hp_pack_pickup':
         this.handlers.onHealthPackPickup?.(msg.payload);
         break;
+      case 'golf_room_announce':
+        this.handlers.onGolfRoomAnnounce?.(msg.payload);
+        break;
+      case 'golf_join':
+        this.handlers.onGolfJoin?.(msg.payload);
+        break;
+      case 'golf_start':
+        this.handlers.onGolfStart?.(msg.payload);
+        break;
+      case 'golf_state':
+        this.handlers.onGolfState?.(msg.payload);
+        break;
+      case 'golf_bump':
+        this.handlers.onGolfBump?.(msg.payload);
+        break;
+      case 'golf_chaos':
+        this.handlers.onGolfChaos?.(msg.payload);
+        break;
+      case 'golf_hole_advance':
+        this.handlers.onGolfHoleAdvance?.(msg.payload);
+        break;
+      case 'golf_scores':
+        this.handlers.onGolfScoresUpdated?.(msg.scores);
+        break;
+      case 'kk_config':
+        this.handlers.onKrustyKashConfigUpdated?.(normalizeKrustyKashConfig(msg.config));
+        break;
     }
   }
 
   async updatePresence(state: PresenceState): Promise<void> {
-    this.localPresence = {
-      ...state,
-      avatar: sanitizeAvatarConfig(state.avatar),
-      floorId: normalizeFloorId(state.floorId),
-      lastSeen: Date.now(),
-    };
+    this.localPresence = { ...state, lastSeen: Date.now() };
     this.peers.set(state.userId, this.localPresence);
     this.post({
       kind: 'presence_ping',
@@ -832,41 +725,32 @@ export class LocalDemoBackend implements OfficeBackend {
 
   broadcastWalkTarget(payload: WalkTargetPayload): void {
     if (!this.profile) return;
-    const normalized: WalkTargetPayload = {
-      ...payload,
-      floorId: normalizeFloorId(payload.floorId ?? this.localPresence?.floorId),
-    };
     if (this.localPresence) {
-      this.localPresence.x = normalized.fromX;
-      this.localPresence.y = normalized.fromY;
-      this.localPresence.floorId = normalized.floorId;
+      this.localPresence.x = payload.fromX;
+      this.localPresence.y = payload.fromY;
     }
-    this.post({ kind: 'walk_target', senderId: this.profile.id, payload: normalized });
+    this.post({ kind: 'walk_target', senderId: this.profile.id, payload });
   }
 
   broadcastVelocity(payload: VelocityPayload): void {
     if (!this.profile) return;
-    if (payload.duelId) {
-      this.post({ kind: 'vel_update', senderId: this.profile.id, payload });
-      return;
-    }
-    const normalized: VelocityPayload = {
-      ...payload,
-      floorId: normalizeFloorId(payload.floorId ?? this.localPresence?.floorId),
-    };
     if (this.localPresence) {
-      this.localPresence.x = normalized.x;
-      this.localPresence.y = normalized.y;
-      this.localPresence.dir = normalized.dir;
-      this.localPresence.sittingChairId = normalized.sittingChairId;
-      this.localPresence.floorId = normalized.floorId;
+      this.localPresence.x = payload.x;
+      this.localPresence.y = payload.y;
+      this.localPresence.dir = payload.dir;
+      this.localPresence.sittingChairId = payload.sittingChairId;
     }
-    this.post({ kind: 'vel_update', senderId: this.profile.id, payload: normalized });
+    this.post({ kind: 'vel_update', senderId: this.profile.id, payload });
   }
 
   broadcastEmote(payload: EmotePayload): void {
     if (!this.profile) return;
     this.post({ kind: 'emote', senderId: this.profile.id, payload });
+  }
+
+  broadcastSoundboard(payload: SoundboardPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'soundboard', senderId: this.profile.id, payload });
   }
 
   broadcastWhiteboardBatch(payload: WhiteboardBatchPayload): void {
@@ -923,21 +807,44 @@ export class LocalDemoBackend implements OfficeBackend {
     this.post({ kind: 'hp_pack_pickup', senderId: this.profile.id, payload });
   }
 
+  broadcastGolfRoomAnnounce(payload: GolfRoomAnnouncePayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'golf_room_announce', senderId: this.profile.id, payload });
+  }
+
+  broadcastGolfJoin(payload: GolfJoinPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'golf_join', senderId: this.profile.id, payload });
+  }
+
+  broadcastGolfStart(payload: GolfStartPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'golf_start', senderId: this.profile.id, payload });
+  }
+
+  broadcastGolfState(payload: GolfStatePayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'golf_state', senderId: this.profile.id, payload });
+  }
+
+  broadcastGolfBump(payload: GolfBumpPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'golf_bump', senderId: this.profile.id, payload });
+  }
+
+  broadcastGolfChaos(payload: GolfChaosPayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'golf_chaos', senderId: this.profile.id, payload });
+  }
+
+  broadcastGolfHoleAdvance(payload: GolfHoleAdvancePayload): void {
+    if (!this.profile) return;
+    this.post({ kind: 'golf_hole_advance', senderId: this.profile.id, payload });
+  }
+
   async saveLayout(layout: OfficeLayout): Promise<void> {
     if (!this.profile || !isAdminRole(this.profile.role)) {
       throw new Error('Only admins can save the global office layout');
-    }
-    const floorsList = layout.floors && layout.floors.length > 0 ? layout.floors : [layout];
-    if (floorsList.length > MAX_FLOORS) {
-      throw new Error(
-        `Cannot save layout: floor count (${floorsList.length}) exceeds maximum of ${MAX_FLOORS}.`
-      );
-    }
-    const totalTiles = floorsList.reduce((sum, f) => sum + f.width * f.height, 0);
-    if (totalTiles > MAX_TOTAL_TILES) {
-      throw new Error(
-        `Cannot save layout: total tile count (${totalTiles.toLocaleString()}) exceeds maximum of ${MAX_TOTAL_TILES.toLocaleString()}.`
-      );
     }
     writeJson(LAYOUT_KEY, layout);
     this.post({ kind: 'layout', senderId: this.profile.id, layout });
@@ -946,20 +853,6 @@ export class LocalDemoBackend implements OfficeBackend {
 
   async resetLayout(defaultLayout: OfficeLayout): Promise<void> {
     await this.saveLayout(defaultLayout);
-  }
-
-  private removeDeskCustomizationLocal(deskId: string): void {
-    try {
-      localStorage.removeItem(`desk:${deskId}`);
-    } catch {
-      // ignore storage errors
-    }
-    const index = readJson<string[]>(DESK_CUSTOM_INDEX_KEY, []).filter((id) => id !== deskId);
-    writeJson(DESK_CUSTOM_INDEX_KEY, index);
-    if (this.profile) {
-      this.post({ kind: 'desk_custom_deleted', senderId: this.profile.id, deskId });
-    }
-    this.handlers.onDeskCustomizationDeleted?.(deskId);
   }
 
   async claimDesk(
@@ -972,16 +865,12 @@ export class LocalDemoBackend implements OfficeBackend {
     if (takenByOther) {
       throw new Error(`Desk already claimed by ${takenByOther.ownerName}`);
     }
-    const prevOwnDesks = existing.filter((a) => a.userId === userId && a.deskId !== deskId);
     const filtered = existing.filter((a) => a.userId !== userId && a.deskId !== deskId);
     const next: DeskAssignment[] = [
       ...filtered,
       { deskId, userId, ownerName, claimedAt: new Date().toISOString() },
     ];
     writeJson(DESK_ASSIGN_KEY, next);
-    for (const prev of prevOwnDesks) {
-      this.removeDeskCustomizationLocal(prev.deskId);
-    }
     if (this.profile) {
       this.post({ kind: 'desk_assign', senderId: this.profile.id, assignments: next });
     }
@@ -990,16 +879,12 @@ export class LocalDemoBackend implements OfficeBackend {
   }
 
   async unclaimDesk(deskId: string): Promise<DeskAssignment[]> {
-    if (!this.profile) throw new Error('Not signed in');
     const existing = readJson<DeskAssignment[]>(DESK_ASSIGN_KEY, []);
-    const target = existing.find((a) => a.deskId === deskId);
-    if (target && target.userId !== this.profile.id && !isAdminRole(this.profile.role)) {
-      throw new Error('Only the desk owner or an admin can unclaim this desk');
-    }
     const next = existing.filter((a) => a.deskId !== deskId);
     writeJson(DESK_ASSIGN_KEY, next);
-    this.removeDeskCustomizationLocal(deskId);
-    this.post({ kind: 'desk_assign', senderId: this.profile.id, assignments: next });
+    if (this.profile) {
+      this.post({ kind: 'desk_assign', senderId: this.profile.id, assignments: next });
+    }
     this.handlers.onDeskAssignmentsUpdated?.(next);
     return next;
   }
@@ -1128,6 +1013,37 @@ export class LocalDemoBackend implements OfficeBackend {
     return next;
   }
 
+  async submitGolfScore(
+    entry: Omit<GolfScore, 'id' | 'userId' | 'createdAt'>
+  ): Promise<GolfScore[]> {
+    if (!this.profile) throw new Error('Not signed in');
+    const row: GolfScore = {
+      id: makeId('golf'),
+      userId: this.profile.id,
+      playerName: entry.playerName.trim().slice(0, 40) || this.profile.displayName,
+      totalStrokes: Math.max(3, Math.min(150, Math.round(entry.totalStrokes))),
+      parTotal: Math.max(6, Math.min(60, Math.round(entry.parTotal))),
+      holesPlayed: entry.holesPlayed === 3 ? 3 : 9,
+      holeInOnes: Math.max(0, Math.min(9, Math.round(entry.holeInOnes))),
+      chaosMode: Boolean(entry.chaosMode),
+      multiplayer: Boolean(entry.multiplayer),
+      createdAt: new Date().toISOString(),
+    };
+    const existing = readJson<GolfScore[]>(GOLF_SCORES_KEY, []);
+    const next = [...existing, row]
+      .sort(
+        (a, b) =>
+          a.totalStrokes - b.totalStrokes ||
+          b.holeInOnes - a.holeInOnes ||
+          a.createdAt.localeCompare(b.createdAt)
+      )
+      .slice(0, 50);
+    writeJson(GOLF_SCORES_KEY, next);
+    this.post({ kind: 'golf_scores', senderId: this.profile.id, scores: next });
+    this.handlers.onGolfScoresUpdated?.(next);
+    return next;
+  }
+
   async listProfiles(): Promise<UserProfile[]> {
     const out: UserProfile[] = [];
     for (const p of this.peers.values()) {
@@ -1137,6 +1053,7 @@ export class LocalDemoBackend implements OfficeBackend {
         roleTitle: p.roleTitle,
         role: p.role,
         avatar: p.avatar,
+        krustyKash: p.krustyKash ?? 0,
       });
     }
     if (this.profile && !out.some((u) => u.id === this.profile!.id)) {
@@ -1168,6 +1085,7 @@ export class LocalDemoBackend implements OfficeBackend {
       roleTitle: nextPeer.roleTitle,
       role: nextPeer.role,
       avatar: nextPeer.avatar,
+      krustyKash: nextPeer.krustyKash ?? 0,
     };
   }
 
@@ -1203,6 +1121,7 @@ export class LocalDemoBackend implements OfficeBackend {
       roleTitle: peer ? peer.roleTitle : this.profile.roleTitle,
       role: peer ? peer.role : this.profile.role,
       avatar: nextAvatar,
+      krustyKash: peer ? (peer.krustyKash ?? 0) : this.profile.krustyKash,
     };
   }
 
@@ -1238,5 +1157,54 @@ export class LocalDemoBackend implements OfficeBackend {
     }
     localStorage.removeItem(DEMO_INVITE_KEY);
     return null;
+  }
+
+  async awardDuelKrustyKash(
+    duelId: string,
+    _reason: 'ko' | 'forfeit' | 'disconnect'
+  ): Promise<{ awarded: boolean; amount: number; balance: number }> {
+    if (!this.profile) throw new Error('Not signed in');
+    const rewarded = readJson<string[]>(DEMO_AWARDED_DUELS_KEY, []);
+    const currentBalance =
+      typeof this.profile.krustyKash === 'number'
+        ? this.profile.krustyKash
+        : readJson<number>(DEMO_KRUSTY_KASH_KEY, 0);
+
+    const cfg = normalizeKrustyKashConfig(
+      readJson<Partial<KrustyKashConfig> | null>(DEMO_KK_CONFIG_KEY, null)
+    );
+    const amount = computeEffectiveKrustyKash(cfg, 'duel_win');
+
+    if (amount <= 0 || rewarded.includes(duelId)) {
+      return { awarded: false, amount: 0, balance: currentBalance };
+    }
+
+    const nextRewarded = [...rewarded, duelId].slice(-200);
+    writeJson(DEMO_AWARDED_DUELS_KEY, nextRewarded);
+    const nextBalance = currentBalance + amount;
+    writeJson(DEMO_KRUSTY_KASH_KEY, nextBalance);
+
+    this.profile = { ...this.profile, krustyKash: nextBalance };
+    sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
+    if (this.localPresence) {
+      this.localPresence = { ...this.localPresence, krustyKash: nextBalance };
+      await this.updatePresence(this.localPresence);
+    }
+    this.handlers.onProfileKrustyKashUpdated?.(this.profile.id, nextBalance);
+    return { awarded: true, amount, balance: nextBalance };
+  }
+
+  async saveKrustyKashConfig(config: KrustyKashConfig): Promise<KrustyKashConfig> {
+    if (!this.profile || !isAdminRole(this.profile.role)) {
+      throw new Error('Only admins can update Krusty Kash configuration');
+    }
+    const saved = normalizeKrustyKashConfig({
+      ...config,
+      updatedAt: new Date().toISOString(),
+    });
+    writeJson(DEMO_KK_CONFIG_KEY, saved);
+    this.post({ kind: 'kk_config', senderId: this.profile.id, config: saved });
+    this.handlers.onKrustyKashConfigUpdated?.(saved);
+    return saved;
   }
 }

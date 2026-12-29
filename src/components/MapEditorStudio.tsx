@@ -1,3 +1,4 @@
+import * as Popover from '@radix-ui/react-popover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import {
@@ -18,60 +19,42 @@ import {
   ZOOM_STEPS,
   type CameraState,
 } from '../engine/camera';
+import { ensureLowerFloor } from '../engine/lowerFloor';
 import {
-  addFloorToLayout,
-  deleteFloorFromLayout,
-  duplicateFloorInLayout,
-  getFloorAsLayout,
-  getLayoutFloors,
-  MAX_FLOORS,
-  MAX_TOTAL_TILES,
-  pasteSelectionIntoFloor,
-  renameFloorInLayout,
-  reorderFloorInLayout,
-  replaceFloorInLayout,
-} from '../engine/floorUtils';
-import {
-  applyFloodFill,
-  applyPrefabStamp,
+  applyFloorEdit,
   applyTileList,
   applyTileRectFill,
   applyWallBox,
   clampMapDimensions,
   createBlankOfficeShell,
   createPlacedFurniture,
-  DEFAULT_EDITOR_LAYERS,
   findFurnitureInBox,
-  findPairedChairForDesk,
   findTopFurnitureAt,
-  getDeskPairedChairPlacement,
+  getEditableFloorView,
   hasOldOfficeOnLeft,
   MAX_MAP_HEIGHT,
   MAX_MAP_WIDTH,
   mergeSideBySideLayout,
   MIN_MAP_HEIGHT,
   MIN_MAP_WIDTH,
-  PREFAB_STAMPS,
+  removeLeftOldOffice,
   resizeOfficeLayout,
   rotateTileOrientation,
   snapTileCoord,
-  validateImportedLayout,
-  type EditorLayerVisibility,
-  type PrefabStampId,
 } from '../engine/mapEditorUtils';
-import { isBaseTileBlocking, isTileSolid } from '../engine/pathfinding';
 import { renderOfficeScene, type EditorPreview } from '../engine/renderer';
 import type { Direction } from '../types/avatar';
 import {
+  getSignboardFootprint,
+  normalizeSignboardConfig,
   TILE_SIZE,
   type DeskAssignment,
   type DeskCustomization,
-  type FloorTheme,
-  type FurnitureItem,
+  type FloorLevel,
   type FurnitureType,
   type LightingMode,
-  type OfficeFloor,
   type OfficeLayout,
+  type SignboardConfig,
   type TileType,
 } from '../types/office';
 import {
@@ -82,33 +65,37 @@ import {
   type CatalogDragPayload,
 } from '../data/editorCatalog';
 import {
+  IconChevronDown,
+  IconClose,
   IconCube,
+  IconEdit,
   IconFit,
+  IconGrid,
+  IconMinus,
+  IconPlus,
+  IconSearch,
   IconTurnLeft,
   IconTurnRight,
 } from './PixelIcons';
 import { RgbColorWheel } from './RgbColorWheel';
+import { SignboardEditorModal } from './SignboardEditorModal';
 
 type StudioMode =
   | 'select'
   | 'brush'
   | 'rect_fill'
   | 'wall_box'
-  | 'fill'
-  | 'eyedropper'
   | 'place_furniture'
-  | 'place_prefab'
   | 'rotate'
   | 'delete'
   | 'spawn'
   | 'zone';
 
-type NewFloorTheme = 'office' | 'rooftop' | 'arcade';
+type FurnitureCategory = 'all' | 'desks' | 'seating' | 'lounge' | 'kitchen' | 'decor';
+type TileCategory = 'all' | 'floors' | 'walls' | 'dividers' | 'atrium';
 
 interface MapEditorStudioProps {
   initialLayout: OfficeLayout;
-  initialFloorId?: string;
-  floorLabel?: string;
   deskAssignments: DeskAssignment[];
   deskCustomizations: Record<string, DeskCustomization>;
   floorLampStates: Record<string, boolean>;
@@ -121,54 +108,179 @@ interface MapEditorStudioProps {
 
 const MAX_UNDO = 50;
 const SNAP_OPTIONS: ReadonlyArray<{ px: number; label: string; title: string }> = [
-  { px: 1, label: 'FREE', title: 'Free Move (1px) — hold Alt to temporarily snap to tile' },
+  { px: 1, label: 'FREE', title: 'Free Move (1px) — hold Alt to snap to tile' },
   { px: 4, label: '4px', title: 'Snap to 4px sub-grid' },
   { px: 8, label: '8px', title: 'Snap to 8px quarter-tile grid' },
-  { px: 32, label: 'TILE', title: 'Snap to Tile (32px) — hold Alt for temporary free move' },
+  { px: 32, label: 'TILE', title: 'Snap to Tile (32px) — hold Alt for free move' },
 ];
 
-const MODE_BUTTONS: { id: StudioMode; label: string; keyHint: string; title: string }[] = [
-  { id: 'select', label: 'SELECT', keyHint: 'V', title: 'Select / Move / Box-Select (V)' },
-  { id: 'brush', label: 'BRUSH', keyHint: 'B', title: 'Paint tiles (B)' },
-  { id: 'rect_fill', label: 'RECT', keyHint: 'G', title: 'Rectangle tile fill (G)' },
-  { id: 'wall_box', label: 'WALL', keyHint: 'W', title: 'Rectangle wall box (W)' },
-  { id: 'fill', label: 'FILL', keyHint: 'F', title: 'Flood fill contiguous tiles (F)' },
-  { id: 'eyedropper', label: 'PICK', keyHint: 'I', title: 'Eyedropper: pick tile or furniture (I)' },
-  { id: 'rotate', label: 'ROTATE', keyHint: 'R', title: 'Rotate object or tile 90° (R)' },
-  { id: 'delete', label: 'DELETE', keyHint: 'X', title: 'Delete objects or zones (X)' },
-  { id: 'spawn', label: 'SPAWN', keyHint: '', title: 'Move floor spawn point' },
-  { id: 'zone', label: 'ZONE', keyHint: '', title: 'Place a zone label' },
+const FURNITURE_CATEGORY_MAP: Record<FurnitureType, Exclude<FurnitureCategory, 'all'>> = {
+  desk_slot: 'desks',
+  reception_desk: 'desks',
+  conf_table: 'desks',
+  cafe_table: 'desks',
+  whiteboard: 'desks',
+  chair: 'seating',
+  sofa: 'seating',
+  jukebox: 'lounge',
+  ping_pong: 'lounge',
+  dartboard: 'lounge',
+  rug_lounge: 'lounge',
+  rug_entry: 'lounge',
+  coffee_machine: 'kitchen',
+  vending_machine: 'kitchen',
+  water_cooler: 'kitchen',
+  kitchen_counter: 'kitchen',
+  bookshelf: 'decor',
+  shelf: 'decor',
+  cabinet: 'decor',
+  filing_cabinet: 'decor',
+  plant: 'decor',
+  atrium_tree: 'decor',
+  floor_lamp: 'decor',
+  signboard: 'decor',
+  elevator: 'decor',
+  stairs_up: 'decor',
+  stairs_down: 'decor',
+  arcade_cabinet: 'lounge',
+  patio_umbrella: 'decor',
+  planter_box: 'decor',
+  treadmill: 'lounge',
+  bench_press: 'lounge',
+  dumbbell_rack: 'lounge',
+  yoga_mat: 'lounge',
+  punching_bag: 'lounge',
+  pullup_rig: 'lounge',
+};
+
+const TILE_CATEGORY_MAP: Record<TileType, Exclude<TileCategory, 'all'>> = {
+  floor_check: 'floors',
+  floor_wood: 'floors',
+  floor_lounge: 'floors',
+  floor_kitchen: 'floors',
+  floor_carpet_blue: 'floors',
+  floor_carpet_amber: 'floors',
+  wall_front: 'walls',
+  wall_side: 'walls',
+  wall_top: 'walls',
+  window: 'walls',
+  window_side: 'walls',
+  glass_wall: 'walls',
+  glass_wall_v: 'walls',
+  divider_blue: 'dividers',
+  divider_blue_v: 'dividers',
+  divider_amber: 'dividers',
+  divider_amber_v: 'dividers',
+  void: 'atrium',
+  empty: 'atrium',
+  floor_rooftop_deck: 'floors',
+  floor_rooftop_turf: 'floors',
+  floor_rooftop_concrete: 'floors',
+  floor_arcade: 'floors',
+  floor_gym: 'floors',
+  floor_void: 'atrium',
+  wall_arcade: 'walls',
+  railing: 'dividers',
+  railing_v: 'dividers',
+};
+
+const FURNITURE_CAT_TABS: ReadonlyArray<{ id: FurnitureCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'desks', label: 'Desks' },
+  { id: 'seating', label: 'Seating' },
+  { id: 'lounge', label: 'Lounge' },
+  { id: 'kitchen', label: 'Kitchen' },
+  { id: 'decor', label: 'Decor' },
+];
+
+const TILE_CAT_TABS: ReadonlyArray<{ id: TileCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'floors', label: 'Floors' },
+  { id: 'walls', label: 'Walls' },
+  { id: 'dividers', label: 'Dividers' },
+  { id: 'atrium', label: 'Cutout' },
 ];
 
 const DIR_BUTTONS: { dir: Direction; label: string }[] = [
-  { dir: 'down', label: '↓ S' },
-  { dir: 'left', label: '← W' },
-  { dir: 'up', label: '↑ N' },
-  { dir: 'right', label: '→ E' },
+  { dir: 'up', label: 'N' },
+  { dir: 'right', label: 'E' },
+  { dir: 'down', label: 'S' },
+  { dir: 'left', label: 'W' },
 ];
 
-const LAYER_ITEMS: ReadonlyArray<{ key: keyof EditorLayerVisibility; label: string }> = [
-  { key: 'floor', label: 'Floor' },
-  { key: 'walls', label: 'Walls' },
-  { key: 'rugs', label: 'Rugs' },
-  { key: 'furniture', label: 'Furniture' },
-  { key: 'zones', label: 'Zones' },
-  { key: 'collision', label: 'Collision Overlay' },
-  { key: 'chairLinks', label: 'Chair Links' },
-];
+function ToolIcon({ mode }: { mode: Exclude<StudioMode, 'place_furniture'> }) {
+  const cls = 'w-4 h-4 shrink-0';
+  switch (mode) {
+    case 'select':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 3l14 9-6 1.5L9.5 20z" />
+        </svg>
+      );
+    case 'brush':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M9.06 11.9l8.07-8.06a2.85 2.85 0 114.03 4.03l-8.06 8.08" />
+          <path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 00-3-3.02z" />
+        </svg>
+      );
+    case 'rect_fill':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" fill="currentColor" fillOpacity="0.22" />
+          <path d="M3 9h18M9 3v18" />
+        </svg>
+      );
+    case 'wall_box':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="4" width="16" height="16" rx="1.5" />
+          <rect x="8" y="8" width="8" height="8" rx="1" strokeDasharray="2 2" strokeOpacity="0.55" />
+        </svg>
+      );
+    case 'rotate':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 12a9 9 0 11-2.64-6.36" />
+          <path d="M21 3v6h-6" />
+        </svg>
+      );
+    case 'delete':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" />
+        </svg>
+      );
+    case 'spawn':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 21s7-5.6 7-11a7 7 0 10-14 0c0 5.4 7 11 7 11z" />
+          <circle cx="12" cy="10" r="2.5" />
+        </svg>
+      );
+    case 'zone':
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 21V4m0 0h11l-2 4 2 4H4" />
+        </svg>
+      );
+  }
+}
 
-const FLOOR_THEME_OPTIONS: ReadonlyArray<{ id: NewFloorTheme; label: string; dot: string }> = [
-  { id: 'office', label: 'Office', dot: 'bg-sky-400' },
-  { id: 'rooftop', label: 'Rooftop', dot: 'bg-emerald-400' },
-  { id: 'arcade', label: 'Arcade', dot: 'bg-pink-400' },
+const MODE_BUTTONS: ReadonlyArray<{
+  id: Exclude<StudioMode, 'place_furniture'>;
+  label: string;
+  keyHint: string;
+}> = [
+  { id: 'select', label: 'Select', keyHint: 'V' },
+  { id: 'brush', label: 'Brush', keyHint: 'B' },
+  { id: 'rect_fill', label: 'Fill', keyHint: 'G' },
+  { id: 'wall_box', label: 'Wall', keyHint: 'W' },
+  { id: 'rotate', label: 'Rotate', keyHint: 'R' },
+  { id: 'delete', label: 'Erase', keyHint: 'X' },
+  { id: 'spawn', label: 'Spawn', keyHint: '' },
+  { id: 'zone', label: 'Zone', keyHint: '' },
 ];
-
-const FLOOR_THEME_DOT: Record<FloorTheme, string> = {
-  office: 'bg-sky-400',
-  rooftop: 'bg-emerald-400',
-  arcade: 'bg-pink-400',
-  custom: 'bg-amber-400',
-};
 
 function isTextInputTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -176,130 +288,8 @@ function isTextInputTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
 }
 
-function parseDimInput(raw: string, fallback: number): number {
-  const trimmed = raw.trim();
-  if (!trimmed) return fallback;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function isRugLayerItem(type: FurnitureType): boolean {
-  return type === 'rug_lounge' || type === 'rug_entry' || type === 'yoga_mat';
-}
-
-function isFurnitureItemVisible(item: FurnitureItem, layers: EditorLayerVisibility): boolean {
-  return isRugLayerItem(item.type) ? layers.rugs : layers.furniture;
-}
-
-function findVisibleTopFurnitureAt(
-  layout: OfficeLayout,
-  fx: number,
-  fy: number,
-  layers: EditorLayerVisibility
-): FurnitureItem | null {
-  if (!layers.furniture && !layers.rugs) return null;
-  if (layers.furniture && layers.rugs) return findTopFurnitureAt(layout, fx, fy);
-  const filtered: OfficeLayout = {
-    ...layout,
-    furniture: layout.furniture.filter((f) => isFurnitureItemVisible(f, layers)),
-  };
-  return findTopFurnitureAt(filtered, fx, fy);
-}
-
-function normalizeToV2Layout(raw: OfficeLayout): OfficeLayout {
-  const cloned = cloneLayout(raw);
-  const floors = getLayoutFloors(cloned);
-  const primary = floors[0];
-  return {
-    schemaVersion: 2,
-    defaultFloorId:
-      cloned.defaultFloorId && floors.some((f) => f.id === cloned.defaultFloorId)
-        ? cloned.defaultFloorId
-        : primary.id,
-    floors,
-    width: primary.width,
-    height: primary.height,
-    tiles: primary.tiles,
-    furniture: primary.furniture,
-    zones: primary.zones,
-    spawn: primary.spawn,
-  };
-}
-
-function resolveFloorId(layout: OfficeLayout, preferredId?: string): string {
-  const floors = getLayoutFloors(layout);
-  if (preferredId && floors.some((f) => f.id === preferredId)) return preferredId;
-  if (layout.defaultFloorId && floors.some((f) => f.id === layout.defaultFloorId)) {
-    return layout.defaultFloorId;
-  }
-  return floors[0].id;
-}
-
-function isWallTile(tile: TileType): boolean {
-  return (
-    tile.startsWith('wall_') ||
-    tile.startsWith('divider_') ||
-    tile.startsWith('glass_wall') ||
-    tile === 'window' ||
-    tile === 'window_side' ||
-    tile === 'railing' ||
-    tile === 'railing_v'
-  );
-}
-
-const PrefabMiniPreview: React.FC<{ id: PrefabStampId }> = ({ id }) => {
-  if (id === 'desk_cluster_4') {
-    return (
-      <div className="w-12 h-9 rounded border border-sky-400/50 bg-[#1e3a5f] p-1 grid grid-cols-2 grid-rows-2 gap-1 shrink-0">
-        <div className="rounded-sm bg-amber-300/85 border border-slate-900/40" />
-        <div className="rounded-sm bg-amber-300/85 border border-slate-900/40" />
-        <div className="rounded-sm bg-amber-300/85 border border-slate-900/40" />
-        <div className="rounded-sm bg-amber-300/85 border border-slate-900/40" />
-      </div>
-    );
-  }
-  if (id === 'meeting_pod') {
-    return (
-      <div className="w-12 h-9 rounded border border-amber-400/50 bg-[#4b3822] relative shrink-0 overflow-hidden">
-        <div className="absolute top-1 left-3 right-3 h-1 rounded-sm bg-slate-100/90" />
-        <div className="absolute top-3 left-2.5 right-2.5 bottom-2 rounded-sm bg-amber-500/80 border border-amber-200/70" />
-      </div>
-    );
-  }
-  if (id === 'kitchenette') {
-    return (
-      <div className="w-12 h-9 rounded border border-orange-400/50 bg-[#3a332e] relative shrink-0">
-        <div className="absolute top-1 left-1 right-1 h-2 rounded-sm bg-orange-200/80" />
-        <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-amber-300/85" />
-      </div>
-    );
-  }
-  if (id === 'lounge_corner') {
-    return (
-      <div className="w-12 h-9 rounded border border-indigo-400/50 bg-[#2b2640] relative shrink-0">
-        <div className="absolute inset-1.5 rounded-sm bg-indigo-500/35 border border-indigo-300/40" />
-        <div className="absolute top-1 left-2 right-2 h-2 rounded-sm bg-sky-300/85" />
-        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-amber-200/85" />
-      </div>
-    );
-  }
-  return (
-    <div className="w-12 h-9 rounded border border-pink-400/60 bg-[#1a1033] relative shrink-0">
-      <div className="absolute top-1 left-1 right-1 flex gap-0.5">
-        <span className="h-2.5 flex-1 rounded-sm bg-cyan-400/90" />
-        <span className="h-2.5 flex-1 rounded-sm bg-pink-400/90" />
-        <span className="h-2.5 flex-1 rounded-sm bg-violet-400/90" />
-        <span className="h-2.5 flex-1 rounded-sm bg-emerald-400/90" />
-      </div>
-      <div className="absolute bottom-1 left-2.5 right-3 h-2 rounded-sm bg-fuchsia-300/80" />
-    </div>
-  );
-};
-
 export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   initialLayout,
-  initialFloorId,
-  floorLabel,
   deskAssignments,
   deskCustomizations,
   floorLampStates,
@@ -309,68 +299,38 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   canResetDefault,
   onCancel,
 }) => {
-  const [initState] = useState(() => {
-    const full = normalizeToV2Layout(initialLayout);
-    const floorId = resolveFloorId(full, initialFloorId);
-    const floorView = getFloorAsLayout(full, floorId);
-    return { full, floorId, floorView };
-  });
-
-  const [draftFull, setDraftFull] = useState<OfficeLayout>(initState.full);
-  const [activeFloorId, setActiveFloorId] = useState<string>(initState.floorId);
+  const [draft, setDraft] = useState<OfficeLayout>(() =>
+    ensureLowerFloor(cloneLayout(initialLayout))
+  );
   const [undoStack, setUndoStack] = useState<OfficeLayout[]>([]);
   const [redoStack, setRedoStack] = useState<OfficeLayout[]>([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  const [activeFloor, setActiveFloor] = useState<FloorLevel>(1);
   const [mode, setMode] = useState<StudioMode>('select');
   const [activeTile, setActiveTile] = useState<TileType>('floor_wood');
   const [activeFurniture, setActiveFurniture] = useState<FurnitureType>('desk_slot');
-  const [activePrefab, setActivePrefab] = useState<PrefabStampId>('desk_cluster_4');
   const [placeDir, setPlaceDir] = useState<Direction>('down');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [snapPx, setSnapPx] = useState<number>(1);
-  const [catalogTab, setCatalogTab] = useState<'furniture' | 'tiles' | 'prefabs'>('furniture');
+  const [catalogOpen, setCatalogOpen] = useState(true);
+  const [catalogTab, setCatalogTab] = useState<'furniture' | 'tiles'>('furniture');
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [furnitureCat, setFurnitureCat] = useState<FurnitureCategory>('all');
+  const [tileCat, setTileCat] = useState<TileCategory>('all');
   const [showGrid, setShowGrid] = useState(true);
   const [preview25D, setPreview25D] = useState(false);
   const [zoomIndex, setZoomIndex] = useState(0);
-  const [editorLayers, setEditorLayers] = useState<EditorLayerVisibility>(() => ({
-    ...DEFAULT_EDITOR_LAYERS,
-  }));
-  const [layersOpen, setLayersOpen] = useState(false);
-  const [layersPopoverPos, setLayersPopoverPos] = useState<{ top: number; right: number } | null>(
-    null
-  );
 
-  // Floor Manager inline popovers
-  const [addFloorOpen, setAddFloorOpen] = useState(false);
-  const [newFloorName, setNewFloorName] = useState('');
-  const [newFloorTheme, setNewFloorTheme] = useState<NewFloorTheme>('office');
-  const [renameFloorOpen, setRenameFloorOpen] = useState(false);
-  const [renameFloorName, setRenameFloorName] = useState('');
-  const [renameFloorShort, setRenameFloorShort] = useState('');
-
-  // Cross-floor clipboard
-  const clipboardRef = useRef<{
-    items: FurnitureItem[];
-    sourceFloorId: string;
-    lastPasteFloorId: string;
-    pasteCount: number;
-  }>({
-    items: [],
-    sourceFloorId: '',
-    lastPasteFloorId: '',
-    pasteCount: 0,
-  });
-  const [clipboardCount, setClipboardCount] = useState(0);
-  const [catalogQuery, setCatalogQuery] = useState('');
-
-  const [widthInput, setWidthInput] = useState(String(initState.floorView.width));
-  const [heightInput, setHeightInput] = useState(String(initState.floorView.height));
+  const [widthInput, setWidthInput] = useState(String(initialLayout.width));
+  const [heightInput, setHeightInput] = useState(String(initialLayout.height));
   const [zoneName, setZoneName] = useState('QUIET ZONE');
   const [zoneColor, setZoneColor] = useState('#38bdf8');
   const [catalogDrag, setCatalogDrag] = useState<CatalogDragPayload | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingSignboardId, setEditingSignboardId] = useState<string | null>(null);
   const [cursorReadout, setCursorReadout] = useState<{
     tx: number;
     ty: number;
@@ -378,52 +338,24 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     py: number;
   }>({ tx: 0, ty: 0, px: 0, py: 0 });
 
-  // Derived multi-floor views
-  const floors = useMemo(() => getLayoutFloors(draftFull), [draftFull]);
-  const activeFloorIndex = useMemo(() => {
-    const idx = floors.findIndex((f) => f.id === activeFloorId);
-    return idx >= 0 ? idx : 0;
-  }, [floors, activeFloorId]);
-  const activeFloor = floors[activeFloorIndex] ?? floors[0];
-  const draft = useMemo(
-    () => getFloorAsLayout(draftFull, activeFloor.id),
-    [draftFull, activeFloor.id]
-  );
-  const totalTilesUsed = useMemo(
-    () => floors.reduce((sum, f) => sum + f.width * f.height, 0),
-    [floors]
-  );
-  const tileBudgetWarning = totalTilesUsed > MAX_TOTAL_TILES * 0.8;
-
   // Live refs for 60fps canvas loop & event handlers
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const floatingBarRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const layersWrapRef = useRef<HTMLDivElement | null>(null);
-  const floorBarWrapRef = useRef<HTMLDivElement | null>(null);
-
-  const draftFullRef = useRef<OfficeLayout>(draftFull);
-  draftFullRef.current = draftFull;
-  const activeFloorIdRef = useRef<string>(activeFloor.id);
-  activeFloorIdRef.current = activeFloor.id;
   const draftRef = useRef<OfficeLayout>(draft);
   draftRef.current = draft;
-
+  const activeFloorRef = useRef<FloorLevel>(activeFloor);
+  activeFloorRef.current = activeFloor;
   const undoRef = useRef<OfficeLayout[]>(undoStack);
   undoRef.current = undoStack;
   const redoRef = useRef<OfficeLayout[]>(redoStack);
   redoRef.current = redoStack;
-  const cleanUndoIndexRef = useRef<number | null>(0);
-  const savingRef = useRef<boolean>(false);
   const modeRef = useRef<StudioMode>(mode);
   modeRef.current = mode;
   const activeTileRef = useRef<TileType>(activeTile);
   activeTileRef.current = activeTile;
   const activeFurnitureRef = useRef<FurnitureType>(activeFurniture);
   activeFurnitureRef.current = activeFurniture;
-  const activePrefabRef = useRef<PrefabStampId>(activePrefab);
-  activePrefabRef.current = activePrefab;
   const placeDirRef = useRef<Direction>(placeDir);
   placeDirRef.current = placeDir;
   const selectedIdsRef = useRef<string[]>(selectedIds);
@@ -439,8 +371,6 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   showGridRef.current = showGrid;
   const preview25DRef = useRef<boolean>(preview25D);
   preview25DRef.current = preview25D;
-  const editorLayersRef = useRef<EditorLayerVisibility>(editorLayers);
-  editorLayersRef.current = editorLayers;
   const zoneNameRef = useRef<string>(zoneName);
   zoneNameRef.current = zoneName;
   const zoneColorRef = useRef<string>(zoneColor);
@@ -457,8 +387,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   floorLampStatesRef.current = floorLampStates;
 
   const cameraRef = useRef<CameraState>({
-    x: (initState.floorView.width * TILE_SIZE) / 2,
-    y: (initState.floorView.height * TILE_SIZE) / 2,
+    x: (initialLayout.width * TILE_SIZE) / 2,
+    y: (initialLayout.height * TILE_SIZE) / 2,
     baseScale: 1,
     zoomIndex: 0,
     viewMode: '2d',
@@ -482,6 +412,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     if (!alt) return snapPxRef.current;
     return snapPxRef.current === 32 ? 1 : 32;
   }, []);
+
   const dragStateRef = useRef<
     | null
     | { kind: 'pan'; lastX: number; lastY: number }
@@ -522,38 +453,40 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
   useEffect(() => {
     if (!statusMsg) return;
-    const t = window.setTimeout(() => setStatusMsg(null), 2800);
+    const t = window.setTimeout(() => setStatusMsg(null), 2600);
     return () => window.clearTimeout(t);
   }, [statusMsg]);
 
-  // Close popovers on outside click
-  useEffect(() => {
-    if (!layersOpen && !addFloorOpen && !renameFloorOpen) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (layersOpen && layersWrapRef.current && !layersWrapRef.current.contains(target)) {
-        setLayersOpen(false);
+  const eraseTopAt = useCallback(
+    (
+      floorView: OfficeLayout,
+      fx: number,
+      fy: number,
+      tx: number,
+      ty: number
+    ): { nextView: OfficeLayout; removedLabel: string; removedId?: string } | null => {
+      const hit = findTopFurnitureAt(floorView, fx, fy);
+      if (hit) {
+        const nextView = cloneLayout(floorView);
+        nextView.furniture = nextView.furniture.filter((f) => f.id !== hit.id);
+        return {
+          nextView,
+          removedLabel: FURNITURE_SPECS[hit.type].label,
+          removedId: hit.id,
+        };
       }
-      if (
-        (addFloorOpen || renameFloorOpen) &&
-        floorBarWrapRef.current &&
-        !floorBarWrapRef.current.contains(target)
-      ) {
-        setAddFloorOpen(false);
-        setRenameFloorOpen(false);
+      const zIdx = floorView.zones.findIndex(
+        (z) => Math.abs(z.x - tx) <= 1 && Math.abs(z.y - ty) <= 1
+      );
+      if (zIdx >= 0) {
+        const nextView = cloneLayout(floorView);
+        const [removed] = nextView.zones.splice(zIdx, 1);
+        return { nextView, removedLabel: `zone "${removed.label}"` };
       }
-    };
-    const onResize = () => {
-      if (layersOpen) setLayersOpen(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('resize', onResize);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('resize', onResize);
-    };
-  }, [layersOpen, addFloorOpen, renameFloorOpen]);
+      return null;
+    },
+    []
+  );
 
   const tileThumbs = useMemo(
     () =>
@@ -580,150 +513,44 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     [activeFurniture, placeDir]
   );
 
-  const normalizedQuery = catalogQuery.trim().toLowerCase();
-  const filteredFurniture = useMemo(() => {
-    if (!normalizedQuery) return FURNITURE_CHOICES;
-    return FURNITURE_CHOICES.filter(
-      (ft) =>
-        FURNITURE_SPECS[ft].label.toLowerCase().includes(normalizedQuery) ||
-        ft.toLowerCase().includes(normalizedQuery)
-    );
-  }, [normalizedQuery]);
-  const filteredTiles = useMemo(() => {
-    if (!normalizedQuery) return TILE_CHOICES;
-    return TILE_CHOICES.filter(
-      (t) =>
-        t.label.toLowerCase().includes(normalizedQuery) ||
-        t.id.toLowerCase().includes(normalizedQuery)
-    );
-  }, [normalizedQuery]);
-  const filteredPrefabs = useMemo(() => {
-    if (!normalizedQuery) return PREFAB_STAMPS;
-    return PREFAB_STAMPS.filter(
-      (s) =>
-        s.label.toLowerCase().includes(normalizedQuery) ||
-        s.desc.toLowerCase().includes(normalizedQuery) ||
-        s.id.toLowerCase().includes(normalizedQuery)
-    );
-  }, [normalizedQuery]);
-
-  const eraseTopAt = useCallback(
-    (
-      layout: OfficeLayout,
-      fx: number,
-      fy: number,
-      tx: number,
-      ty: number
-    ): {
-      next: OfficeLayout;
-      removedLabel: string;
-      removedId?: string;
-      removedIds?: string[];
-    } | null => {
-      const hit = findVisibleTopFurnitureAt(layout, fx, fy, editorLayersRef.current);
-      if (hit) {
-        const next = cloneLayout(layout);
-        const removeIds = new Set<string>([hit.id]);
-        if (hit.type === 'desk_slot') {
-          const pairedChair = findPairedChairForDesk(next, hit.id);
-          if (pairedChair) removeIds.add(pairedChair.id);
-        }
-        next.furniture = next.furniture.filter((f) => !removeIds.has(f.id));
-        return {
-          next,
-          removedLabel: FURNITURE_SPECS[hit.type].label,
-          removedId: hit.id,
-          removedIds: Array.from(removeIds),
-        };
-      }
-      if (editorLayersRef.current.zones) {
-        const zIdx = layout.zones.findIndex(
-          (z) => Math.abs(z.x - tx) <= 1 && Math.abs(z.y - ty) <= 1
-        );
-        if (zIdx >= 0) {
-          const next = cloneLayout(layout);
-          const [removed] = next.zones.splice(zIdx, 1);
-          return { next, removedLabel: `zone "${removed.label}"` };
-        }
-      }
-      return null;
-    },
-    []
-  );
-
-  const pushUndoSnapshot = useCallback((snapshotFull: OfficeLayout) => {
-    const prevLen = undoRef.current.length;
-    const nextUndo = [...undoRef.current, snapshotFull];
-    const trimmedCount = Math.max(0, nextUndo.length - MAX_UNDO);
-    const trimmed = trimmedCount > 0 ? nextUndo.slice(trimmedCount) : nextUndo;
-    if (cleanUndoIndexRef.current !== null) {
-      if (cleanUndoIndexRef.current > prevLen) {
-        cleanUndoIndexRef.current = null;
-      } else {
-        const shifted = cleanUndoIndexRef.current - trimmedCount;
-        cleanUndoIndexRef.current = shifted >= 0 ? shifted : null;
-      }
-    }
-    undoRef.current = trimmed;
-    redoRef.current = [];
-    setUndoStack(trimmed);
+  const pushUndoSnapshot = useCallback((snapshot: OfficeLayout) => {
+    setUndoStack((prev) => {
+      const next = [...prev, snapshot];
+      return next.length > MAX_UNDO ? next.slice(next.length - MAX_UNDO) : next;
+    });
     setRedoStack([]);
-    setDirty(cleanUndoIndexRef.current !== trimmed.length);
+    setDirty(true);
   }, []);
 
-  const previewFloorView = useCallback((nextFloorView: OfficeLayout) => {
-    const nextFull = replaceFloorInLayout(
-      draftFullRef.current,
-      activeFloorIdRef.current,
-      nextFloorView
-    );
-    draftFullRef.current = nextFull;
-    draftRef.current = getFloorAsLayout(nextFull, activeFloorIdRef.current);
-    setDraftFull(nextFull);
+  const commitLayout = useCallback((nextLayout: OfficeLayout, markDirty = true) => {
+    const prev = draftRef.current;
+    setUndoStack((u) => {
+      const out = [...u, cloneLayout(prev)];
+      return out.length > MAX_UNDO ? out.slice(out.length - MAX_UNDO) : out;
+    });
+    setRedoStack([]);
+    draftRef.current = nextLayout;
+    setDraft(nextLayout);
+    if (markDirty) setDirty(true);
   }, []);
 
-  const commitFullLayout = useCallback(
-    (nextFullRaw: OfficeLayout, nextFloorId?: string, markDirty = true) => {
-      const prevFull = draftFullRef.current;
-      const nextFull = normalizeToV2Layout(nextFullRaw);
-      const resolvedFloorId = resolveFloorId(nextFull, nextFloorId ?? activeFloorIdRef.current);
-      const prevLen = undoRef.current.length;
-      const nextUndo = [...undoRef.current, cloneLayout(prevFull)];
-      const trimmedCount = Math.max(0, nextUndo.length - MAX_UNDO);
-      const trimmed = trimmedCount > 0 ? nextUndo.slice(trimmedCount) : nextUndo;
-      if (cleanUndoIndexRef.current !== null) {
-        if (cleanUndoIndexRef.current > prevLen) {
-          cleanUndoIndexRef.current = null;
-        } else {
-          const shifted = cleanUndoIndexRef.current - trimmedCount;
-          cleanUndoIndexRef.current = shifted >= 0 ? shifted : null;
-        }
-      }
-      undoRef.current = trimmed;
-      redoRef.current = [];
-      setUndoStack(trimmed);
-      setRedoStack([]);
-      draftFullRef.current = nextFull;
-      activeFloorIdRef.current = resolvedFloorId;
-      draftRef.current = getFloorAsLayout(nextFull, resolvedFloorId);
-      setDraftFull(nextFull);
-      setActiveFloorId(resolvedFloorId);
-      if (markDirty) setDirty(cleanUndoIndexRef.current !== trimmed.length);
-      return { nextFull, resolvedFloorId };
-    },
-    []
-  );
-
-  const commitFloorView = useCallback(
-    (nextFloorView: OfficeLayout, markDirty = true) => {
-      const nextFull = replaceFloorInLayout(
-        draftFullRef.current,
-        activeFloorIdRef.current,
-        nextFloorView
+  const switchFloor = useCallback(
+    (nextFloor: FloorLevel) => {
+      if (activeFloorRef.current === nextFloor) return;
+      activeFloorRef.current = nextFloor;
+      setActiveFloor(nextFloor);
+      setSelection([]);
+      marqueeRectRef.current = null;
+      rectPreviewRef.current = null;
+      dragStateRef.current = null;
+      soundEngine.playSfx('uiClick');
+      flashStatus(
+        nextFloor === 1
+          ? 'Editing 2F Main Floor'
+          : 'Editing 1F Atrium Floor (cyan outline = 2F skylight)'
       );
-      commitFullLayout(nextFull, activeFloorIdRef.current, markDirty);
     },
-    [commitFullLayout]
+    [flashStatus, setSelection]
   );
 
   const fitView = useCallback((targetLayout?: OfficeLayout) => {
@@ -736,48 +563,24 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       l.width * TILE_SIZE,
       l.height * TILE_SIZE,
       rect.width,
-      rect.height
+      rect.height,
+      0.7
     );
     setZoomIndex(idx);
   }, []);
 
-  const switchEditorFloor = useCallback(
-    (nextFloorId: string, fullOverride?: OfficeLayout) => {
-      const targetFull = fullOverride ?? draftFullRef.current;
-      const resolvedId = resolveFloorId(targetFull, nextFloorId);
-      const floorView = getFloorAsLayout(targetFull, resolvedId);
-      dragStateRef.current = null;
-      rectPreviewRef.current = null;
-      marqueeRectRef.current = null;
-      setCatalogDrag(null);
-      setSelection([]);
-      setAddFloorOpen(false);
-      setRenameFloorOpen(false);
-      activeFloorIdRef.current = resolvedId;
-      draftRef.current = floorView;
-      setActiveFloorId(resolvedId);
-      setWidthInput(String(floorView.width));
-      setHeightInput(String(floorView.height));
-      fitView(floorView);
-    },
-    [fitView, setSelection]
-  );
-
-  // Sync camera mode when 2D / 2.5D preview toggled
   useEffect(() => {
     cameraRef.current.viewMode = preview25D ? '2.5d' : '2d';
     const el = containerRef.current;
     if (el) {
       const rect = el.getBoundingClientRect();
-      const targetCam: CameraState = preview25D
-        ? { ...cameraRef.current, yaw: cameraRef.current.yawTarget, squash: 0.7 }
-        : { ...cameraRef.current, yaw: 0, squash: 1 };
       cameraRef.current.baseScale = computeFitScale(
-        targetCam,
+        cameraRef.current,
         draftRef.current.width * TILE_SIZE,
         draftRef.current.height * TILE_SIZE,
         rect.width,
-        rect.height
+        rect.height,
+        0.7
       );
     }
   }, [preview25D]);
@@ -785,100 +588,49 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   const handleUndo = useCallback(() => {
     const stack = undoRef.current;
     if (stack.length === 0) return;
-    const previousFull = stack[stack.length - 1];
-    const currentFull = draftFullRef.current;
-    const nextUndo = stack.slice(0, -1);
-    const nextRedo = [...redoRef.current, cloneLayout(currentFull)];
-    undoRef.current = nextUndo;
-    redoRef.current = nextRedo;
-    setUndoStack(nextUndo);
-    setRedoStack(nextRedo);
-    dragStateRef.current = null;
-    rectPreviewRef.current = null;
-    marqueeRectRef.current = null;
-    setAddFloorOpen(false);
-    setRenameFloorOpen(false);
-    const prevFloorId = activeFloorIdRef.current;
-    const prevFloorW = draftRef.current.width;
-    const prevFloorH = draftRef.current.height;
-    const resolvedFloorId = resolveFloorId(previousFull, prevFloorId);
-    const previousView = getFloorAsLayout(previousFull, resolvedFloorId);
-    draftFullRef.current = previousFull;
-    activeFloorIdRef.current = resolvedFloorId;
-    draftRef.current = previousView;
-    setDraftFull(previousFull);
-    setActiveFloorId(resolvedFloorId);
-    setWidthInput(String(previousView.width));
-    setHeightInput(String(previousView.height));
-    if (resolvedFloorId !== prevFloorId) {
-      setSelection([]);
-      fitView(previousView);
-    } else {
-      const prevIds = selectedIdsRef.current;
-      if (prevIds.length > 0) {
-        const pruned = prevIds.filter((id) => previousView.furniture.some((f) => f.id === id));
-        if (pruned.length !== prevIds.length) setSelection(pruned);
-      }
-      if (previousView.width !== prevFloorW || previousView.height !== prevFloorH) {
-        fitView(previousView);
-      }
+    const previous = stack[stack.length - 1];
+    const current = draftRef.current;
+    setUndoStack(stack.slice(0, -1));
+    setRedoStack((r) => [...r, cloneLayout(current)]);
+    draftRef.current = previous;
+    setDraft(previous);
+    setWidthInput(String(previous.width));
+    setHeightInput(String(previous.height));
+    const prevIds = selectedIdsRef.current;
+    if (prevIds.length > 0) {
+      const fv = getEditableFloorView(previous, activeFloorRef.current);
+      const pruned = prevIds.filter((id) => fv.furniture.some((f) => f.id === id));
+      if (pruned.length !== prevIds.length) setSelection(pruned);
     }
-    setDirty(cleanUndoIndexRef.current !== nextUndo.length);
+    setDirty(true);
     soundEngine.playSfx('uiClick');
     flashStatus('Undo');
-  }, [fitView, flashStatus, setSelection]);
+  }, [flashStatus, setSelection]);
 
   const handleRedo = useCallback(() => {
     const stack = redoRef.current;
     if (stack.length === 0) return;
-    const nextFull = stack[stack.length - 1];
-    const currentFull = draftFullRef.current;
-    const nextRedo = stack.slice(0, -1);
-    const nextUndoRaw = [...undoRef.current, cloneLayout(currentFull)];
-    const trimmedCount = Math.max(0, nextUndoRaw.length - MAX_UNDO);
-    const nextUndo = trimmedCount > 0 ? nextUndoRaw.slice(trimmedCount) : nextUndoRaw;
-    if (cleanUndoIndexRef.current !== null && trimmedCount > 0) {
-      const shifted = cleanUndoIndexRef.current - trimmedCount;
-      cleanUndoIndexRef.current = shifted >= 0 ? shifted : null;
+    const next = stack[stack.length - 1];
+    const current = draftRef.current;
+    setRedoStack(stack.slice(0, -1));
+    setUndoStack((u) => {
+      const out = [...u, cloneLayout(current)];
+      return out.length > MAX_UNDO ? out.slice(out.length - MAX_UNDO) : out;
+    });
+    draftRef.current = next;
+    setDraft(next);
+    setWidthInput(String(next.width));
+    setHeightInput(String(next.height));
+    const prevIds = selectedIdsRef.current;
+    if (prevIds.length > 0) {
+      const fv = getEditableFloorView(next, activeFloorRef.current);
+      const pruned = prevIds.filter((id) => fv.furniture.some((f) => f.id === id));
+      if (pruned.length !== prevIds.length) setSelection(pruned);
     }
-    redoRef.current = nextRedo;
-    undoRef.current = nextUndo;
-    setRedoStack(nextRedo);
-    setUndoStack(nextUndo);
-    dragStateRef.current = null;
-    rectPreviewRef.current = null;
-    marqueeRectRef.current = null;
-    setAddFloorOpen(false);
-    setRenameFloorOpen(false);
-    const prevFloorId = activeFloorIdRef.current;
-    const prevFloorW = draftRef.current.width;
-    const prevFloorH = draftRef.current.height;
-    const resolvedFloorId = resolveFloorId(nextFull, prevFloorId);
-    const nextView = getFloorAsLayout(nextFull, resolvedFloorId);
-    draftFullRef.current = nextFull;
-    activeFloorIdRef.current = resolvedFloorId;
-    draftRef.current = nextView;
-    setDraftFull(nextFull);
-    setActiveFloorId(resolvedFloorId);
-    setWidthInput(String(nextView.width));
-    setHeightInput(String(nextView.height));
-    if (resolvedFloorId !== prevFloorId) {
-      setSelection([]);
-      fitView(nextView);
-    } else {
-      const prevIds = selectedIdsRef.current;
-      if (prevIds.length > 0) {
-        const pruned = prevIds.filter((id) => nextView.furniture.some((f) => f.id === id));
-        if (pruned.length !== prevIds.length) setSelection(pruned);
-      }
-      if (nextView.width !== prevFloorW || nextView.height !== prevFloorH) {
-        fitView(nextView);
-      }
-    }
-    setDirty(cleanUndoIndexRef.current !== nextUndo.length);
+    setDirty(true);
     soundEngine.playSfx('uiClick');
     flashStatus('Redo');
-  }, [fitView, flashStatus, setSelection]);
+  }, [flashStatus, setSelection]);
 
   const handleRotateAction = useCallback(
     (fallbackFx?: number, fallbackFy?: number) => {
@@ -891,8 +643,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (
         modeRef.current === 'brush' ||
         modeRef.current === 'rect_fill' ||
-        modeRef.current === 'wall_box' ||
-        modeRef.current === 'fill'
+        modeRef.current === 'wall_box'
       ) {
         const rotated = rotateTileOrientation(activeTileRef.current);
         if (rotated) {
@@ -905,12 +656,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         return;
       }
       const cur = draftRef.current;
+      const floor = activeFloorRef.current;
+      const fv = getEditableFloorView(cur, floor);
       const targetIds =
         selectedIdsRef.current.length > 0
           ? selectedIdsRef.current
           : fallbackFx !== undefined && fallbackFy !== undefined
           ? (() => {
-              const hit = findVisibleTopFurnitureAt(cur, fallbackFx, fallbackFy, editorLayersRef.current);
+              const hit = findTopFurnitureAt(fv, fallbackFx, fallbackFy);
               return hit ? [hit.id] : [];
             })()
           : [];
@@ -918,10 +671,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         if (fallbackFx !== undefined && fallbackFy !== undefined) {
           const tx = Math.floor(fallbackFx);
           const ty = Math.floor(fallbackFy);
-          const tile = cur.tiles[ty]?.[tx];
+          const tile = fv.tiles[ty]?.[tx];
           const rotated = tile ? rotateTileOrientation(tile) : null;
           if (rotated) {
-            commitFloorView(applyTileList(cur, [{ x: tx, y: ty }], rotated));
+            commitLayout(
+              applyFloorEdit(cur, floor, (view) =>
+                applyTileList(view, [{ x: tx, y: ty }], rotated)
+              )
+            );
             soundEngine.playSfx('uiClick');
             const label = TILE_CHOICES.find((t) => t.id === rotated)?.label ?? rotated;
             flashStatus(`Rotated tile: ${label}`);
@@ -931,39 +688,31 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       const idSet = new Set(targetIds);
-      const next = cloneLayout(cur);
       const rotatedIds: string[] = [];
       let lastLabel = '';
       let lastDir = '';
-      for (const item of next.furniture) {
-        if (!idSet.has(item.id)) continue;
-        if (item.type === 'chair' && item.meta?.pairedDeskId && idSet.has(item.meta.pairedDeskId)) {
+      const nextLayout = applyFloorEdit(cur, floor, (view) => {
+        const nextView = cloneLayout(view);
+        for (const item of nextView.furniture) {
+          if (!idSet.has(item.id)) continue;
+          const nextDir = rotateDirectionCW(item.dir ?? (item.type === 'chair' ? 'up' : 'down'));
+          const { w, h } =
+            item.type === 'signboard'
+              ? getSignboardFootprint(normalizeSignboardConfig(item.meta?.signboard), nextDir)
+              : getRotatedFootprint(item.type, nextDir);
+          item.dir = nextDir;
+          item.w = w;
+          item.h = h;
+          item.x = Math.max(0, Math.min(nextView.width - w, item.x));
+          item.y = Math.max(0, Math.min(nextView.height - h, item.y));
           rotatedIds.push(item.id);
-          continue;
+          lastLabel = FURNITURE_SPECS[item.type].label;
+          lastDir = nextDir.toUpperCase();
         }
-        const nextDir = rotateDirectionCW(item.dir ?? (item.type === 'chair' ? 'up' : 'down'));
-        const { w, h } = getRotatedFootprint(item.type, nextDir);
-        item.dir = nextDir;
-        item.w = w;
-        item.h = h;
-        item.x = Math.max(0, Math.min(next.width - w, item.x));
-        item.y = Math.max(0, Math.min(next.height - h, item.y));
-        rotatedIds.push(item.id);
-        lastLabel = FURNITURE_SPECS[item.type].label;
-        lastDir = nextDir.toUpperCase();
-
-        if (item.type === 'desk_slot') {
-          const pairedChair = findPairedChairForDesk(next, item.id);
-          if (pairedChair) {
-            const placement = getDeskPairedChairPlacement(item, next);
-            pairedChair.x = placement.x;
-            pairedChair.y = placement.y;
-            pairedChair.dir = placement.dir;
-          }
-        }
-      }
+        return nextView;
+      });
       if (rotatedIds.length === 0) return;
-      commitFloorView(next);
+      commitLayout(nextLayout);
       setSelection(rotatedIds);
       soundEngine.playSfx('uiClick');
       flashStatus(
@@ -972,177 +721,101 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           : `Rotated ${rotatedIds.length} objects`
       );
     },
-    [commitFloorView, flashStatus, setSelection]
+    [commitLayout, flashStatus, setSelection]
   );
 
-  const handleCopySelected = useCallback(() => {
-    const ids = selectedIdsRef.current;
-    if (ids.length === 0) return;
-    const cur = draftRef.current;
-    const copyIdSet = new Set(ids);
-    for (const f of cur.furniture) {
-      if (copyIdSet.has(f.id) && f.type === 'desk_slot') {
-        const pairedChair = findPairedChairForDesk(cur, f.id);
-        if (pairedChair) copyIdSet.add(pairedChair.id);
-      }
-    }
-    const items: FurnitureItem[] = cur.furniture
-      .filter((f) => copyIdSet.has(f.id))
-      .map((f) => ({
-        ...f,
-        ...(f.meta ? { meta: { ...f.meta } } : {}),
-      }));
-    if (items.length === 0) return;
-    clipboardRef.current = {
-      items,
-      sourceFloorId: activeFloorIdRef.current,
-      lastPasteFloorId: '',
-      pasteCount: 0,
-    };
-    setClipboardCount(items.length);
-    soundEngine.playSfx('uiClick');
-    flashStatus(
-      items.length === 1
-        ? `Copied ${FURNITURE_SPECS[items[0].type].label} (Ctrl+V to paste)`
-        : `Copied ${items.length} objects (switch floors & Ctrl+V to paste)`
-    );
-  }, [flashStatus]);
-
-  const handlePasteClipboard = useCallback(() => {
-    const clip = clipboardRef.current;
-    if (clip.items.length === 0) {
-      flashStatus('Clipboard is empty — select objects & press Ctrl+C');
-      return;
-    }
-    const targetFloorId = activeFloorIdRef.current;
-    const sameFloor = clip.sourceFloorId === targetFloorId;
-    const repeatOnTarget = clip.lastPasteFloorId === targetFloorId;
-    const step = sameFloor || repeatOnTarget ? clip.pasteCount + 1 : 0;
-    const res = pasteSelectionIntoFloor(
-      draftFullRef.current,
-      targetFloorId,
-      clip.items,
-      step,
-      step
-    );
-    if (res.pastedIds.length === 0) return;
-    clip.pasteCount = step;
-    clip.lastPasteFloorId = targetFloorId;
-    commitFullLayout(res.layout, targetFloorId);
-    setMode('select');
-    setSelection(res.pastedIds);
-    const curFloor = getLayoutFloors(res.layout).find((f) => f.id === targetFloorId);
-    soundEngine.playSfx('uiClick');
-    flashStatus(
-      `Pasted ${res.pastedIds.length} object${res.pastedIds.length === 1 ? '' : 's'} onto ${curFloor?.shortLabel ?? 'floor'}`
-    );
-  }, [commitFullLayout, flashStatus, setSelection]);
+  const handleSetSelectedDir = useCallback(
+    (dir: Direction) => {
+      const ids = selectedIdsRef.current;
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const cur = draftRef.current;
+      const floor = activeFloorRef.current;
+      const nextLayout = applyFloorEdit(cur, floor, (view) => {
+        const nextView = cloneLayout(view);
+        for (const item of nextView.furniture) {
+          if (!idSet.has(item.id)) continue;
+          const { w, h } =
+            item.type === 'signboard'
+              ? getSignboardFootprint(normalizeSignboardConfig(item.meta?.signboard), dir)
+              : getRotatedFootprint(item.type, dir);
+          item.dir = dir;
+          item.w = w;
+          item.h = h;
+          item.x = Math.max(0, Math.min(nextView.width - w, item.x));
+          item.y = Math.max(0, Math.min(nextView.height - h, item.y));
+        }
+        return nextView;
+      });
+      commitLayout(nextLayout);
+      soundEngine.playSfx('uiClick');
+    },
+    [commitLayout]
+  );
 
   const handleDuplicateSelected = useCallback(() => {
     const ids = selectedIdsRef.current;
     if (ids.length === 0) return;
     const idSet = new Set(ids);
     const cur = draftRef.current;
-    const sources = cur.furniture.filter((f) => idSet.has(f.id));
+    const floor = activeFloorRef.current;
+    const fv = getEditableFloorView(cur, floor);
+    const sources = fv.furniture.filter((f) => idSet.has(f.id));
     if (sources.length === 0) return;
-    const clonedDeskIds = new Set(
-      sources.filter((f) => f.type === 'desk_slot').map((f) => f.id)
-    );
-    const usedIds = new Set<string>();
-    for (const fl of getLayoutFloors(draftFullRef.current)) {
-      for (const f of fl.furniture) usedIds.add(f.id);
-    }
-    const allocGlobalId = (baseType: string): string => {
-      const stamp = Date.now().toString(36);
-      let candidate = `${baseType}-${stamp}-${Math.random().toString(36).slice(2, 5)}`;
-      let suffix = 2;
-      while (usedIds.has(candidate)) {
-        candidate = `${baseType}-${stamp}-${suffix}`;
-        suffix += 1;
-      }
-      usedIds.add(candidate);
-      return candidate;
-    };
-
     const offset = snapPxRef.current >= 32 ? 1 : 0.5;
-    const next = cloneLayout(cur);
     const newIds: string[] = [];
-    const deskIdMap = new Map<string, string>();
-
-    for (const src of sources) {
-      if (src.type === 'chair' && src.meta?.pairedDeskId && clonedDeskIds.has(src.meta.pairedDeskId)) {
-        continue;
-      }
-      const newId = allocGlobalId(src.type);
-      if (src.type === 'desk_slot') {
-        deskIdMap.set(src.id, newId);
-      }
-      const nextMeta: FurnitureItem['meta'] = src.meta ? { ...src.meta } : undefined;
-      if (nextMeta?.pairedDeskId) {
-        if (deskIdMap.has(nextMeta.pairedDeskId)) {
-          nextMeta.pairedDeskId = deskIdMap.get(nextMeta.pairedDeskId);
-        } else {
-          delete nextMeta.pairedDeskId;
+    const nextLayout = applyFloorEdit(cur, floor, (view) => {
+      let nextView = view;
+      for (const src of sources) {
+        const res = createPlacedFurniture(
+          nextView,
+          src.type,
+          src.x + offset,
+          src.y + offset,
+          src.dir ?? (src.type === 'chair' ? 'up' : 'down')
+        );
+        if (src.type === 'signboard' && src.meta?.signboard) {
+          const clonedCfg = normalizeSignboardConfig(src.meta.signboard);
+          const fp = getSignboardFootprint(clonedCfg, src.dir);
+          const placed = res.layout.furniture.find((f) => f.id === res.item.id);
+          if (placed) {
+            placed.meta = { ...placed.meta, signboard: clonedCfg };
+            placed.w = fp.w;
+            placed.h = fp.h;
+            placed.x = Math.max(0, Math.min(res.layout.width - fp.w, placed.x));
+            placed.y = Math.max(0, Math.min(res.layout.height - fp.h, placed.y));
+          }
         }
+        nextView = res.layout;
+        newIds.push(floor === 0 && !res.item.id.startsWith('f1-') ? `f1-${res.item.id}` : res.item.id);
       }
-      const newItem: FurnitureItem = {
-        ...src,
-        id: newId,
-        x: Math.max(0, Math.min(next.width - src.w, src.x + offset)),
-        y: Math.max(0, Math.min(next.height - src.h, src.y + offset)),
-        ...(nextMeta ? { meta: nextMeta } : {}),
-      };
-      next.furniture.push(newItem);
-      newIds.push(newId);
-
-      if (src.type === 'desk_slot') {
-        const origChair = findPairedChairForDesk(cur, src.id);
-        if (origChair) {
-          const placement = getDeskPairedChairPlacement(newItem, next);
-          const chairId = allocGlobalId('chair');
-          const chairMeta: FurnitureItem['meta'] = {
-            ...(origChair.meta ? { ...origChair.meta } : {}),
-            seatKind: origChair.meta?.seatKind ?? 'desk',
-            pairedDeskId: newItem.id,
-          };
-          next.furniture.push({
-            ...origChair,
-            id: chairId,
-            x: placement.x,
-            y: placement.y,
-            dir: placement.dir,
-            meta: chairMeta,
-          });
-        }
-      }
-    }
-    commitFloorView(next);
+      return nextView;
+    });
+    commitLayout(nextLayout);
     setSelection(newIds);
     soundEngine.playSfx('uiClick');
     flashStatus(
       newIds.length === 1
-        ? `Duplicated ${FURNITURE_SPECS[sources[0].type].label}`
-        : `Duplicated ${newIds.length} objects`
+        ? `Cloned ${FURNITURE_SPECS[sources[0].type].label}`
+        : `Cloned ${newIds.length} objects`
     );
-  }, [commitFloorView, flashStatus, setSelection]);
+  }, [commitLayout, flashStatus, setSelection]);
 
   const handleDeleteSelected = useCallback(() => {
     const ids = selectedIdsRef.current;
     if (ids.length === 0) return;
     const idSet = new Set(ids);
     const cur = draftRef.current;
-    const removed = cur.furniture.filter((f) => idSet.has(f.id));
+    const floor = activeFloorRef.current;
+    const fv = getEditableFloorView(cur, floor);
+    const removed = fv.furniture.filter((f) => idSet.has(f.id));
     if (removed.length === 0) return;
-    const deleteIds = new Set(idSet);
-    for (const item of removed) {
-      if (item.type === 'desk_slot') {
-        const pairedChair = findPairedChairForDesk(cur, item.id);
-        if (pairedChair) deleteIds.add(pairedChair.id);
-      }
-    }
-    const next = cloneLayout(cur);
-    next.furniture = next.furniture.filter((f) => !deleteIds.has(f.id));
-    commitFloorView(next);
+    const nextLayout = applyFloorEdit(cur, floor, (view) => {
+      const nextView = cloneLayout(view);
+      nextView.furniture = nextView.furniture.filter((f) => !idSet.has(f.id));
+      return nextView;
+    });
+    commitLayout(nextLayout);
     setSelection([]);
     soundEngine.playSfx('uiClick');
     flashStatus(
@@ -1150,21 +823,17 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         ? `Deleted ${FURNITURE_SPECS[removed[0].type].label}`
         : `Deleted ${removed.length} objects`
     );
-  }, [commitFloorView, flashStatus, setSelection]);
+  }, [commitLayout, flashStatus, setSelection]);
 
   const handleNudgeSelected = useCallback(
     (dxPx: number, dyPx: number) => {
       const ids = selectedIdsRef.current;
       if (ids.length === 0) return;
+      const idSet = new Set(ids);
       const cur = draftRef.current;
-      const moveIdSet = new Set(ids);
-      for (const f of cur.furniture) {
-        if (moveIdSet.has(f.id) && f.type === 'desk_slot') {
-          const pairedChair = findPairedChairForDesk(cur, f.id);
-          if (pairedChair) moveIdSet.add(pairedChair.id);
-        }
-      }
-      const items = cur.furniture.filter((f) => moveIdSet.has(f.id));
+      const floor = activeFloorRef.current;
+      const fv = getEditableFloorView(cur, floor);
+      const items = fv.furniture.filter((f) => idSet.has(f.id));
       if (items.length === 0) return;
       let minX = Infinity;
       let minY = Infinity;
@@ -1176,18 +845,21 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         maxR = Math.max(maxR, it.x + it.w);
         maxB = Math.max(maxB, it.y + it.h);
       }
-      const dx = Math.max(-minX, Math.min(cur.width - maxR, dxPx / TILE_SIZE));
-      const dy = Math.max(-minY, Math.min(cur.height - maxB, dyPx / TILE_SIZE));
+      const dx = Math.max(-minX, Math.min(fv.width - maxR, dxPx / TILE_SIZE));
+      const dy = Math.max(-minY, Math.min(fv.height - maxB, dyPx / TILE_SIZE));
       if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return;
-      const next = cloneLayout(cur);
-      for (const it of next.furniture) {
-        if (!moveIdSet.has(it.id)) continue;
-        it.x += dx;
-        it.y += dy;
-      }
-      commitFloorView(next);
+      const nextLayout = applyFloorEdit(cur, floor, (view) => {
+        const nextView = cloneLayout(view);
+        for (const it of nextView.furniture) {
+          if (!idSet.has(it.id)) continue;
+          it.x += dx;
+          it.y += dy;
+        }
+        return nextView;
+      });
+      commitLayout(nextLayout);
     },
-    [commitFloorView]
+    [commitLayout]
   );
 
   const handleAlignSelectedToTile = useCallback(() => {
@@ -1195,99 +867,60 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     if (ids.length === 0) return;
     const idSet = new Set(ids);
     const cur = draftRef.current;
+    const floor = activeFloorRef.current;
     let changed = false;
-    const next = cloneLayout(cur);
-    for (const item of next.furniture) {
-      if (!idSet.has(item.id)) continue;
-      if (item.type === 'chair' && item.meta?.pairedDeskId && idSet.has(item.meta.pairedDeskId)) {
-        continue;
-      }
-      const nx = Math.max(0, Math.min(next.width - item.w, Math.round(item.x)));
-      const ny = Math.max(0, Math.min(next.height - item.h, Math.round(item.y)));
-      if (Math.abs(nx - item.x) > 1e-6 || Math.abs(ny - item.y) > 1e-6) {
-        item.x = nx;
-        item.y = ny;
-        changed = true;
-      }
-      if (item.type === 'desk_slot') {
-        const pairedChair = findPairedChairForDesk(next, item.id);
-        if (pairedChair) {
-          const placement = getDeskPairedChairPlacement(item, next);
-          if (
-            Math.abs(placement.x - pairedChair.x) > 1e-6 ||
-            Math.abs(placement.y - pairedChair.y) > 1e-6 ||
-            pairedChair.dir !== placement.dir
-          ) {
-            pairedChair.x = placement.x;
-            pairedChair.y = placement.y;
-            pairedChair.dir = placement.dir;
-            changed = true;
-          }
+    const nextLayout = applyFloorEdit(cur, floor, (view) => {
+      const nextView = cloneLayout(view);
+      for (const item of nextView.furniture) {
+        if (!idSet.has(item.id)) continue;
+        const nx = Math.max(0, Math.min(nextView.width - item.w, Math.round(item.x)));
+        const ny = Math.max(0, Math.min(nextView.height - item.h, Math.round(item.y)));
+        if (Math.abs(nx - item.x) > 1e-6 || Math.abs(ny - item.y) > 1e-6) {
+          item.x = nx;
+          item.y = ny;
+          changed = true;
         }
       }
-    }
+      return nextView;
+    });
     if (!changed) {
       flashStatus('Already aligned to tile grid');
       return;
     }
-    commitFloorView(next);
+    commitLayout(nextLayout);
     soundEngine.playSfx('uiClick');
     flashStatus('Aligned to tile grid');
-  }, [commitFloorView, flashStatus]);
+  }, [commitLayout, flashStatus]);
 
   const isSideBySide = useMemo(() => hasOldOfficeOnLeft(draft), [draft]);
 
   const handleBuildSideBySide = useCallback(() => {
-    const curFull = draftFullRef.current;
-    const otherFloors = getLayoutFloors(curFull).filter(
-      (f) => f.id !== activeFloorIdRef.current
-    );
-    const otherTiles = otherFloors.reduce((sum, f) => sum + f.width * f.height, 0);
-    const existingIds = new Set<string>();
-    for (const fl of otherFloors) {
-      for (const f of fl.furniture) existingIds.add(f.id);
-      for (const z of fl.zones) existingIds.add(z.id);
-    }
-
     if (!hasOldOfficeOnLeft(draftRef.current)) {
-      const merged = mergeSideBySideLayout(
-        createDefaultOfficeLayout(),
-        draftRef.current,
-        existingIds
+      const merged = ensureLowerFloor(
+        mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current)
       );
-      if (otherTiles + merged.width * merged.height > MAX_TOTAL_TILES) {
-        flashStatus(
-          `Cannot merge OLD+NEW: total tiles (${(otherTiles + merged.width * merged.height).toLocaleString()}) would exceed ${MAX_TOTAL_TILES.toLocaleString()} limit`
-        );
-        return;
-      }
-      commitFloorView(merged);
+      commitLayout(merged);
       setSelection([]);
       setWidthInput(String(merged.width));
       setHeightInput(String(merged.height));
       fitView(merged);
       soundEngine.playSfx('uiClick');
-      flashStatus('Placed Old Office on left + your New Map on right (Spawn in Old Office)');
+      flashStatus('Placed Old Office on left + your New Map on right');
     } else {
       if (
         !window.confirm(
-          'Reset the right-side New Map wing to a fresh empty room? (Old Office on the left stays untouched; Undoable with Ctrl+Z)'
+          'Reset the right-side New Map wing to a fresh empty room? (Old Office on the left stays untouched; undoable with Ctrl+Z)'
         )
       ) {
         return;
       }
-      const merged = mergeSideBySideLayout(
-        createDefaultOfficeLayout(),
-        createBlankOfficeShell(24, 19, 'floor_check'),
-        existingIds
+      const merged = ensureLowerFloor(
+        mergeSideBySideLayout(
+          createDefaultOfficeLayout(),
+          createBlankOfficeShell(24, 19, 'floor_check')
+        )
       );
-      if (otherTiles + merged.width * merged.height > MAX_TOTAL_TILES) {
-        flashStatus(
-          `Cannot merge OLD+NEW: total tiles (${(otherTiles + merged.width * merged.height).toLocaleString()}) would exceed ${MAX_TOTAL_TILES.toLocaleString()} limit`
-        );
-        return;
-      }
-      commitFloorView(merged);
+      commitLayout(merged);
       setSelection([]);
       setWidthInput(String(merged.width));
       setHeightInput(String(merged.height));
@@ -1295,44 +928,48 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       soundEngine.playSfx('uiClick');
       flashStatus('Created fresh New Map wing on right');
     }
-  }, [commitFloorView, fitView, flashStatus, setSelection]);
+    setSettingsOpen(false);
+  }, [commitLayout, fitView, flashStatus, setSelection]);
 
-  const handleSave = useCallback(async () => {
-    if (savingRef.current) return;
-    const toSave = normalizeToV2Layout(draftFullRef.current);
-    const floorsList = getLayoutFloors(toSave);
-    if (floorsList.length > MAX_FLOORS) {
-      flashStatus(`Cannot save: floor count (${floorsList.length}) exceeds ${MAX_FLOORS} limit`);
-      return;
-    }
-    const totalTiles = floorsList.reduce((sum, f) => sum + f.width * f.height, 0);
-    if (totalTiles > MAX_TOTAL_TILES) {
-      flashStatus(
-        `Cannot save: total tiles (${totalTiles.toLocaleString()}) exceeds ${MAX_TOTAL_TILES.toLocaleString()} limit`
-      );
-      return;
-    }
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      await onSave(toSave);
-      draftFullRef.current = toSave;
-      draftRef.current = getFloorAsLayout(toSave, activeFloorIdRef.current);
-      setDraftFull(toSave);
-      setWidthInput(String(draftRef.current.width));
-      setHeightInput(String(draftRef.current.height));
-      cleanUndoIndexRef.current = undoRef.current.length;
-      setDirty(false);
-    } catch (e) {
-      flashStatus(e instanceof Error ? e.message : 'Save failed');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  }, [flashStatus, onSave]);
+  const handleRemoveLeftOldOffice = useCallback(() => {
+    if (!hasOldOfficeOnLeft(draftRef.current)) return;
+    const trimmed = removeLeftOldOffice(draftRef.current);
+    commitLayout(trimmed);
+    setSelection([]);
+    setWidthInput(String(trimmed.width));
+    setHeightInput(String(trimmed.height));
+    fitView(trimmed);
+    soundEngine.playSfx('uiClick');
+    flashStatus('Removed left Old Office — click Replace & Publish to save');
+    setSettingsOpen(false);
+  }, [commitLayout, fitView, flashStatus, setSelection]);
+
+  const handleSave = useCallback(
+    async (saveMode: 'auto' | 'override' = 'auto') => {
+      if (saving) return;
+      const toSave =
+        saveMode === 'auto' && !hasOldOfficeOnLeft(draftRef.current)
+          ? ensureLowerFloor(mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current))
+          : cloneLayout(draftRef.current);
+      setSaving(true);
+      try {
+        await onSave(toSave);
+        draftRef.current = toSave;
+        setDraft(toSave);
+        setWidthInput(String(toSave.width));
+        setHeightInput(String(toSave.height));
+        setDirty(false);
+      } catch (e) {
+        flashStatus(e instanceof Error ? e.message : 'Save failed');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [flashStatus, onSave, saving]
+  );
 
   const handleCancel = useCallback(() => {
-    if (savingRef.current || saving) return;
+    if (saving) return;
     if (dirty && !window.confirm('Discard unsaved map edits and return to the office?')) {
       return;
     }
@@ -1340,302 +977,102 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   }, [dirty, onCancel, saving]);
 
   const handleResize = useCallback(() => {
-    const curFull = draftFullRef.current;
-    const curFloor = draftRef.current;
-    const { width, height } = clampMapDimensions(
-      parseDimInput(widthInput, curFloor.width),
-      parseDimInput(heightInput, curFloor.height)
-    );
-    const otherTiles = getLayoutFloors(curFull)
-      .filter((f) => f.id !== activeFloorIdRef.current)
-      .reduce((sum, f) => sum + f.width * f.height, 0);
-    if (otherTiles + width * height > MAX_TOTAL_TILES) {
-      flashStatus(
-        `Cannot resize: total tiles would exceed ${MAX_TOTAL_TILES.toLocaleString()} limit`
-      );
-      setWidthInput(String(curFloor.width));
-      setHeightInput(String(curFloor.height));
-      return;
-    }
+    const { width, height } = clampMapDimensions(Number(widthInput), Number(heightInput));
     setWidthInput(String(width));
     setHeightInput(String(height));
-    const next = resizeOfficeLayout(curFloor, width, height);
-    commitFloorView(next);
+    const next = resizeOfficeLayout(draftRef.current, width, height);
+    commitLayout(next);
     const prevIds = selectedIdsRef.current;
     if (prevIds.length > 0) {
-      const pruned = prevIds.filter((id) => next.furniture.some((f) => f.id === id));
+      const fv = getEditableFloorView(next, activeFloorRef.current);
+      const pruned = prevIds.filter((id) => fv.furniture.some((f) => f.id === id));
       if (pruned.length !== prevIds.length) setSelection(pruned);
     }
     fitView(next);
     soundEngine.playSfx('uiClick');
-    flashStatus(`Resized ${activeFloor.shortLabel} to ${width}×${height}`);
-  }, [activeFloor.shortLabel, commitFloorView, fitView, flashStatus, heightInput, setSelection, widthInput]);
+    flashStatus(`Resized 2F & 1F to ${width}×${height}`);
+    setSettingsOpen(false);
+  }, [commitLayout, fitView, flashStatus, heightInput, setSelection, widthInput]);
 
-  const handleClearObjects = useCallback(() => {
-    if (draftRef.current.furniture.length === 0) return;
+  const handleClearFloorObjects = useCallback(() => {
+    const floor = activeFloorRef.current;
+    const fv = getEditableFloorView(draftRef.current, floor);
+    if (fv.furniture.length === 0 && fv.zones.length === 0) return;
+    const label = floor === 1 ? '2F Main' : '1F Atrium';
     if (
       !window.confirm(
-        `Remove all placed objects on ${activeFloor.shortLabel}? Floor and walls stay intact. (Undoable with Ctrl+Z)`
+        `Remove all objects and zones on ${label}? Floors & walls stay intact. (Undoable with Ctrl+Z)`
       )
     ) {
       return;
     }
-    const next = { ...cloneLayout(draftRef.current), furniture: [] };
-    commitFloorView(next);
+    const next = applyFloorEdit(draftRef.current, floor, (view) => ({
+      ...cloneLayout(view),
+      furniture: [],
+      zones: [],
+    }));
+    commitLayout(next);
     setSelection([]);
     soundEngine.playSfx('uiClick');
-    flashStatus(`Cleared objects on ${activeFloor.shortLabel}`);
-  }, [activeFloor.shortLabel, commitFloorView, flashStatus, setSelection]);
+    flashStatus(`Cleared all objects on ${label}`);
+    setSettingsOpen(false);
+  }, [commitLayout, flashStatus, setSelection]);
 
   const handleEmptyRoom = useCallback(() => {
-    const curFull = draftFullRef.current;
-    const curFloor = draftRef.current;
-    const { width, height } = clampMapDimensions(
-      parseDimInput(widthInput, curFloor.width),
-      parseDimInput(heightInput, curFloor.height)
-    );
-    const otherTiles = getLayoutFloors(curFull)
-      .filter((f) => f.id !== activeFloorIdRef.current)
-      .reduce((sum, f) => sum + f.width * f.height, 0);
-    if (otherTiles + width * height > MAX_TOTAL_TILES) {
-      flashStatus(
-        `Cannot create empty room: total tiles (${(otherTiles + width * height).toLocaleString()}) would exceed ${MAX_TOTAL_TILES.toLocaleString()} limit`
-      );
-      setWidthInput(String(curFloor.width));
-      setHeightInput(String(curFloor.height));
+    if (!window.confirm('Replace the current floor with an empty room shell? (Undoable with Ctrl+Z)')) {
       return;
     }
-    if (
-      !window.confirm(
-        `Replace ${activeFloor.shortLabel} with an empty room shell? (Undoable with Ctrl+Z)`
-      )
-    ) {
-      return;
-    }
+    const { width, height } = clampMapDimensions(Number(widthInput), Number(heightInput));
     setWidthInput(String(width));
     setHeightInput(String(height));
-    const floorTile: TileType = activeTile.startsWith('floor_') ? activeTile : 'floor_check';
+    const floor = activeFloorRef.current;
+    const floorTile: TileType =
+      activeTile.startsWith('floor_') ? activeTile : floor === 0 ? 'floor_wood' : 'floor_check';
     const shell = createBlankOfficeShell(width, height, floorTile);
-    commitFloorView(shell);
+    if (floor === 1) {
+      const next = resizeOfficeLayout(draftRef.current, width, height);
+      commitLayout({ ...next, tiles: shell.tiles, furniture: [], zones: [], spawn: shell.spawn });
+    } else {
+      const resized = resizeOfficeLayout(draftRef.current, width, height);
+      const next = applyFloorEdit(resized, 0, () => shell);
+      commitLayout(next);
+    }
     setSelection([]);
-    fitView(shell);
+    fitView(draftRef.current);
     soundEngine.playSfx('uiClick');
-    flashStatus(`Created empty ${width}×${height} room on ${activeFloor.shortLabel}`);
-  }, [activeFloor.shortLabel, activeTile, commitFloorView, fitView, flashStatus, heightInput, setSelection, widthInput]);
+    flashStatus(`Created empty ${width}×${height} ${floor === 1 ? '2F' : '1F'} room`);
+    setSettingsOpen(false);
+  }, [activeTile, commitLayout, fitView, flashStatus, heightInput, setSelection, widthInput]);
 
   const handleResetDefault = useCallback(async () => {
-    if (!canResetDefault || savingRef.current) return;
+    if (!canResetDefault || saving) return;
     const typed = window.prompt(
-      'Type RESET to wipe the live office back to the default multi-floor template:'
+      'Type RESET to wipe the live office back to the default template:'
     );
     if (typed?.trim().toUpperCase() !== 'RESET') {
       return;
     }
-    if (savingRef.current) return;
-    const def = normalizeToV2Layout(createDefaultOfficeLayout());
-    savingRef.current = true;
+    const def = ensureLowerFloor(createDefaultOfficeLayout());
     setSaving(true);
     try {
       await onResetDefault(def);
-      const targetId = resolveFloorId(def, def.defaultFloorId);
-      const targetView = getFloorAsLayout(def, targetId);
-      dragStateRef.current = null;
-      rectPreviewRef.current = null;
-      marqueeRectRef.current = null;
-      setAddFloorOpen(false);
-      setRenameFloorOpen(false);
-      draftFullRef.current = cloneLayout(def);
-      activeFloorIdRef.current = targetId;
-      draftRef.current = targetView;
-      undoRef.current = [];
-      redoRef.current = [];
-      cleanUndoIndexRef.current = 0;
-      setDraftFull(cloneLayout(def));
-      setActiveFloorId(targetId);
+      draftRef.current = cloneLayout(def);
+      setDraft(cloneLayout(def));
       setUndoStack([]);
       setRedoStack([]);
       setDirty(false);
       setSelection([]);
-      setWidthInput(String(targetView.width));
-      setHeightInput(String(targetView.height));
-      fitView(targetView);
-      flashStatus('Reset to default multi-floor layout');
+      setWidthInput(String(def.width));
+      setHeightInput(String(def.height));
+      fitView(def);
+      flashStatus('Reset to default office layout');
     } catch (e) {
       flashStatus(e instanceof Error ? e.message : 'Reset failed');
     } finally {
-      savingRef.current = false;
       setSaving(false);
+      setSettingsOpen(false);
     }
-  }, [canResetDefault, fitView, flashStatus, onResetDefault, setSelection]);
-
-  // Floor Manager handlers
-  const handleAddFloorSubmit = useCallback(() => {
-    const cleanName = newFloorName.trim() || `Floor ${floors.length + 1}`;
-    try {
-      const nextFull = addFloorToLayout(draftFullRef.current, {
-        name: cleanName,
-        theme: newFloorTheme,
-      });
-      const nextFloors = getLayoutFloors(nextFull);
-      const created = nextFloors[nextFloors.length - 1];
-      commitFullLayout(nextFull, created.id);
-      switchEditorFloor(created.id, nextFull);
-      setNewFloorName('');
-      setAddFloorOpen(false);
-      soundEngine.playSfx('uiClick');
-      flashStatus(`Added ${created.shortLabel} · ${created.name}`);
-    } catch (err) {
-      flashStatus(err instanceof Error ? err.message : 'Could not add floor');
-    }
-  }, [commitFullLayout, flashStatus, floors.length, newFloorName, newFloorTheme, switchEditorFloor]);
-
-  const handleOpenRename = useCallback(() => {
-    setAddFloorOpen(false);
-    setRenameFloorName(activeFloor.name);
-    setRenameFloorShort(activeFloor.shortLabel);
-    setRenameFloorOpen((v) => !v);
-  }, [activeFloor.name, activeFloor.shortLabel]);
-
-  const handleRenameFloorSubmit = useCallback(() => {
-    const trimmed = renameFloorName.trim();
-    if (!trimmed) {
-      flashStatus('Floor name cannot be empty');
-      return;
-    }
-    const nextFull = renameFloorInLayout(
-      draftFullRef.current,
-      activeFloorIdRef.current,
-      trimmed,
-      renameFloorShort.trim() || undefined
-    );
-    commitFullLayout(nextFull, activeFloorIdRef.current);
-    setRenameFloorOpen(false);
-    soundEngine.playSfx('uiClick');
-    flashStatus(`Renamed floor to ${trimmed}`);
-  }, [commitFullLayout, flashStatus, renameFloorName, renameFloorShort]);
-
-  const handleDuplicateFloor = useCallback(() => {
-    try {
-      const nextFull = duplicateFloorInLayout(draftFullRef.current, activeFloorIdRef.current);
-      const nextFloors = getLayoutFloors(nextFull);
-      const dup = nextFloors[nextFloors.length - 1];
-      commitFullLayout(nextFull, dup.id);
-      switchEditorFloor(dup.id, nextFull);
-      soundEngine.playSfx('uiClick');
-      flashStatus(`Duplicated to ${dup.shortLabel} · ${dup.name}`);
-    } catch (err) {
-      flashStatus(err instanceof Error ? err.message : 'Could not duplicate floor');
-    }
-  }, [commitFullLayout, flashStatus, switchEditorFloor]);
-
-  const handleReorderFloor = useCallback(
-    (delta: -1 | 1) => {
-      const nextFull = reorderFloorInLayout(draftFullRef.current, activeFloorIdRef.current, delta);
-      commitFullLayout(nextFull, activeFloorIdRef.current);
-      soundEngine.playSfx('uiClick');
-      const moved = getLayoutFloors(nextFull).find((f) => f.id === activeFloorIdRef.current);
-      if (moved) flashStatus(`Moved to ${moved.shortLabel} · ${moved.name}`);
-    },
-    [commitFullLayout, flashStatus]
-  );
-
-  const handleDeleteFloor = useCallback(() => {
-    const curFloors = getLayoutFloors(draftFullRef.current);
-    if (curFloors.length <= 1) return;
-    if (
-      !window.confirm(
-        `Delete floor "${activeFloor.shortLabel} · ${activeFloor.name}"? (Undoable with Ctrl+Z)`
-      )
-    ) {
-      return;
-    }
-    const idx = curFloors.findIndex((f) => f.id === activeFloor.id);
-    const nextFull = deleteFloorFromLayout(draftFullRef.current, activeFloor.id);
-    const remaining = getLayoutFloors(nextFull);
-    const nextActive = remaining[Math.max(0, Math.min(remaining.length - 1, idx - 1))];
-    commitFullLayout(nextFull, nextActive.id);
-    switchEditorFloor(nextActive.id, nextFull);
-    soundEngine.playSfx('uiClick');
-    flashStatus(`Deleted floor — now editing ${nextActive.shortLabel} · ${nextActive.name}`);
-  }, [activeFloor.id, activeFloor.name, activeFloor.shortLabel, commitFullLayout, flashStatus, switchEditorFloor]);
-
-  // JSON Export / Import
-  const handleExportJson = useCallback(() => {
-    const data = normalizeToV2Layout(draftFullRef.current);
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'virtual-office-layout.json';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    soundEngine.playSfx('uiClick');
-    flashStatus('Exported virtual-office-layout.json');
-  }, [flashStatus]);
-
-  const handleImportFile = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      try {
-        const text = await file.text();
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          flashStatus('Import failed: invalid JSON syntax');
-          return;
-        }
-        const validated = validateImportedLayout(parsed);
-        if (!validated.ok) {
-          flashStatus(`Import rejected: ${validated.error}`);
-          return;
-        }
-        let nextFull: OfficeLayout;
-        if (!validated.layout.floors?.length) {
-          const single = cloneLayout(validated.layout);
-          const singleFloor: OfficeFloor = {
-            id: 'floor-1',
-            name: 'Main Floor',
-            shortLabel: '1F',
-            level: 1,
-            theme: 'office',
-            width: single.width,
-            height: single.height,
-            tiles: single.tiles,
-            furniture: single.furniture,
-            zones: single.zones,
-            spawn: single.spawn,
-          };
-          nextFull = {
-            schemaVersion: 2,
-            defaultFloorId: 'floor-1',
-            floors: [singleFloor],
-            width: single.width,
-            height: single.height,
-            tiles: single.tiles,
-            furniture: single.furniture,
-            zones: single.zones,
-            spawn: single.spawn,
-          };
-        } else {
-          nextFull = normalizeToV2Layout(validated.layout);
-        }
-        const targetId = resolveFloorId(nextFull, nextFull.defaultFloorId);
-        commitFullLayout(nextFull, targetId);
-        switchEditorFloor(targetId, nextFull);
-        soundEngine.playSfx('uiClick');
-        const count = getLayoutFloors(nextFull).length;
-        flashStatus(`Imported ${count} floor${count === 1 ? '' : 's'} from ${file.name}`);
-      } catch (err) {
-        flashStatus(err instanceof Error ? err.message : 'Import failed');
-      }
-    },
-    [commitFullLayout, flashStatus, switchEditorFloor]
-  );
+  }, [canResetDefault, fitView, flashStatus, onResetDefault, saving, setSelection]);
 
   const handleZoomStep = useCallback((delta: number) => {
     setZoomIndex((prev) => {
@@ -1645,6 +1082,43 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     });
   }, []);
 
+  const handleCycleSnap = useCallback(() => {
+    const idx = SNAP_OPTIONS.findIndex((o) => o.px === snapPxRef.current);
+    const next = SNAP_OPTIONS[(idx + 1) % SNAP_OPTIONS.length];
+    snapPxRef.current = next.px;
+    setSnapPx(next.px);
+    soundEngine.playSfx('uiClick');
+    flashStatus(`Snap: ${next.label}`);
+  }, [flashStatus]);
+
+  const handleSelectMode = useCallback(
+    (nextMode: Exclude<StudioMode, 'place_furniture'>) => {
+      if (nextMode === 'spawn' && activeFloorRef.current === 0) {
+        switchFloor(1);
+        flashStatus('Spawn lives on 2F — switched to 2F Main');
+      }
+      setMode(nextMode);
+      if (nextMode === 'brush' || nextMode === 'rect_fill' || nextMode === 'wall_box') {
+        setCatalogTab('tiles');
+        setCatalogOpen(true);
+        if (
+          nextMode === 'wall_box' &&
+          !activeTileRef.current.startsWith('wall_') &&
+          !activeTileRef.current.startsWith('divider_') &&
+          !activeTileRef.current.startsWith('glass_wall') &&
+          activeTileRef.current !== 'window' &&
+          activeTileRef.current !== 'window_side'
+        ) {
+          setActiveTile('wall_top');
+        }
+      } else if (nextMode === 'zone') {
+        setCatalogOpen(true);
+      }
+      soundEngine.playSfx('uiClick');
+    },
+    [flashStatus, switchFloor]
+  );
+
   // Resize observer + initial fit
   useEffect(() => {
     const el = containerRef.current;
@@ -1653,7 +1127,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
       const rect = el.getBoundingClientRect();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.max(1, Math.round(rect.width * dpr));
       canvas.height = Math.max(1, Math.round(rect.height * dpr));
       cameraRef.current.baseScale = computeFitScale(
@@ -1661,7 +1135,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         draftRef.current.width * TILE_SIZE,
         draftRef.current.height * TILE_SIZE,
         rect.width,
-        rect.height
+        rect.height,
+        0.7
       );
     };
     syncSize();
@@ -1685,44 +1160,31 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (canvas && el) {
         const ctx = canvas.getContext('2d');
         const rect = el.getBoundingClientRect();
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const dpr = window.devicePixelRatio || 1;
         if (ctx && rect.width > 0 && rect.height > 0) {
-          const targetW = Math.max(1, Math.round(rect.width * dpr));
-          const targetH = Math.max(1, Math.round(rect.height * dpr));
-          if (canvas.width !== targetW || canvas.height !== targetH) {
-            canvas.width = targetW;
-            canvas.height = targetH;
-            cameraRef.current.baseScale = computeFitScale(
-              cameraRef.current,
-              draftRef.current.width * TILE_SIZE,
-              draftRef.current.height * TILE_SIZE,
-              rect.width,
-              rect.height
-            );
-          }
           stepCamera(cameraRef.current, !preview25DRef.current, dt);
 
           const curMode = modeRef.current;
+          const curFloor = activeFloorRef.current;
           const curSnap = getEffectiveSnapPx();
           const hover = hoverRef.current;
           const dragPayload = catalogDragRef.current;
+          const activeView = getEditableFloorView(draftRef.current, curFloor);
           let editorPreview: EditorPreview | undefined;
 
           if (!preview25DRef.current) {
-            const curDraft = draftRef.current;
             if (dragPayload?.kind === 'furniture') {
               const fp = getRotatedFootprint(dragPayload.furniture, dragPayload.dir);
-              const rawX = snapTileCoord(hover.fx - fp.w / 2, curSnap);
-              const rawY = snapTileCoord(hover.fy - fp.h / 2, curSnap);
               editorPreview = {
                 active: true,
+                editorFloor: curFloor,
                 showGrid: showGridRef.current,
-                showSpawn: true,
+                showSpawn: curFloor === 1,
                 rectPreview: rectPreviewRef.current,
                 selectedIds: selectedIdsRef.current,
                 marqueeRect: marqueeRectRef.current,
-                hoverTileX: Math.max(0, Math.min(curDraft.width - fp.w, rawX)),
-                hoverTileY: Math.max(0, Math.min(curDraft.height - fp.h, rawY)),
+                hoverTileX: snapTileCoord(hover.fx - fp.w / 2, curSnap),
+                hoverTileY: snapTileCoord(hover.fy - fp.h / 2, curSnap),
                 placeType: dragPayload.furniture,
                 w: fp.w,
                 h: fp.h,
@@ -1733,97 +1195,40 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               const fType = activeFurnitureRef.current;
               const fDir = placeDirRef.current;
               const fp = getRotatedFootprint(fType, fDir);
-              const rawX = curSnap === 32 ? Math.floor(hover.fx) : snapTileCoord(hover.fx, curSnap);
-              const rawY = curSnap === 32 ? Math.floor(hover.fy) : snapTileCoord(hover.fy, curSnap);
               editorPreview = {
                 active: true,
+                editorFloor: curFloor,
                 showGrid: showGridRef.current,
-                showSpawn: true,
+                showSpawn: curFloor === 1,
                 rectPreview: rectPreviewRef.current,
                 selectedIds: selectedIdsRef.current,
                 marqueeRect: marqueeRectRef.current,
-                hoverTileX: Math.max(0, Math.min(curDraft.width - fp.w, rawX)),
-                hoverTileY: Math.max(0, Math.min(curDraft.height - fp.h, rawY)),
+                hoverTileX: curSnap === 32 ? Math.floor(hover.fx) : snapTileCoord(hover.fx, curSnap),
+                hoverTileY: curSnap === 32 ? Math.floor(hover.fy) : snapTileCoord(hover.fy, curSnap),
                 placeType: fType,
                 w: fp.w,
                 h: fp.h,
                 dir: fDir,
                 valid: true,
               };
-            } else if (curMode === 'place_prefab') {
-              const stamp = PREFAB_STAMPS.find((s) => s.id === activePrefabRef.current);
-              const sw = stamp?.w ?? 4;
-              const sh = stamp?.h ?? 4;
-              const maxOx = Math.max(1, curDraft.width - 1 - sw);
-              const maxOy = Math.max(2, curDraft.height - 1 - sh);
-              const ox = Math.max(1, Math.min(maxOx, Math.floor(hover.fx)));
-              const oy = Math.max(2, Math.min(maxOy, Math.floor(hover.fy)));
-              let hasOverlap = false;
-              for (let dy = 0; dy < sh && !hasOverlap; dy++) {
-                for (let dx = 0; dx < sw; dx++) {
-                  if (isBaseTileBlocking(curDraft, ox + dx, oy + dy)) {
-                    hasOverlap = true;
-                    break;
-                  }
-                }
-              }
-              if (!hasOverlap) {
-                for (const item of curDraft.furniture) {
-                  if (FURNITURE_SPECS[item.type]?.walkable) continue;
-                  if (
-                    item.x < ox + sw &&
-                    item.x + item.w > ox &&
-                    item.y < oy + sh &&
-                    item.y + item.h > oy
-                  ) {
-                    hasOverlap = true;
-                    break;
-                  }
-                }
-              }
-              editorPreview = {
-                active: true,
-                showGrid: showGridRef.current,
-                showSpawn: true,
-                rectPreview: rectPreviewRef.current,
-                selectedIds: selectedIdsRef.current,
-                marqueeRect: marqueeRectRef.current,
-                hoverTileX: ox,
-                hoverTileY: oy,
-                w: sw,
-                h: sh,
-                valid: !hasOverlap,
-                stampLabel: stamp ? `${stamp.w}×${stamp.h} ${stamp.label.toUpperCase()}` : undefined,
-              };
             } else {
-              const clampedTx = Math.max(0, Math.min(curDraft.width - 1, hover.tx));
-              const clampedTy = Math.max(0, Math.min(curDraft.height - 1, hover.ty));
               editorPreview = {
                 active: true,
+                editorFloor: curFloor,
                 showGrid: showGridRef.current,
-                showSpawn: true,
+                showSpawn: curFloor === 1,
                 rectPreview: rectPreviewRef.current,
                 selectedIds: selectedIdsRef.current,
                 marqueeRect: marqueeRectRef.current,
                 dangerHoverId:
                   curMode === 'delete'
-                    ? findVisibleTopFurnitureAt(
-                        curDraft,
-                        hover.fx,
-                        hover.fy,
-                        editorLayersRef.current
-                      )?.id ?? null
+                    ? findTopFurnitureAt(activeView, hover.fx, hover.fy)?.id ?? null
                     : null,
-                hoverTileX: clampedTx,
-                hoverTileY: clampedTy,
+                hoverTileX: hover.tx,
+                hoverTileY: hover.ty,
                 w: 1,
                 h: 1,
-                valid:
-                  curMode === 'delete'
-                    ? false
-                    : curMode === 'spawn'
-                    ? !isTileSolid(curDraft, clampedTx, clampedTy)
-                    : true,
+                valid: curMode !== 'delete',
               };
             }
           }
@@ -1847,8 +1252,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             nearestPrompt: null,
             jukeboxPlaying: false,
             particles: [],
+            upperFloorAlpha: preview25DRef.current && curFloor === 0 ? 0.28 : 1,
             editorPreview,
-            editorLayers: editorLayersRef.current,
           });
 
           const bar = floatingBarRef.current;
@@ -1861,7 +1266,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
               let maxX = -Infinity;
               let minY = Infinity;
               let found = false;
-              for (const f of draftRef.current.furniture) {
+              for (const f of activeView.furniture) {
                 if (!idSet.has(f.id)) continue;
                 found = true;
                 minX = Math.min(minX, f.x);
@@ -1877,10 +1282,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                   rect.width,
                   rect.height
                 );
-                const cx = Math.max(96, Math.min(rect.width - 96, p.sx));
-                const cy = Math.max(44, Math.min(rect.height - 12, p.sy));
+                const cx = Math.max(120, Math.min(rect.width - 120, p.sx));
+                const cy = Math.max(88, Math.min(rect.height - 80, p.sy));
                 bar.style.display = 'flex';
-                bar.style.transform = `translate3d(${Math.round(cx)}px, ${Math.round(cy - 8)}px, 0) translate(-50%, -100%)`;
+                bar.style.transform = `translate3d(${Math.round(cx)}px, ${Math.round(cy - 10)}px, 0) translate(-50%, -100%)`;
               } else {
                 bar.style.display = 'none';
               }
@@ -1902,6 +1307,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTextInputTarget(e.target)) return;
+      if (document.querySelector('[data-hud-modal="true"]')) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
@@ -1914,106 +1320,62 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         altHeldRef.current = true;
         return;
       }
-      if (savingRef.current) return;
 
       if (mod && key === 'z') {
         e.preventDefault();
-        if (preview25DRef.current) return;
         if (e.shiftKey) handleRedo();
         else handleUndo();
         return;
       }
       if (mod && key === 'y') {
         e.preventDefault();
-        if (preview25DRef.current) return;
         handleRedo();
         return;
       }
       if (mod && key === 's') {
         e.preventDefault();
-        if (e.repeat) return;
-        void handleSave();
-        return;
-      }
-      if (mod && key === 'c') {
-        if (selectedIdsRef.current.length > 0) {
-          e.preventDefault();
-          handleCopySelected();
-        }
-        return;
-      }
-      if (mod && key === 'v') {
-        if (clipboardRef.current.items.length > 0) {
-          e.preventDefault();
-          if (preview25DRef.current || e.repeat) return;
-          handlePasteClipboard();
-        }
+        void handleSave('override');
         return;
       }
       if (mod && key === 'd') {
         e.preventDefault();
-        if (preview25DRef.current || e.repeat) return;
         handleDuplicateSelected();
         return;
       }
       if (mod && key === 'a') {
         e.preventDefault();
-        if (preview25DRef.current) return;
         setMode('select');
-        const allIds = draftRef.current.furniture.map((f) => f.id);
+        const fv = getEditableFloorView(draftRef.current, activeFloorRef.current);
+        const allIds = fv.furniture.map((f) => f.id);
         setSelection(allIds);
         flashStatus(`Selected ${allIds.length} objects`);
         return;
       }
 
-      if (key === 'r' && !mod) {
+      if (key === 'r' || key === 'f') {
         e.preventDefault();
-        if (preview25DRef.current || e.repeat) return;
         handleRotateAction(hoverRef.current.fx, hoverRef.current.fy);
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedIdsRef.current.length > 0) {
           e.preventDefault();
-          if (preview25DRef.current) return;
           handleDeleteSelected();
         }
         return;
       }
       if (e.key === 'Escape') {
-        if (e.defaultPrevented) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const activeDrag = dragStateRef.current;
-        if (
-          activeDrag &&
-          (activeDrag.kind === 'brush' ||
-            activeDrag.kind === 'erase' ||
-            activeDrag.kind === 'move_furniture')
-        ) {
-          const restored = activeDrag.before;
-          const resolvedFloorId = resolveFloorId(restored, activeFloorIdRef.current);
-          draftFullRef.current = restored;
-          activeFloorIdRef.current = resolvedFloorId;
-          draftRef.current = getFloorAsLayout(restored, resolvedFloorId);
-          setDraftFull(restored);
-          setActiveFloorId(resolvedFloorId);
-        }
         rectPreviewRef.current = null;
         marqueeRectRef.current = null;
         dragStateRef.current = null;
         setCatalogDrag(null);
-        setLayersOpen(false);
-        setAddFloorOpen(false);
-        setRenameFloorOpen(false);
         setSelection([]);
         if (modeRef.current !== 'select') setMode('select');
         return;
       }
 
-      if (selectedIdsRef.current.length > 0 && !preview25DRef.current) {
-        const baseStep = Math.max(1, snapPxRef.current);
-        const step = e.shiftKey ? Math.max(8, baseStep * 2) : baseStep;
+      if (selectedIdsRef.current.length > 0) {
+        const step = e.shiftKey ? 8 : Math.max(1, snapPxRef.current);
         if (e.key === 'ArrowUp') {
           e.preventDefault();
           handleNudgeSelected(0, -step);
@@ -2037,44 +1399,18 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (!mod && !e.altKey) {
-        if (key === '1' || key === 'v') setMode('select');
-        else if (key === '2' || key === 'b') {
-          setMode('brush');
-          setCatalogTab('tiles');
-        } else if (key === '3' || key === 'g') {
-          setMode('rect_fill');
-          setCatalogTab('tiles');
-        } else if (key === '4' || key === 'w') {
-          setMode('wall_box');
-          setCatalogTab('tiles');
-          if (!isWallTile(activeTileRef.current)) {
-            setActiveTile('wall_top');
-          }
-        } else if (key === '5' || key === 'f') {
-          setMode('fill');
-          setCatalogTab('tiles');
-        } else if (key === '6' || key === 'i') {
-          setMode('eyedropper');
-        } else if (key === '7' || key === 'x') {
-          setMode('delete');
-        } else if (key === 's') {
-          if (e.repeat) return;
-          const nextSnap = snapPxRef.current === 32 ? 1 : 32;
-          snapPxRef.current = nextSnap;
-          setSnapPx(nextSnap);
-          soundEngine.playSfx('uiClick');
-          flashStatus(nextSnap === 32 ? 'Snap: TILE (32px)' : 'Snap: FREE MOVE (1px)');
-        }
+        if (key === '1' || key === 'v') handleSelectMode('select');
+        else if (key === '2' || key === 'b') handleSelectMode('brush');
+        else if (key === '3' || key === 'g') handleSelectMode('rect_fill');
+        else if (key === '4' || key === 'w') handleSelectMode('wall_box');
+        else if (key === '5' || key === 'x') handleSelectMode('delete');
+        else if (key === 's') handleCycleSnap();
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        spaceHeldRef.current = false;
-      }
-      if (e.key === 'Alt') {
-        altHeldRef.current = false;
-      }
+      if (e.code === 'Space') spaceHeldRef.current = false;
+      if (e.key === 'Alt') altHeldRef.current = false;
     };
 
     const onBlur = () => {
@@ -2092,14 +1428,14 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     };
   }, [
     flashStatus,
-    handleCopySelected,
+    handleCycleSnap,
     handleDeleteSelected,
     handleDuplicateSelected,
     handleNudgeSelected,
-    handlePasteClipboard,
     handleRedo,
     handleRotateAction,
     handleSave,
+    handleSelectMode,
     handleUndo,
     setSelection,
   ]);
@@ -2142,13 +1478,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (savingRef.current || dragStateRef.current) return;
       const target = e.currentTarget;
-      try {
-        target.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore synthetic or already-released pointer IDs
-      }
+      target.setPointerCapture(e.pointerId);
       const pt = updateHover(e.clientX, e.clientY);
 
       if (e.button === 2 && !preview25DRef.current) {
@@ -2174,83 +1505,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (e.button !== 0) return;
 
       const cur = draftRef.current;
+      const floor = activeFloorRef.current;
+      const fv = getEditableFloorView(cur, floor);
       const curMode = modeRef.current;
       const curSnap = getEffectiveSnapPx(e.altKey);
 
-      if (curMode === 'eyedropper') {
-        const hit = findVisibleTopFurnitureAt(cur, pt.fx, pt.fy, editorLayersRef.current);
-        if (hit) {
-          const pickedDir = hit.dir ?? (hit.type === 'chair' ? 'up' : 'down');
-          setActiveFurniture(hit.type);
-          setPlaceDir(pickedDir);
-          setCatalogTab('furniture');
-          setMode('place_furniture');
-          soundEngine.playSfx('uiClick');
-          flashStatus(`Picked ${FURNITURE_SPECS[hit.type].label} (${pickedDir.toUpperCase()})`);
-          return;
-        }
-        const tile = cur.tiles[pt.ty]?.[pt.tx];
-        if (tile) {
-          setActiveTile(tile);
-          setCatalogTab('tiles');
-          setMode('brush');
-          soundEngine.playSfx('uiClick');
-          const label = TILE_CHOICES.find((t) => t.id === tile)?.label ?? tile;
-          flashStatus(`Picked tile: ${label}`);
-        }
-        return;
-      }
-
-      if (curMode === 'fill') {
-        const { layout: next, changedCount } = applyFloodFill(
-          cur,
-          pt.tx,
-          pt.ty,
-          activeTileRef.current
-        );
-        if (changedCount > 0) {
-          commitFloorView(next);
-          soundEngine.playSfx('uiClick');
-          flashStatus(`Flood filled ${changedCount} tile${changedCount === 1 ? '' : 's'}`);
-        }
-        return;
-      }
-
-      if (curMode === 'place_prefab') {
-        const stampId = activePrefabRef.current;
-        const stampMeta = PREFAB_STAMPS.find((s) => s.id === stampId);
-        // Attach full floors list so applyPrefabStamp guarantees globally unique furniture IDs
-        const withAllFloors: OfficeLayout = {
-          ...cur,
-          floors: draftFullRef.current.floors,
-        };
-        const { layout: next, placedIds } = applyPrefabStamp(
-          withAllFloors,
-          stampId,
-          pt.tx,
-          pt.ty,
-          `stamp-${activeFloorIdRef.current}`
-        );
-        if (placedIds.length > 0) {
-          const cleanFloor: OfficeLayout = {
-            width: next.width,
-            height: next.height,
-            tiles: next.tiles,
-            furniture: next.furniture,
-            zones: next.zones,
-            spawn: next.spawn,
-          };
-          commitFloorView(cleanFloor);
-          setSelection(placedIds);
-          setMode('select');
-          soundEngine.playSfx('uiClick');
-          flashStatus(`Placed ${stampMeta?.label ?? 'Prefab'} (${placedIds.length} items)`);
-        }
-        return;
-      }
-
       if (curMode === 'select') {
-        const hit = findVisibleTopFurnitureAt(cur, pt.fx, pt.fy, editorLayersRef.current);
+        const hit = findTopFurnitureAt(fv, pt.fx, pt.fy);
         if (hit) {
           let activeIds: string[];
           if (e.shiftKey) {
@@ -2265,15 +1526,9 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             activeIds = alreadySelected ? selectedIdsRef.current : [hit.id];
             if (!alreadySelected) setSelection(activeIds);
           }
-          const moveIdSet = new Set(activeIds);
-          for (const f of cur.furniture) {
-            if (moveIdSet.has(f.id) && f.type === 'desk_slot') {
-              const pairedChair = findPairedChairForDesk(cur, f.id);
-              if (pairedChair) moveIdSet.add(pairedChair.id);
-            }
-          }
-          const origins = cur.furniture
-            .filter((f) => moveIdSet.has(f.id))
+          const idSet = new Set(activeIds);
+          const origins = fv.furniture
+            .filter((f) => idSet.has(f.id))
             .map((f) => ({ id: f.id, x: f.x, y: f.y, w: f.w, h: f.h }));
           dragStateRef.current = {
             kind: 'move_furniture',
@@ -2283,7 +1538,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             startFx: pt.fx,
             startFy: pt.fy,
             origins,
-            before: cloneLayout(draftFullRef.current),
+            before: cloneLayout(cur),
             moved: false,
           };
         } else {
@@ -2303,10 +1558,13 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (curMode === 'brush') {
-        const before = cloneLayout(draftFullRef.current);
-        const painted = applyTileList(cur, [{ x: pt.tx, y: pt.ty }], activeTileRef.current);
+        const before = cloneLayout(cur);
+        const painted = applyFloorEdit(cur, floor, (view) =>
+          applyTileList(view, [{ x: pt.tx, y: pt.ty }], activeTileRef.current)
+        );
         if (painted !== cur) {
-          previewFloorView(painted);
+          draftRef.current = painted;
+          setDraft(painted);
         }
         dragStateRef.current = { kind: 'brush', before, changed: painted !== cur };
         return;
@@ -2324,38 +1582,40 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       if (curMode === 'place_furniture') {
         const sx = curSnap === 32 ? pt.tx : snapTileCoord(pt.fx, curSnap);
         const sy = curSnap === 32 ? pt.ty : snapTileCoord(pt.fy, curSnap);
-        const { layout: next, item } = createPlacedFurniture(
-          cur,
-          activeFurnitureRef.current,
-          sx,
-          sy,
-          placeDirRef.current
-        );
-        commitFloorView(next);
-        setSelection([item.id]);
+        let placedId = '';
+        const nextLayout = applyFloorEdit(cur, floor, (view) => {
+          const res = createPlacedFurniture(
+            view,
+            activeFurnitureRef.current,
+            sx,
+            sy,
+            placeDirRef.current
+          );
+          placedId = floor === 0 && !res.item.id.startsWith('f1-') ? `f1-${res.item.id}` : res.item.id;
+          return res.layout;
+        });
+        commitLayout(nextLayout);
+        setSelection([placedId]);
         soundEngine.playSfx('uiClick');
         return;
       }
 
       if (curMode === 'rotate') {
-        const hit = findVisibleTopFurnitureAt(cur, pt.fx, pt.fy, editorLayersRef.current);
-        if (hit) {
-          setSelection([hit.id]);
-        }
+        const hit = findTopFurnitureAt(fv, pt.fx, pt.fy);
+        if (hit) setSelection([hit.id]);
         handleRotateAction(pt.fx, pt.fy);
         return;
       }
 
       if (curMode === 'delete') {
-        const before = cloneLayout(draftFullRef.current);
-        const res = eraseTopAt(cur, pt.fx, pt.fy, pt.tx, pt.ty);
+        const before = cloneLayout(cur);
+        const res = eraseTopAt(fv, pt.fx, pt.fy, pt.tx, pt.ty);
         if (res) {
-          previewFloorView(res.next);
-          if (res.removedIds && res.removedIds.length > 0) {
-            const rmSet = new Set(res.removedIds);
-            if (selectedIdsRef.current.some((id) => rmSet.has(id))) {
-              setSelection(selectedIdsRef.current.filter((id) => !rmSet.has(id)));
-            }
+          const next = applyFloorEdit(cur, floor, () => res.nextView);
+          draftRef.current = next;
+          setDraft(next);
+          if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
+            setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
         }
         dragStateRef.current = {
@@ -2368,44 +1628,17 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (curMode === 'spawn') {
-        const targetX = Math.max(1, Math.min(cur.width - 2, pt.tx));
-        const targetY = Math.max(2, Math.min(cur.height - 2, pt.ty));
-        let resolved: { x: number; y: number } | null = null;
-        if (!isTileSolid(cur, targetX, targetY)) {
-          resolved = { x: targetX, y: targetY };
-        } else {
-          const maxR = Math.max(cur.width, cur.height);
-          for (let r = 1; r <= maxR && !resolved; r++) {
-            let bestDist = Infinity;
-            for (let dy = -r; dy <= r; dy++) {
-              for (let dx = -r; dx <= r; dx++) {
-                if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
-                const cx = targetX + dx;
-                const cy = targetY + dy;
-                if (cx < 1 || cx > cur.width - 2 || cy < 2 || cy > cur.height - 2) continue;
-                if (isTileSolid(cur, cx, cy)) continue;
-                const d = dx * dx + dy * dy;
-                if (d < bestDist) {
-                  bestDist = d;
-                  resolved = { x: cx, y: cy };
-                }
-              }
-            }
-          }
-        }
-        if (!resolved) {
-          flashStatus('No walkable floor tile available for spawn');
+        if (floor === 0) {
+          flashStatus('Spawn must be on 2F Main');
           return;
         }
+        const sx = Math.max(1, Math.min(cur.width - 2, pt.tx));
+        const sy = Math.max(2, Math.min(cur.height - 2, pt.ty));
         const next = cloneLayout(cur);
-        next.spawn = resolved;
-        commitFloorView(next);
+        next.spawn = { x: sx, y: sy };
+        commitLayout(next);
         soundEngine.playSfx('uiClick');
-        flashStatus(
-          resolved.x === targetX && resolved.y === targetY
-            ? `Moved spawn to (${resolved.x}, ${resolved.y})`
-            : `Clamped spawn to walkable tile (${resolved.x}, ${resolved.y})`
-        );
+        flashStatus(`Moved spawn to (${sx}, ${sy})`);
         return;
       }
 
@@ -2413,40 +1646,23 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         const label = zoneNameRef.current.trim() || 'ZONE';
         const sx = Math.max(1, Math.min(cur.width - 2, pt.tx));
         const sy = Math.max(2, Math.min(cur.height - 2, pt.ty));
-        const usedZoneIds = new Set<string>();
-        for (const fl of getLayoutFloors(draftFullRef.current)) {
-          for (const z of fl.zones) usedZoneIds.add(z.id);
-        }
-        const stamp = Date.now().toString(36);
-        let zoneId = `zone-${stamp}-${Math.random().toString(36).slice(2, 6)}`;
-        let suffix = 2;
-        while (usedZoneIds.has(zoneId)) {
-          zoneId = `zone-${stamp}-${suffix}`;
-          suffix += 1;
-        }
-        const next = cloneLayout(cur);
-        next.zones.push({
-          id: zoneId,
-          label: label.toUpperCase(),
-          x: sx,
-          y: sy,
-          color: zoneColorRef.current,
+        const next = applyFloorEdit(cur, floor, (view) => {
+          const nv = cloneLayout(view);
+          nv.zones.push({
+            id: `${floor === 0 ? 'f1-' : ''}zone-${Date.now().toString(36)}`,
+            label: label.toUpperCase(),
+            x: sx,
+            y: sy,
+            color: zoneColorRef.current,
+          });
+          return nv;
         });
-        commitFloorView(next);
+        commitLayout(next);
         soundEngine.playSfx('uiClick');
-        flashStatus(`Added zone "${label.toUpperCase()}"`);
+        flashStatus(`Added "${label.toUpperCase()}" on ${floor === 1 ? '2F' : '1F'}`);
       }
     },
-    [
-      commitFloorView,
-      eraseTopAt,
-      flashStatus,
-      getEffectiveSnapPx,
-      handleRotateAction,
-      previewFloorView,
-      setSelection,
-      updateHover,
-    ]
+    [commitLayout, eraseTopAt, flashStatus, getEffectiveSnapPx, handleRotateAction, setSelection, updateHover]
   );
 
   const handlePointerMove = useCallback(
@@ -2454,6 +1670,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       const drag = dragStateRef.current;
       const pt = updateHover(e.clientX, e.clientY);
       if (!drag) return;
+
+      const floor = activeFloorRef.current;
 
       if (drag.kind === 'right_pan_or_delete') {
         if (!drag.panned && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) >= 5) {
@@ -2472,14 +1690,15 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       }
 
       if (drag.kind === 'erase') {
-        const res = eraseTopAt(draftRef.current, pt.fx, pt.fy, pt.tx, pt.ty);
+        const cur = draftRef.current;
+        const fv = getEditableFloorView(cur, floor);
+        const res = eraseTopAt(fv, pt.fx, pt.fy, pt.tx, pt.ty);
         if (res) {
-          previewFloorView(res.next);
-          if (res.removedIds && res.removedIds.length > 0) {
-            const rmSet = new Set(res.removedIds);
-            if (selectedIdsRef.current.some((id) => rmSet.has(id))) {
-              setSelection(selectedIdsRef.current.filter((id) => !rmSet.has(id)));
-            }
+          const next = applyFloorEdit(cur, floor, () => res.nextView);
+          draftRef.current = next;
+          setDraft(next);
+          if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
+            setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
           drag.erasedCount += 1;
           drag.lastLabel = res.removedLabel;
@@ -2500,16 +1719,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       if (drag.kind === 'marquee') {
         marqueeRectRef.current = { x0: drag.startFx, y0: drag.startFy, x1: pt.fx, y1: pt.fy };
-        const layers = editorLayersRef.current;
-        const hits = findFurnitureInBox(
-          draftRef.current,
-          drag.startFx,
-          drag.startFy,
-          pt.fx,
-          pt.fy
-        )
-          .filter((f) => isFurnitureItemVisible(f, layers))
-          .map((f) => f.id);
+        const fv = getEditableFloorView(draftRef.current, floor);
+        const hits = findFurnitureInBox(fv, drag.startFx, drag.startFy, pt.fx, pt.fy).map(
+          (f) => f.id
+        );
         const nextIds = drag.additive ? Array.from(new Set([...drag.baseIds, ...hits])) : hits;
         setSelection(nextIds);
         return;
@@ -2517,6 +1730,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       if (drag.kind === 'move_furniture') {
         const cur = draftRef.current;
+        const fv = getEditableFloorView(cur, floor);
         const effSnap = getEffectiveSnapPx(e.altKey);
         const anchor = drag.origins.find((o) => o.id === drag.clickedId) ?? drag.origins[0];
         const rawDx =
@@ -2537,11 +1751,11 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           maxR = Math.max(maxR, o.x + o.w);
           maxB = Math.max(maxB, o.y + o.h);
         }
-        const dx = Math.max(-minX, Math.min(cur.width - maxR, rawDx));
-        const dy = Math.max(-minY, Math.min(cur.height - maxB, rawDy));
+        const dx = Math.max(-minX, Math.min(fv.width - maxR, rawDx));
+        const dy = Math.max(-minY, Math.min(fv.height - maxB, rawDy));
         const originById = new Map(drag.origins.map((o) => [o.id, o]));
         let changed = false;
-        for (const f of cur.furniture) {
+        for (const f of fv.furniture) {
           const o = originById.get(f.id);
           if (!o) continue;
           if (Math.abs(o.x + dx - f.x) > 1e-6 || Math.abs(o.y + dy - f.y) > 1e-6) {
@@ -2550,23 +1764,30 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
           }
         }
         if (!changed) return;
-        const next = cloneLayout(cur);
-        for (const f of next.furniture) {
-          const o = originById.get(f.id);
-          if (!o) continue;
-          f.x = o.x + dx;
-          f.y = o.y + dy;
-        }
-        previewFloorView(next);
+        const next = applyFloorEdit(cur, floor, (view) => {
+          const nv = cloneLayout(view);
+          for (const f of nv.furniture) {
+            const o = originById.get(f.id);
+            if (!o) continue;
+            f.x = o.x + dx;
+            f.y = o.y + dy;
+          }
+          return nv;
+        });
+        draftRef.current = next;
+        setDraft(next);
         drag.moved = true;
         return;
       }
 
       if (drag.kind === 'brush') {
         const cur = draftRef.current;
-        const painted = applyTileList(cur, [{ x: pt.tx, y: pt.ty }], activeTileRef.current);
+        const painted = applyFloorEdit(cur, floor, (view) =>
+          applyTileList(view, [{ x: pt.tx, y: pt.ty }], activeTileRef.current)
+        );
         if (painted !== cur) {
-          previewFloorView(painted);
+          draftRef.current = painted;
+          setDraft(painted);
           drag.changed = true;
         }
         return;
@@ -2579,7 +1800,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         rectPreviewRef.current = { x0: drag.x0, y0: drag.y0, x1, y1, kind: drag.rectKind };
       }
     },
-    [eraseTopAt, getEffectiveSnapPx, previewFloorView, setSelection, updateHover]
+    [eraseTopAt, getEffectiveSnapPx, setSelection, updateHover]
   );
 
   const handlePointerUp = useCallback(
@@ -2590,17 +1811,18 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
       const drag = dragStateRef.current;
       dragStateRef.current = null;
       if (!drag) return;
+      const floor = activeFloorRef.current;
 
       if (drag.kind === 'right_pan_or_delete' && !drag.panned) {
         const pt = getWorldFromPointer(e.clientX, e.clientY);
-        const res = eraseTopAt(draftRef.current, pt.fx, pt.fy, pt.tx, pt.ty);
+        const cur = draftRef.current;
+        const fv = getEditableFloorView(cur, floor);
+        const res = eraseTopAt(fv, pt.fx, pt.fy, pt.tx, pt.ty);
         if (res) {
-          commitFloorView(res.next);
-          if (res.removedIds && res.removedIds.length > 0) {
-            const rmSet = new Set(res.removedIds);
-            if (selectedIdsRef.current.some((id) => rmSet.has(id))) {
-              setSelection(selectedIdsRef.current.filter((id) => !rmSet.has(id)));
-            }
+          const next = applyFloorEdit(cur, floor, () => res.nextView);
+          commitLayout(next);
+          if (res.removedId && selectedIdsRef.current.includes(res.removedId)) {
+            setSelection(selectedIdsRef.current.filter((id) => id !== res.removedId));
           }
           soundEngine.playSfx('uiClick');
           flashStatus(`Deleted ${res.removedLabel}`);
@@ -2628,43 +1850,20 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
         rectPreviewRef.current = null;
         if (rp) {
           const cur = draftRef.current;
-          const next =
+          const next = applyFloorEdit(cur, floor, (view) =>
             rp.kind === 'fill'
-              ? applyTileRectFill(cur, rp.x0, rp.y0, rp.x1, rp.y1, activeTileRef.current)
-              : applyWallBox(cur, rp.x0, rp.y0, rp.x1, rp.y1, activeTileRef.current);
+              ? applyTileRectFill(view, rp.x0, rp.y0, rp.x1, rp.y1, activeTileRef.current)
+              : applyWallBox(view, rp.x0, rp.y0, rp.x1, rp.y1, activeTileRef.current)
+          );
           if (next !== cur) {
-            commitFloorView(next);
+            commitLayout(next);
             soundEngine.playSfx('uiClick');
           }
         }
       }
     },
-    [commitFloorView, eraseTopAt, flashStatus, getWorldFromPointer, pushUndoSnapshot, setSelection]
+    [commitLayout, eraseTopAt, flashStatus, getWorldFromPointer, pushUndoSnapshot, setSelection]
   );
-
-  const handlePointerCancel = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    const drag = dragStateRef.current;
-    dragStateRef.current = null;
-    rectPreviewRef.current = null;
-    marqueeRectRef.current = null;
-    if (!drag) return;
-    if (
-      drag.kind === 'brush' ||
-      drag.kind === 'erase' ||
-      drag.kind === 'move_furniture'
-    ) {
-      const restored = drag.before;
-      const resolvedFloorId = resolveFloorId(restored, activeFloorIdRef.current);
-      draftFullRef.current = restored;
-      activeFloorIdRef.current = resolvedFloorId;
-      draftRef.current = getFloorAsLayout(restored, resolvedFloorId);
-      setDraftFull(restored);
-      setActiveFloorId(resolvedFloorId);
-    }
-  }, []);
 
   const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -2704,1117 +1903,728 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
 
       const pt = updateHover(e.clientX, e.clientY);
       const cur = draftRef.current;
+      const floor = activeFloorRef.current;
 
       if (payload.kind === 'furniture') {
         const fp = getRotatedFootprint(payload.furniture, payload.dir);
         const effSnap = getEffectiveSnapPx(e.altKey);
         const sx = snapTileCoord(pt.fx - fp.w / 2, effSnap);
         const sy = snapTileCoord(pt.fy - fp.h / 2, effSnap);
-        const { layout: next, item } = createPlacedFurniture(
-          cur,
-          payload.furniture,
-          sx,
-          sy,
-          payload.dir
-        );
-        commitFloorView(next);
-        setSelection([item.id]);
+        let placedId = '';
+        const next = applyFloorEdit(cur, floor, (view) => {
+          const res = createPlacedFurniture(
+            view,
+            payload.furniture,
+            sx,
+            sy,
+            payload.dir
+          );
+          placedId = floor === 0 && !res.item.id.startsWith('f1-') ? `f1-${res.item.id}` : res.item.id;
+          return res.layout;
+        });
+        commitLayout(next);
+        setSelection([placedId]);
         setMode('select');
         soundEngine.playSfx('uiClick');
-        flashStatus(`Placed ${FURNITURE_SPECS[payload.furniture].label}`);
+        flashStatus(`Placed ${FURNITURE_SPECS[payload.furniture].label} on ${floor === 1 ? '2F' : '1F'}`);
       } else {
-        const next = applyTileList(cur, [{ x: pt.tx, y: pt.ty }], payload.tile);
+        const next = applyFloorEdit(cur, floor, (view) =>
+          applyTileList(view, [{ x: pt.tx, y: pt.ty }], payload.tile)
+        );
         if (next !== cur) {
-          commitFloorView(next);
+          commitLayout(next);
           soundEngine.playSfx('uiClick');
         }
       }
     },
-    [commitFloorView, flashStatus, getEffectiveSnapPx, setSelection, updateHover]
+    [commitLayout, flashStatus, getEffectiveSnapPx, setSelection, updateHover]
+  );
+
+  const activeFloorView = useMemo(
+    () => getEditableFloorView(draft, activeFloor),
+    [draft, activeFloor]
   );
 
   const selectedItems = useMemo(() => {
     if (selectedIds.length === 0) return [];
     const idSet = new Set(selectedIds);
-    return draft.furniture.filter((f) => idSet.has(f.id));
-  }, [draft.furniture, selectedIds]);
+    return activeFloorView.furniture.filter((f) => idSet.has(f.id));
+  }, [activeFloorView.furniture, selectedIds]);
   const selectedItem = selectedItems.length === 1 ? selectedItems[0] : null;
 
-  const isTileTool =
-    mode === 'brush' || mode === 'rect_fill' || mode === 'wall_box' || mode === 'fill';
+  const filteredFurniture = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return FURNITURE_CHOICES.filter((ft) => {
+      if (furnitureCat !== 'all' && FURNITURE_CATEGORY_MAP[ft] !== furnitureCat) return false;
+      if (!q) return true;
+      const spec = FURNITURE_SPECS[ft];
+      return spec.label.toLowerCase().includes(q) || ft.toLowerCase().includes(q);
+    });
+  }, [catalogSearch, furnitureCat]);
+
+  const filteredTiles = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return TILE_CHOICES.filter((t) => {
+      if (tileCat !== 'all' && TILE_CATEGORY_MAP[t.id] !== tileCat) return false;
+      if (!q) return true;
+      return t.label.toLowerCase().includes(q) || t.id.toLowerCase().includes(q);
+    });
+  }, [catalogSearch, tileCat]);
+
+  const isTileTool = mode === 'brush' || mode === 'rect_fill' || mode === 'wall_box';
   const zoomLabel = `${Math.round(ZOOM_STEPS[zoomIndex] * 100)}%`;
-  const hasCustomLayers = useMemo(
-    () =>
-      (Object.keys(DEFAULT_EDITOR_LAYERS) as Array<keyof EditorLayerVisibility>).some(
-        (k) => editorLayers[k] !== DEFAULT_EDITOR_LAYERS[k]
-      ),
-    [editorLayers]
-  );
-  const activePrefabMeta = useMemo(
-    () => PREFAB_STAMPS.find((s) => s.id === activePrefab) ?? PREFAB_STAMPS[0],
-    [activePrefab]
-  );
+  const activeSnapOption = SNAP_OPTIONS.find((o) => o.px === snapPx) ?? SNAP_OPTIONS[0];
+  const cursorClass = preview25D
+    ? 'cursor-grab active:cursor-grabbing'
+    : mode === 'delete'
+    ? 'cursor-not-allowed'
+    : mode === 'brush' || mode === 'rect_fill' || mode === 'wall_box' || mode === 'place_furniture' || mode === 'spawn' || mode === 'zone'
+    ? 'cursor-crosshair'
+    : 'cursor-default';
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col bg-[#0b101b] text-slate-100 select-none overflow-hidden"
-      data-initial-label={floorLabel ?? ''}
+      data-lighting={lighting}
+      className="fixed inset-0 z-50 overflow-hidden bg-[#0a0f1d] text-slate-100 select-none font-sans"
     >
-      {/* Hidden JSON import input */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".json,application/json"
-        className="hidden"
-        onChange={(e) => void handleImportFile(e)}
-      />
-
-      {/* Row 1: Top Studio Toolbar (fits cleanly within 1280px with zero overflow) */}
-      <header className="h-[42px] shrink-0 bg-[#101829] border-b border-[#243247] px-2 flex items-center justify-between gap-1.5 min-w-0">
-        {/* Left Brand (pinned) */}
-        <div className="flex items-center gap-1.5 pr-1.5 border-r border-[#243247] shrink-0 whitespace-nowrap">
-          <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-          <span className="font-pixel text-[10px] font-bold text-amber-300 tracking-wide">
-            MAP STUDIO
-          </span>
-          {dirty && (
-            <span className="text-[8px] font-pixel px-1 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 leading-none">
-              UNSAVED
-            </span>
-          )}
-        </div>
-
-        {/* Middle Controls */}
-        <div
-          onScroll={() => {
-            if (layersOpen) setLayersOpen(false);
-          }}
-          className="flex items-center gap-1 min-w-0 overflow-x-auto whitespace-nowrap"
-        >
-          {/* Map Size */}
-          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded px-1 py-0.5 shrink-0">
-            <input
-              type="number"
-              min={MIN_MAP_WIDTH}
-              max={MAX_MAP_WIDTH}
-              value={widthInput}
-              onChange={(e) => setWidthInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleResize();
-              }}
-              className="w-8 bg-[#131c2c] border border-slate-700 rounded px-0.5 py-0.5 text-[10px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
-              title={`Width (${MIN_MAP_WIDTH}-${MAX_MAP_WIDTH})`}
-              aria-label={`Map width (${MIN_MAP_WIDTH}-${MAX_MAP_WIDTH})`}
-            />
-            <span className="text-[9px] text-slate-400">×</span>
-            <input
-              type="number"
-              min={MIN_MAP_HEIGHT}
-              max={MAX_MAP_HEIGHT}
-              value={heightInput}
-              onChange={(e) => setHeightInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleResize();
-              }}
-              className="w-8 bg-[#131c2c] border border-slate-700 rounded px-0.5 py-0.5 text-[10px] font-mono text-center text-white focus:outline-none focus:border-amber-400"
-              title={`Height (${MIN_MAP_HEIGHT}-${MAX_MAP_HEIGHT})`}
-              aria-label={`Map height (${MIN_MAP_HEIGHT}-${MAX_MAP_HEIGHT})`}
-            />
-            <button
-              type="button"
-              onClick={handleResize}
-              className="px-1 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-[9px] font-pixel text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            >
-              SIZE
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleEmptyRoom}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Start current floor from a blank room shell"
-          >
-            EMPTY
-          </button>
-          <button
-            type="button"
-            onClick={handleBuildSideBySide}
-            className="px-1.5 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/50 text-[9px] font-pixel text-emerald-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title={
-              isSideBySide
-                ? 'Keep Old Office on left and start a fresh New Map wing on right'
-                : 'Keep Old Office on left (spawn there) and place your New Map beside it on right'
-            }
-          >
-            {isSideBySide ? 'WING' : 'OLD+NEW'}
-          </button>
-          <button
-            type="button"
-            onClick={handleClearObjects}
-            disabled={draft.furniture.length === 0}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[9px] font-pixel text-slate-200 hover:text-red-200 cursor-pointer disabled:opacity-35 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Remove all placed objects on current floor"
-          >
-            CLEAR
-          </button>
-          {canResetDefault && (
-            <button
-              type="button"
-              onClick={handleResetDefault}
-              disabled={saving}
-              className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-red-950/60 border border-[#243247] hover:border-red-500/50 text-[9px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-40 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              title="Owner only: Reset live office to default multi-floor template"
-            >
-              RESET
-            </button>
-          )}
-
-          <div className="h-4 w-px bg-[#243247] mx-0.5 shrink-0" />
-
-          {/* Undo / Redo with live counts */}
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={undoStack.length === 0}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Undo (Ctrl+Z)"
-          >
-            UNDO ({undoStack.length})
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={redoStack.length === 0}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-35 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Redo (Ctrl+Y)"
-          >
-            REDO ({redoStack.length})
-          </button>
-
-          {/* Snap */}
-          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5 shrink-0">
-            {SNAP_OPTIONS.map((opt) => (
-              <button
-                key={opt.px}
-                type="button"
-                aria-pressed={snapPx === opt.px}
-                onClick={() => {
-                  snapPxRef.current = opt.px;
-                  setSnapPx(opt.px);
-                }}
-                className={`px-1 py-0.5 rounded text-[9px] font-pixel cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                  snapPx === opt.px
-                    ? opt.px === 32
-                      ? 'bg-amber-400 text-slate-950 font-bold'
-                      : 'bg-sky-500 text-slate-950 font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-                title={opt.title}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            aria-pressed={showGrid}
-            onClick={() => setShowGrid((g) => !g)}
-            className={`px-1.5 py-1 rounded border text-[9px] font-pixel cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-              showGrid
-                ? 'bg-slate-700 border-slate-500 text-white'
-                : 'bg-[#131c2c] border-[#243247] text-slate-400'
-            }`}
-          >
-            GRID
-          </button>
-
-          {/* Layers Popover */}
-          <div ref={layersWrapRef} className="relative shrink-0">
-            <button
-              type="button"
-              aria-expanded={layersOpen}
-              onClick={() => {
-                setLayersOpen((v) => {
-                  const next = !v;
-                  if (next && layersWrapRef.current) {
-                    const r = layersWrapRef.current.getBoundingClientRect();
-                    setLayersPopoverPos({
-                      top: r.bottom + 6,
-                      right: Math.max(8, window.innerWidth - r.right),
-                    });
-                  }
-                  return next;
-                });
-              }}
-              className={`px-1.5 py-1 rounded border text-[9px] font-pixel flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                layersOpen || hasCustomLayers
-                  ? 'bg-cyan-900/60 border-cyan-400/70 text-cyan-200'
-                  : 'bg-[#131c2c] border-[#243247] text-slate-200 hover:bg-[#1e293b]'
-              }`}
-              title="Toggle editor visibility layers"
-            >
-              <span>LAYERS</span>
-              {hasCustomLayers && <span className="w-1.5 h-1.5 rounded-full bg-cyan-300" />}
-            </button>
-            {layersOpen && (
-              <div
-                style={
-                  layersPopoverPos
-                    ? { top: layersPopoverPos.top, right: layersPopoverPos.right }
-                    : undefined
-                }
-                className="fixed z-50 w-48 rounded-lg bg-[#101829] border border-cyan-400/60 shadow-2xl p-2 space-y-1"
-              >
-                <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#243247]">
-                  <span className="font-pixel text-[9px] text-cyan-300">VISIBILITY LAYERS</span>
-                  <button
-                    type="button"
-                    onClick={() => setEditorLayers({ ...DEFAULT_EDITOR_LAYERS })}
-                    className="text-[9px] font-pixel text-slate-400 hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 rounded"
-                  >
-                    RESET
-                  </button>
-                </div>
-                {LAYER_ITEMS.map((item) => (
-                  <label
-                    key={item.key}
-                    className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-[#162033] text-[10px] text-slate-200 cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={editorLayers[item.key]}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setEditorLayers((prev) => ({ ...prev, [item.key]: checked }));
-                      }}
-                      className="accent-cyan-400 cursor-pointer"
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            aria-pressed={preview25D}
-            onClick={() => setPreview25D((v) => !v)}
-            className={`px-1.5 py-1 rounded border text-[9px] font-pixel flex items-center gap-0.5 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-              preview25D
-                ? 'bg-indigo-500 border-indigo-300 text-white font-bold'
-                : 'bg-[#131c2c] border-[#243247] text-slate-200 hover:bg-[#1e293b]'
-            }`}
-            title="Toggle 2D Editing / 2.5D Diorama Preview"
-          >
-            <IconCube className="w-3 h-3" />
-            {preview25D ? '2.5D' : '2D'}
-          </button>
-
-          {preview25D && (
-            <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                aria-label="Rotate 2.5D view left"
-                onClick={() => rotateCamera(cameraRef.current, -1, false)}
-                className="p-0.5 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                title="Rotate 2.5D view left"
-              >
-                <IconTurnLeft className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                aria-label="Rotate 2.5D view right"
-                onClick={() => rotateCamera(cameraRef.current, 1, false)}
-                className="p-0.5 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                title="Rotate 2.5D view right"
-              >
-                <IconTurnRight className="w-3 h-3" />
-              </button>
-            </div>
-          )}
-
-          {/* Export / Import JSON */}
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-sky-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Export multi-floor layout JSON (virtual-office-layout.json)"
-          >
-            EXPORT
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-emerald-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Import multi-floor layout JSON (validated strictly)"
-          >
-            IMPORT
-          </button>
-
-          {/* Zoom */}
-          <div className="flex items-center gap-0.5 bg-[#0b101b] border border-[#243247] rounded p-0.5 shrink-0">
-            <button
-              type="button"
-              aria-label="Zoom out"
-              onClick={() => handleZoomStep(-1)}
-              className="px-1 py-0.5 rounded hover:bg-[#1e293b] text-[10px] font-mono text-slate-200 cursor-pointer leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              title="Zoom out"
-            >
-              -
-            </button>
-            <span className="text-[9px] font-mono text-slate-300 w-7 text-center">{zoomLabel}</span>
-            <button
-              type="button"
-              aria-label="Zoom in"
-              onClick={() => handleZoomStep(1)}
-              className="px-1 py-0.5 rounded hover:bg-[#1e293b] text-[10px] font-mono text-slate-200 cursor-pointer leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              title="Zoom in"
-            >
-              +
-            </button>
-          </div>
-        </div>
-
-        {/* Right Pinned Actions */}
-        <div className="flex items-center gap-1 shrink-0 pl-1.5 border-l border-[#243247] whitespace-nowrap">
-          <button
-            type="button"
-            aria-label="Fit active floor"
-            onClick={() => fitView()}
-            className="px-1.5 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-[#243247] text-[9px] font-pixel text-amber-300 flex items-center gap-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Fit active floor"
-          >
-            <IconFit className="w-3 h-3" />
-            <span>FIT</span>
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleCancel}
-            className="px-2 py-1 rounded bg-[#131c2c] hover:bg-[#1e293b] border border-slate-600 text-[9px] font-pixel text-slate-200 cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-          >
-            CANCEL
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSave()}
-            title="Save and publish all floors for all teammates (Ctrl+S)"
-            className="px-2 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-pixel font-bold text-[9px] shadow cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-          >
-            {saving ? 'SAVING...' : 'SAVE & PUBLISH'}
-          </button>
-        </div>
-      </header>
-
-      {/* Row 2: Compact Floor Manager Bar */}
+      {/* Full-Bleed 100% Interactive Canvas */}
       <div
-        ref={floorBarWrapRef}
-        className="relative h-[34px] shrink-0 bg-[#0d1422] border-b border-[#243247] px-2.5 flex items-center justify-between gap-2 min-w-0"
+        ref={containerRef}
+        className={`absolute inset-0 ${cursorClass}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
+        onDragOver={handleDragOver}
+        onDrop={handleDrop}
+        onContextMenu={(e) => e.preventDefault()}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-[9px] font-pixel text-slate-500 shrink-0 mr-0.5">FLOORS</span>
-          <div className="flex items-center gap-1 min-w-0 overflow-x-auto whitespace-nowrap">
-            {floors.map((fl) => {
-              const isActive = fl.id === activeFloor.id;
-              const dotClass = FLOOR_THEME_DOT[fl.theme ?? 'custom'] ?? 'bg-amber-400';
-              return (
-                <button
-                  key={fl.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  onClick={() => {
-                    if (fl.id !== activeFloor.id) {
-                      switchEditorFloor(fl.id);
-                      soundEngine.playSfx('uiClick');
-                      flashStatus(`Editing ${fl.shortLabel} · ${fl.name}`);
-                    }
-                  }}
-                  className={`px-2 py-1 rounded border text-[9px] font-pixel flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                    isActive
-                      ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-bold'
-                      : 'bg-[#101829] border-[#243247] text-slate-300 hover:border-slate-500 hover:text-white'
-                  }`}
-                  title={`${fl.shortLabel} · ${fl.name} (${fl.width}×${fl.height})`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
-                  <span>
-                    {fl.shortLabel} {fl.name}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+        <canvas ref={canvasRef} className="block w-full h-full" />
 
+        {/* On-Canvas Floating Mini Action Bar above selected item(s) */}
+        <div
+          ref={floatingBarRef}
+          style={{ display: 'none' }}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute top-0 left-0 z-20 items-center gap-1 rounded-xl hud-glass-strong px-1.5 py-1 shadow-2xl border border-white/15"
+        >
+          <span className="px-2 text-[11px] font-semibold text-slate-200 max-w-[120px] truncate">
+            {selectedItems.length === 1
+              ? FURNITURE_SPECS[selectedItems[0].type].label
+              : `${selectedItems.length} selected`}
+          </span>
+          <div className="w-px h-4 bg-white/15" />
           <button
             type="button"
-            disabled={floors.length >= MAX_FLOORS}
-            onClick={() => {
-              setRenameFloorOpen(false);
-              setAddFloorOpen((v) => !v);
-            }}
-            className="px-2 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/70 border border-emerald-500/60 text-[9px] font-pixel text-emerald-200 cursor-pointer disabled:opacity-35 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title={
-              floors.length >= MAX_FLOORS
-                ? `Maximum ${MAX_FLOORS} floors reached`
-                : 'Add a new floor'
-            }
+            onClick={() => handleRotateAction()}
+            title="Rotate (R)"
+            className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-white/10 transition cursor-pointer"
           >
-            + Floor
-          </button>
-        </div>
-
-        {/* Active Floor Actions + Tile Budget */}
-        <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
-          <button
-            type="button"
-            onClick={handleOpenRename}
-            className={`px-1.5 py-0.5 rounded border text-[9px] font-pixel cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-              renameFloorOpen
-                ? 'bg-sky-600/40 border-sky-400 text-sky-100'
-                : 'bg-[#101829] hover:bg-[#1a2538] border-[#243247] text-slate-300'
-            }`}
-            title="Rename active floor"
-          >
-            Rename
+            Rotate
           </button>
           <button
             type="button"
-            disabled={floors.length >= MAX_FLOORS}
-            onClick={handleDuplicateFloor}
-            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title={
-              floors.length >= MAX_FLOORS
-                ? `Maximum ${MAX_FLOORS} floors reached`
-                : 'Duplicate active floor'
-            }
+            onClick={handleDuplicateSelected}
+            title="Clone (⌘D)"
+            className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-white/10 transition cursor-pointer"
           >
-            Duplicate
+            Clone
           </button>
           <button
             type="button"
-            aria-label="Move floor left"
-            disabled={activeFloorIndex <= 0}
-            onClick={() => handleReorderFloor(-1)}
-            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-mono text-slate-300 cursor-pointer disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Move floor left / down one level"
+            onClick={handleAlignSelectedToTile}
+            title="Align to Tile Grid"
+            className="h-7 px-2 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-white/10 transition cursor-pointer"
           >
-            ◀
+            Align
           </button>
           <button
             type="button"
-            aria-label="Move floor right"
-            disabled={activeFloorIndex >= floors.length - 1}
-            onClick={() => handleReorderFloor(1)}
-            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-[#1a2538] border border-[#243247] text-[9px] font-mono text-slate-300 cursor-pointer disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title="Move floor right / up one level"
-          >
-            ▶
-          </button>
-          <button
-            type="button"
-            disabled={floors.length <= 1}
-            onClick={handleDeleteFloor}
-            className="px-1.5 py-0.5 rounded bg-[#101829] hover:bg-red-950/70 border border-[#243247] hover:border-red-500/60 text-[9px] font-pixel text-slate-300 hover:text-red-200 cursor-pointer disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            title={floors.length <= 1 ? 'At least 1 floor is required' : 'Delete active floor'}
+            onClick={handleDeleteSelected}
+            title="Delete (Del)"
+            className="h-7 px-2 rounded-lg text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 transition cursor-pointer"
           >
             Delete
           </button>
-
-          <div className="h-3.5 w-px bg-[#243247] mx-1" />
-
-          <span
-            className={`px-1.5 py-0.5 rounded border text-[9px] font-mono ${
-              tileBudgetWarning
-                ? 'bg-amber-950/70 border-amber-400/70 text-amber-200 font-bold'
-                : 'bg-[#0b101b] border-[#243247] text-slate-400'
-            }`}
-            title="Total tile budget across all floors"
-          >
-            {floors.length}/{MAX_FLOORS}F · {totalTilesUsed} / {MAX_TOTAL_TILES}
-            {tileBudgetWarning ? ' !' : ''}
-          </span>
         </div>
-
-        {/* Inline + Floor Popover */}
-        {addFloorOpen && (
-          <div className="absolute left-3 top-full mt-1 z-50 w-72 rounded-lg bg-[#101829] border border-emerald-400/60 shadow-2xl p-2.5 space-y-2">
-            <div className="font-pixel text-[10px] text-emerald-300">ADD NEW FLOOR</div>
-            <input
-              type="text"
-              maxLength={24}
-              value={newFloorName}
-              onChange={(e) => setNewFloorName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAddFloorSubmit();
-                if (e.key === 'Escape') {
-                  if (e.defaultPrevented) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setAddFloorOpen(false);
-                }
-              }}
-              placeholder={`Floor ${floors.length + 1} name...`}
-              autoFocus
-              className="w-full bg-[#070b13] border border-[#243247] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-emerald-400"
-            />
-            <div className="grid grid-cols-3 gap-1">
-              {FLOOR_THEME_OPTIONS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-pressed={newFloorTheme === t.id}
-                  onClick={() => setNewFloorTheme(t.id)}
-                  className={`py-1 px-1.5 rounded border text-[9px] font-pixel flex items-center justify-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                    newFloorTheme === t.id
-                      ? 'bg-emerald-500/25 border-emerald-300 text-white font-bold'
-                      : 'bg-[#0b101b] border-[#243247] text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${t.dot}`} />
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center justify-end gap-1.5 pt-0.5">
-              <button
-                type="button"
-                onClick={() => setAddFloorOpen(false)}
-                className="px-2 py-1 rounded bg-[#131c2c] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              >
-                CANCEL
-              </button>
-              <button
-                type="button"
-                onClick={handleAddFloorSubmit}
-                className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[9px] font-pixel font-bold text-slate-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              >
-                CREATE
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Inline Rename Popover */}
-        {renameFloorOpen && (
-          <div className="absolute right-40 top-full mt-1 z-50 w-72 rounded-lg bg-[#101829] border border-sky-400/60 shadow-2xl p-2.5 space-y-2">
-            <div className="font-pixel text-[10px] text-sky-300">
-              RENAME {activeFloor.shortLabel}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                maxLength={6}
-                value={renameFloorShort}
-                onChange={(e) => setRenameFloorShort(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleRenameFloorSubmit();
-                  if (e.key === 'Escape') {
-                    if (e.defaultPrevented) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setRenameFloorOpen(false);
-                  }
-                }}
-                placeholder="1F"
-                className="w-14 bg-[#070b13] border border-[#243247] rounded px-2 py-1 text-xs font-mono text-white text-center focus:outline-none focus:border-sky-400"
-                title="Short label (max 6 chars)"
-              />
-              <input
-                type="text"
-                maxLength={24}
-                value={renameFloorName}
-                onChange={(e) => setRenameFloorName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleRenameFloorSubmit();
-                  if (e.key === 'Escape') {
-                    if (e.defaultPrevented) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setRenameFloorOpen(false);
-                  }
-                }}
-                placeholder="Floor name..."
-                autoFocus
-                className="flex-1 bg-[#070b13] border border-[#243247] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-sky-400"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-1.5 pt-0.5">
-              <button
-                type="button"
-                onClick={() => setRenameFloorOpen(false)}
-                className="px-2 py-1 rounded bg-[#131c2c] border border-[#243247] text-[9px] font-pixel text-slate-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              >
-                CANCEL
-              </button>
-              <button
-                type="button"
-                onClick={handleRenameFloorSubmit}
-                className="px-2.5 py-1 rounded bg-sky-500 hover:bg-sky-400 text-[9px] font-pixel font-bold text-slate-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              >
-                APPLY
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* Main Studio Body */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left Tool & Catalog Sidebar */}
-        <aside className="w-80 shrink-0 bg-[#101829] border-r border-[#243247] flex flex-col min-h-0">
-          {/* Tool Buttons (2 rows x 5) */}
-          <div className="p-2.5 border-b border-[#243247]">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[10px] font-pixel text-slate-400">TOOLS</span>
-              {clipboardCount > 0 && (
+      {/* Top-Left Floating Glass Pill: Studio Badge + 2F/1F Switcher + Undo/Redo */}
+      <div className="fixed top-4 left-4 z-30 flex items-center gap-2 pointer-events-none">
+        <div className="pointer-events-auto hud-glass-strong rounded-xl p-1.5 shadow-2xl border border-white/12 flex items-center gap-2">
+          <div className="flex items-center gap-2 pl-2 pr-2.5 border-r border-white/10">
+            <div className="w-8 h-8 rounded-xl bg-[var(--hud-accent-soft)] border border-[var(--hud-border-strong)] flex items-center justify-center text-[var(--hud-accent)]">
+              <IconEdit className="w-4 h-4" />
+            </div>
+            <div className="flex flex-col leading-none">
+              <span className="font-pixel text-[11px] font-bold text-[var(--hud-accent)] tracking-wide">
+                MAP STUDIO
+              </span>
+              {dirty ? (
+                <span className="text-[10px] font-semibold text-amber-300 mt-0.5">
+                  Unsaved
+                </span>
+              ) : (
+                <span className="text-[10px] text-slate-400 mt-0.5">Synced</span>
+              )}
+            </div>
+          </div>
+
+          {/* 2F / 1F Floor Switcher */}
+          <div className="flex items-center bg-black/30 rounded-xl p-0.5 border border-white/10">
+            <button
+              type="button"
+              onClick={() => switchFloor(1)}
+              className={`h-9 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                activeFloor === 1
+                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              2F Main
+            </button>
+            <button
+              type="button"
+              onClick={() => switchFloor(0)}
+              className={`h-9 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                activeFloor === 0
+                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              1F Atrium
+            </button>
+          </div>
+
+          {/* Undo / Redo */}
+          <div className="flex items-center gap-1 pl-1 border-l border-white/10">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title={`Undo (⌘Z) · ${undoStack.length} steps`}
+              className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              <IconTurnLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title={`Redo (⌘⇧Z) · ${redoStack.length} steps`}
+              className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              <IconTurnRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Top-Center Floating Tool Dock */}
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-none hidden xl:flex">
+        <div className="pointer-events-auto hud-glass-strong rounded-xl p-1.5 shadow-2xl border border-white/12 flex items-center gap-1">
+          {MODE_BUTTONS.map((btn) => {
+            const active = mode === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => handleSelectMode(btn.id)}
+                title={`${btn.label}${btn.keyHint ? ` (${btn.keyHint})` : ''}`}
+                className={`h-10 px-3 rounded-xl flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer ${
+                  active
+                    ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] font-semibold shadow-sm'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <ToolIcon mode={btn.id} />
+                <span>{btn.label}</span>
+                {btn.keyHint && (
+                  <kbd
+                    className={`text-[10px] px-1 py-0.5 rounded leading-none font-mono ${
+                      active
+                        ? 'bg-black/20 text-[var(--hud-accent-ink)]'
+                        : 'bg-white/10 text-slate-400'
+                    }`}
+                  >
+                    {btn.keyHint}
+                  </kbd>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Compact Tool Dock for narrower screens (< xl) */}
+      <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex xl:hidden max-w-[calc(100vw-2rem)]">
+        <div className="pointer-events-auto hud-glass-strong rounded-xl p-1.5 shadow-2xl border border-white/12 flex items-center gap-1 overflow-x-auto">
+          {MODE_BUTTONS.map((btn) => {
+            const active = mode === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => handleSelectMode(btn.id)}
+                title={`${btn.label}${btn.keyHint ? ` (${btn.keyHint})` : ''}`}
+                className={`h-9 px-2.5 rounded-xl flex items-center gap-1 text-[12px] font-medium transition cursor-pointer shrink-0 ${
+                  active
+                    ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] font-semibold shadow-sm'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <ToolIcon mode={btn.id} />
+                <span>{btn.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Top-Right Floating Action Pill */}
+      <div className="fixed top-4 right-4 z-30 flex items-center gap-2 pointer-events-none">
+        <div className="pointer-events-auto hud-glass-strong rounded-xl p-1.5 shadow-2xl border border-white/12 flex items-center gap-1.5">
+          {/* 2D / 2.5D Preview Toggle */}
+          <div className="flex items-center bg-black/30 rounded-xl p-0.5 border border-white/10">
+            <button
+              type="button"
+              onClick={() => setPreview25D(false)}
+              className={`h-9 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                !preview25D
+                  ? 'bg-white/15 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              2D
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreview25D(true)}
+              className={`h-9 px-2.5 rounded-lg text-[12px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                preview25D
+                  ? 'bg-[var(--hud-accent-soft)] text-[var(--hud-accent)] border border-[var(--hud-border-strong)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <IconCube className="w-3.5 h-3.5" />
+              2.5D
+            </button>
+          </div>
+
+          {preview25D && (
+            <div className="flex items-center gap-0.5 pr-1 border-r border-white/10">
+              <button
+                type="button"
+                onClick={() => rotateCamera(cameraRef.current, -1)}
+                title="Rotate camera left"
+                className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-white/10 transition cursor-pointer"
+              >
+                <IconTurnLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => rotateCamera(cameraRef.current, 1)}
+                title="Rotate camera right"
+                className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-white/10 transition cursor-pointer"
+              >
+                <IconTurnRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Grid & Snap directly outside */}
+          <button
+            type="button"
+            onClick={() => setShowGrid((g) => !g)}
+            title="Toggle Grid"
+            className={`h-9 px-2.5 rounded-xl flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer ${
+              showGrid
+                ? 'bg-white/12 text-white'
+                : 'text-slate-400 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <IconGrid className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCycleSnap}
+            title={activeSnapOption.title}
+            className="h-9 px-2.5 rounded-xl text-[11px] font-mono font-semibold text-slate-200 bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer whitespace-nowrap"
+          >
+            {activeSnapOption.label}
+          </button>
+
+          {/* Map Settings Popover */}
+          <Popover.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className="h-9 px-3 rounded-xl flex items-center gap-1 text-[12px] font-semibold text-slate-200 bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer"
+              >
+                Map
+                <IconChevronDown className="w-3.5 h-3.5 opacity-75" />
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                sideOffset={10}
+                align="end"
+                className="z-[60] w-72 hud-glass-strong rounded-xl p-4 shadow-2xl border border-white/15 text-slate-100 space-y-4"
+              >
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                    Map Size (2F & 1F)
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1">
+                      <span className="sr-only">Width</span>
+                      <input
+                        type="number"
+                        min={MIN_MAP_WIDTH}
+                        max={MAX_MAP_WIDTH}
+                        value={widthInput}
+                        onChange={(e) => setWidthInput(e.target.value)}
+                        className="w-full h-9 rounded-xl bg-black/40 border border-white/15 px-2.5 text-[13px] font-mono text-white focus:outline-none focus:border-[var(--hud-accent)]"
+                      />
+                    </label>
+                    <span className="text-slate-400 text-xs">×</span>
+                    <label className="flex-1">
+                      <span className="sr-only">Height</span>
+                      <input
+                        type="number"
+                        min={MIN_MAP_HEIGHT}
+                        max={MAX_MAP_HEIGHT}
+                        value={heightInput}
+                        onChange={(e) => setHeightInput(e.target.value)}
+                        className="w-full h-9 rounded-xl bg-black/40 border border-white/15 px-2.5 text-[13px] font-mono text-white focus:outline-none focus:border-[var(--hud-accent)]"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleResize}
+                      className="h-9 px-3 rounded-xl bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] text-[12px] font-semibold hover:brightness-110 transition cursor-pointer"
+                    >
+                      Resize
+                    </button>
+                  </div>
+                </div>
+
+                <div className="h-px bg-white/10" />
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Floor Actions ({activeFloor === 1 ? '2F Main' : '1F Atrium'})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearFloorObjects}
+                    className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-slate-200 bg-white/5 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    Clear Floor Objects & Zones
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleEmptyRoom}
+                    className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-slate-200 bg-white/5 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    Replace with Empty Room Shell
+                  </button>
+                  {isSideBySide && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveLeftOldOffice}
+                      className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 transition cursor-pointer"
+                    >
+                      Remove Left Old Office
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleBuildSideBySide}
+                    className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-400/20 transition cursor-pointer"
+                  >
+                    {isSideBySide ? 'Reset Right New Wing' : 'Build Old + New Side-by-Side'}
+                  </button>
+                  {canResetDefault && (
+                    <button
+                      type="button"
+                      onClick={() => void handleResetDefault()}
+                      className="w-full h-9 px-3 rounded-xl text-left text-[12px] font-medium text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/20 transition cursor-pointer"
+                    >
+                      Reset Live Office to Default…
+                    </button>
+                  )}
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+
+          <div className="w-px h-6 bg-white/10 mx-0.5" />
+
+          <button
+            type="button"
+            onClick={handleCancel}
+            disabled={saving}
+            className="h-9 px-3 rounded-xl text-[12px] font-semibold text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+          >
+            Cancel
+          </button>
+
+          {!isSideBySide && (
+            <button
+              type="button"
+              onClick={() => void handleSave('auto')}
+              disabled={saving}
+              title="Publish beside Old Office"
+              className="h-9 px-3 rounded-xl text-[12px] font-semibold text-sky-200 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 transition cursor-pointer whitespace-nowrap"
+            >
+              Beside Old
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleSave('override')}
+            disabled={saving}
+            className="h-9 px-4 rounded-xl text-[12px] font-bold bg-emerald-400 text-emerald-950 hover:bg-emerald-300 disabled:opacity-50 shadow-sm transition cursor-pointer whitespace-nowrap"
+          >
+            {saving ? 'Saving…' : isSideBySide ? 'Publish' : 'Replace & Publish'}
+          </button>
+        </div>
+      </div>
+
+      {/* Left Collapsible Floating Glass Catalog Drawer */}
+      {catalogOpen ? (
+        <aside className="fixed left-4 top-[76px] bottom-[72px] w-[320px] z-20 hud-glass-strong rounded-xl shadow-2xl border border-white/12 flex flex-col overflow-hidden">
+          {/* Header: Tabs + Collapse */}
+          <div className="p-3 pb-2.5 border-b border-white/10 space-y-2.5 shrink-0">
+            <div className="flex items-center gap-1.5">
+              <div className="flex-1 flex items-center bg-black/35 rounded-xl p-0.5 border border-white/10">
                 <button
                   type="button"
-                  onClick={handlePasteClipboard}
-                  className="text-[9px] font-pixel px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/50 text-violet-200 hover:bg-violet-500/35 cursor-pointer"
-                  title="Paste copied objects onto active floor (Ctrl+V)"
+                  onClick={() => setCatalogTab('furniture')}
+                  className={`flex-1 h-9 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                    catalogTab === 'furniture'
+                      ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] shadow-sm'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
                 >
-                  PASTE ({clipboardCount})
+                  Furniture ({FURNITURE_CHOICES.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatalogTab('tiles')}
+                  className={`flex-1 h-9 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
+                    catalogTab === 'tiles'
+                      ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] shadow-sm'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Tiles ({TILE_CHOICES.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatalogOpen(false)}
+                title="Collapse Catalog"
+                className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Search Input */}
+            <div className="relative">
+              <IconSearch className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                placeholder={catalogTab === 'furniture' ? 'Search furniture…' : 'Search tiles…'}
+                className="w-full h-9 rounded-xl bg-black/35 border border-white/10 pl-8 pr-8 text-[12px] text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent)]"
+              />
+              {catalogSearch && (
+                <button
+                  type="button"
+                  onClick={() => setCatalogSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <IconClose className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-5 gap-1">
-              {MODE_BUTTONS.map((btn) => {
-                const active = mode === btn.id;
+
+            {/* Category Filter Chips */}
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              {(catalogTab === 'furniture' ? FURNITURE_CAT_TABS : TILE_CAT_TABS).map((tab) => {
+                const active =
+                  catalogTab === 'furniture'
+                    ? furnitureCat === tab.id
+                    : tileCat === tab.id;
                 return (
                   <button
-                    key={btn.id}
+                    key={tab.id}
                     type="button"
-                    aria-pressed={active}
-                    title={btn.title}
                     onClick={() => {
-                      setMode(btn.id);
-                      if (
-                        btn.id === 'brush' ||
-                        btn.id === 'rect_fill' ||
-                        btn.id === 'wall_box' ||
-                        btn.id === 'fill'
-                      ) {
-                        setCatalogTab('tiles');
-                        if (btn.id === 'wall_box' && !isWallTile(activeTile)) {
-                          setActiveTile('wall_top');
-                        }
+                      if (catalogTab === 'furniture') {
+                        setFurnitureCat(tab.id as FurnitureCategory);
+                      } else {
+                        setTileCat(tab.id as TileCategory);
                       }
                     }}
-                    className={`py-1.5 px-0.5 rounded border flex flex-col items-center justify-center gap-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition cursor-pointer shrink-0 ${
                       active
-                        ? btn.id === 'delete'
-                          ? 'bg-red-500 border-red-300 text-white font-bold'
-                          : btn.id === 'spawn'
-                          ? 'bg-emerald-500 border-emerald-300 text-slate-950 font-bold'
-                          : btn.id === 'eyedropper'
-                          ? 'bg-cyan-400 border-cyan-200 text-slate-950 font-bold'
-                          : btn.id === 'fill'
-                          ? 'bg-sky-400 border-sky-200 text-slate-950 font-bold'
-                          : 'bg-[#f5c84c] border-amber-200 text-[#1a1405] font-bold'
-                        : 'bg-[#0b101b] border-[#243247] text-slate-200 hover:bg-[#162033]'
+                        ? 'bg-white/15 text-white border border-white/20'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent'
                     }`}
                   >
-                    <span className="font-pixel text-[8px] leading-tight">{btn.label}</span>
-                    {btn.keyHint && (
-                      <span
-                        className={`text-[8px] font-mono leading-none ${
-                          active ? 'opacity-80' : 'text-slate-500'
-                        }`}
-                      >
-                        {btn.keyHint}
-                      </span>
-                    )}
+                    {tab.label}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Context Inspector */}
-          <div className="p-2.5 border-b border-[#243247] bg-[#0d1422] space-y-2">
-            {mode === 'select' && selectedItems.length > 1 ? (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-pixel text-sky-300">
-                    {selectedItems.length} OBJECTS SELECTED
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelection([])}
-                    className="text-[9px] font-pixel text-slate-400 hover:text-white cursor-pointer"
-                  >
-                    CLEAR
-                  </button>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleRotateAction()}
-                    className="py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[9px] font-pixel text-amber-200 cursor-pointer"
-                  >
-                    ROT [R]
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCopySelected}
-                    className="py-1 rounded bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/50 text-[9px] font-pixel text-violet-200 cursor-pointer"
-                  >
-                    COPY
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDuplicateSelected}
-                    className="py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-[9px] font-pixel text-sky-200 cursor-pointer"
-                  >
-                    CLONE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeleteSelected}
-                    className="py-1 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[9px] font-pixel text-red-200 cursor-pointer"
-                  >
-                    DEL
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAlignSelectedToTile}
-                  className="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9px] font-pixel text-amber-200 cursor-pointer"
-                >
-                  ALIGN TO TILE GRID
-                </button>
+          {/* Contextual Strip: Furniture Placement / Zone Creator / 1F Hint */}
+          {mode === 'place_furniture' && (
+            <div className="p-3 border-b border-white/10 bg-white/[0.03] flex items-center gap-3 shrink-0">
+              <div className="w-12 h-12 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center shrink-0">
+                <img
+                  src={placePreviewThumb}
+                  alt={FURNITURE_SPECS[activeFurniture].label}
+                  className="max-w-10 max-h-10"
+                  style={{ imageRendering: 'pixelated' }}
+                />
               </div>
-            ) : mode === 'select' && selectedItem ? (
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <div className="w-11 h-9 rounded bg-[#131c2c] border border-sky-400/50 flex items-center justify-center shrink-0">
-                    <img
-                      src={getFurnitureThumbUrl(
-                        selectedItem.type,
-                        selectedItem.dir ?? (selectedItem.type === 'chair' ? 'up' : 'down')
-                      )}
-                      alt=""
-                      className="max-w-full max-h-full"
-                      style={{ imageRendering: 'pixelated' }}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-pixel text-sky-300 truncate">
-                      {FURNITURE_SPECS[selectedItem.type].label}
-                    </div>
-                    <div className="text-[10px] font-mono text-slate-400">
-                      ({selectedItem.x.toFixed(2)}, {selectedItem.y.toFixed(2)}) • {selectedItem.w}×
-                      {selectedItem.h} • {(selectedItem.dir ?? 'down').toUpperCase()}
-                    </div>
-                  </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12px] font-semibold text-white truncate">
+                  {FURNITURE_SPECS[activeFurniture].label}
                 </div>
-                <div className="grid grid-cols-4 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleRotateAction()}
-                    className="py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[9px] font-pixel text-amber-200 cursor-pointer"
-                  >
-                    ROT [R]
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCopySelected}
-                    className="py-1 rounded bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/50 text-[9px] font-pixel text-violet-200 cursor-pointer"
-                  >
-                    COPY
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDuplicateSelected}
-                    className="py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-[9px] font-pixel text-sky-200 cursor-pointer"
-                  >
-                    CLONE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeleteSelected}
-                    className="py-1 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[9px] font-pixel text-red-200 cursor-pointer"
-                  >
-                    DEL
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAlignSelectedToTile}
-                  className="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9px] font-pixel text-amber-200 cursor-pointer"
-                >
-                  ALIGN TO TILE GRID
-                </button>
-              </div>
-            ) : mode === 'place_prefab' ? (
-              <div className="flex items-center gap-2.5">
-                <PrefabMiniPreview id={activePrefabMeta.id} />
-                <div className="min-w-0 flex-1">
-                  <div className="text-[11px] font-pixel text-amber-300 truncate">
-                    {activePrefabMeta.label} ({activePrefabMeta.w}×{activePrefabMeta.h})
-                  </div>
-                  <div className="text-[10px] text-slate-400 leading-tight">
-                    Click map to stamp • Esc to cancel
-                  </div>
-                </div>
-              </div>
-            ) : mode === 'place_furniture' ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-11 h-9 rounded bg-[#131c2c] border border-amber-400/50 flex items-center justify-center shrink-0">
-                    <img
-                      src={placePreviewThumb}
-                      alt=""
-                      className="max-w-full max-h-full"
-                      style={{ imageRendering: 'pixelated' }}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-pixel text-amber-300 truncate">
-                      {FURNITURE_SPECS[activeFurniture].label}
-                    </div>
-                    <div className="text-[10px] text-slate-400">
-                      Click map to place • R to rotate
-                    </div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
+                <div className="flex items-center gap-1 mt-1.5">
                   {DIR_BUTTONS.map((d) => (
                     <button
                       key={d.dir}
                       type="button"
-                      aria-pressed={placeDir === d.dir}
                       onClick={() => setPlaceDir(d.dir)}
-                      className={`py-1 rounded text-[10px] font-pixel border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                      className={`h-6 w-6 rounded-md text-[10px] font-bold transition cursor-pointer ${
                         placeDir === d.dir
-                          ? 'bg-amber-400 border-amber-200 text-slate-950 font-bold'
-                          : 'bg-[#131c2c] border-[#243247] text-slate-300 hover:bg-[#1e293b]'
+                          ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)]'
+                          : 'bg-white/10 text-slate-300 hover:bg-white/20'
                       }`}
                     >
                       {d.label}
                     </button>
                   ))}
+                  <span className="text-[10px] text-slate-400 ml-1">R rotate</span>
                 </div>
               </div>
-            ) : isTileTool ? (
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded bg-[#131c2c] border border-amber-400/50 flex items-center justify-center shrink-0 overflow-hidden">
-                  <img
-                    src={tileThumbs[activeTile]}
-                    alt=""
-                    className="w-8 h-8"
-                    style={{ imageRendering: 'pixelated' }}
-                  />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-[11px] font-pixel text-amber-300 truncate">
-                      {TILE_CHOICES.find((t) => t.id === activeTile)?.label ?? activeTile}
-                    </div>
-                    {rotateTileOrientation(activeTile) && (
-                      <button
-                        type="button"
-                        onClick={() => handleRotateAction()}
-                        className="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[9px] font-pixel text-amber-200 cursor-pointer shrink-0"
-                      >
-                        ROT [R]
-                      </button>
-                    )}
-                  </div>
-                  <div className="text-[10px] text-slate-400">
-                    {mode === 'brush'
-                      ? 'Click & drag to paint floor or walls.'
-                      : mode === 'rect_fill'
-                      ? 'Drag a rectangle to fill tiles.'
-                      : mode === 'fill'
-                      ? 'Click any region to flood fill contiguous tiles.'
-                      : 'Drag a rectangle to draw room walls.'}
-                  </div>
-                </div>
-              </div>
-            ) : mode === 'zone' ? (
-              <div className="space-y-2">
-                <div className="text-[10px] font-pixel text-slate-300">
-                  NEW ZONE LABEL (click map to drop)
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    maxLength={20}
-                    value={zoneName}
-                    onChange={(e) => setZoneName(e.target.value)}
-                    placeholder="Zone label..."
-                    className="flex-1 bg-[#070b13] border border-[#243247] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-amber-400"
-                  />
-                  <RgbColorWheel
-                    value={zoneColor}
-                    onChange={setZoneColor}
-                    size="sm"
-                    label="Zone color"
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="text-[10px] text-slate-400 leading-relaxed">
-                {mode === 'eyedropper'
-                  ? 'Click any furniture or tile to sample its type and direction into your active tool.'
-                  : mode === 'spawn'
-                  ? 'Click any walkable floor tile to move the green SPAWN point.'
-                  : mode === 'rotate'
-                  ? 'Click any furniture, wall, window, divider, or railing to rotate 90°.'
-                  : mode === 'delete'
-                  ? 'Click or drag across objects to erase them. Right-click any object to instant-delete!'
-                  : 'Drag a box to multi-select • Ctrl+C/V copy across floors • Right-drag or Space+drag to pan.'}
-              </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* Catalog Tabs */}
-          <div className="flex border-b border-[#243247] bg-[#0d1422] shrink-0">
-            <button
-              type="button"
-              aria-pressed={catalogTab === 'furniture'}
-              onClick={() => setCatalogTab('furniture')}
-              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                catalogTab === 'furniture'
-                  ? 'border-amber-400 text-amber-300 bg-[#131c2c]'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              FURNITURE ({FURNITURE_CHOICES.length})
-            </button>
-            <button
-              type="button"
-              aria-pressed={catalogTab === 'tiles'}
-              onClick={() => setCatalogTab('tiles')}
-              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                catalogTab === 'tiles'
-                  ? 'border-amber-400 text-amber-300 bg-[#131c2c]'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              TILES ({TILE_CHOICES.length})
-            </button>
-            <button
-              type="button"
-              aria-pressed={catalogTab === 'prefabs'}
-              onClick={() => setCatalogTab('prefabs')}
-              className={`flex-1 py-2 text-[9px] font-pixel cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                catalogTab === 'prefabs'
-                  ? 'border-amber-400 text-amber-300 bg-[#131c2c]'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              PREFABS ({PREFAB_STAMPS.length})
-            </button>
-          </div>
-
-          {/* Catalog Search */}
-          <div className="px-2.5 pt-2 pb-1.5 border-b border-[#1c2940] bg-[#0f1726] shrink-0">
-            <div className="relative">
+          {mode === 'zone' && (
+            <div className="p-3 border-b border-white/10 bg-white/[0.03] space-y-2.5 shrink-0">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                Zone Label ({activeFloor === 1 ? '2F' : '1F'})
+              </div>
               <input
                 type="text"
-                value={catalogQuery}
-                onChange={(e) => setCatalogQuery(e.target.value)}
-                placeholder={`Search ${catalogTab}...`}
-                aria-label={`Search ${catalogTab}`}
-                className="w-full h-6 pl-2 pr-6 rounded bg-[#0b101b] border border-[#243247] focus:border-amber-400/70 focus:outline-none text-[11px] text-slate-200 placeholder:text-slate-500"
+                value={zoneName}
+                onChange={(e) => setZoneName(e.target.value)}
+                placeholder="e.g. ATRIUM CAFE"
+                maxLength={24}
+                className="w-full h-9 rounded-xl bg-black/40 border border-white/15 px-3 text-[12px] text-white uppercase tracking-wide focus:outline-none focus:border-[var(--hud-accent)]"
               />
-              {catalogQuery && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setCatalogQuery('')}
-                  title="Clear search"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded flex items-center justify-center text-[10px] text-slate-400 hover:text-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Catalog Grid */}
-          <div className="flex-1 overflow-y-auto p-2.5">
-            {catalogTab === 'furniture' ? (
-              filteredFurniture.length === 0 ? (
-                <div className="py-6 text-center text-[11px] text-slate-500">
-                  No furniture matches &ldquo;{catalogQuery.trim()}&rdquo;
-                </div>
-              ) : (
-              <div className="grid grid-cols-3 gap-1.5">
-                {filteredFurniture.map((ft) => {
-                  const selected = mode === 'place_furniture' && activeFurniture === ft;
-                  const defaultDir: Direction = ft === 'chair' ? 'up' : 'down';
-                  return (
-                    <button
-                      key={ft}
-                      type="button"
-                      draggable
-                      onDragStart={(e) => {
-                        const payload: CatalogDragPayload = {
-                          kind: 'furniture',
-                          furniture: ft,
-                          dir: selected ? placeDir : defaultDir,
-                        };
-                        setCatalogDrag(payload);
-                        setPreview25D(false);
-                        e.dataTransfer.setData('application/x-vo-catalog', JSON.stringify(payload));
-                        e.dataTransfer.effectAllowed = 'copy';
-                      }}
-                      onDragEnd={() => setCatalogDrag(null)}
-                      onClick={() => {
-                        setActiveFurniture(ft);
-                        setPlaceDir(defaultDir);
-                        setMode('place_furniture');
-                        setPreview25D(false);
-                      }}
-                      className={`px-1 py-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
-                        selected
-                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                          : 'bg-[#0b101b] border-[#243247] hover:border-slate-500 text-slate-300'
-                      }`}
-                      title={`${FURNITURE_SPECS[ft].label} — click to place or drag onto map`}
-                    >
-                      <div className="w-full h-10 flex items-center justify-center">
-                        <img
-                          src={furnitureThumbs[ft]}
-                          alt={FURNITURE_SPECS[ft].label}
-                          draggable={false}
-                          className="max-w-full max-h-full pointer-events-none"
-                          style={{ imageRendering: 'pixelated' }}
-                        />
-                      </div>
-                      <span className="text-[10px] leading-tight text-center break-words w-full min-h-[2.3em] flex items-center justify-center">
-                        {FURNITURE_SPECS[ft].label}
-                      </span>
-                    </button>
-                  );
-                })}
+              <RgbColorWheel value={zoneColor} onChange={setZoneColor} />
+              <div className="text-[10px] text-slate-400">
+                Click map to place · Right-click label to delete
               </div>
-              )
-            ) : catalogTab === 'tiles' ? (
-              filteredTiles.length === 0 ? (
-                <div className="py-6 text-center text-[11px] text-slate-500">
-                  No tiles match &ldquo;{catalogQuery.trim()}&rdquo;
+            </div>
+          )}
+
+          {activeFloor === 0 && catalogTab === 'tiles' && (
+            <div className="mx-3 mt-2.5 px-2.5 py-2 rounded-xl bg-sky-500/12 border border-sky-400/25 text-[11px] text-sky-200 leading-snug shrink-0">
+              Editing <b>1F Atrium</b>. Dashed cyan outline shows the open <b>2F skylight</b> above.
+            </div>
+          )}
+
+          {/* 2-Column Catalog Grid */}
+          <div className="flex-1 overflow-y-auto p-3">
+            {catalogTab === 'furniture' ? (
+              filteredFurniture.length > 0 ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {filteredFurniture.map((ft) => {
+                    const spec = FURNITURE_SPECS[ft];
+                    const selected = mode === 'place_furniture' && activeFurniture === ft;
+                    return (
+                      <button
+                        key={ft}
+                        type="button"
+                        draggable={!preview25D}
+                        onDragStart={(e) => {
+                          const payload: CatalogDragPayload = {
+                            kind: 'furniture',
+                            furniture: ft,
+                            dir: ft === 'chair' ? 'up' : 'down',
+                          };
+                          setCatalogDrag(payload);
+                          setActiveFurniture(ft);
+                          setPlaceDir(payload.dir);
+                          e.dataTransfer.setData('application/x-vo-catalog', JSON.stringify(payload));
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        onDragEnd={() => setCatalogDrag(null)}
+                        onClick={() => {
+                          setActiveFurniture(ft);
+                          setPlaceDir(ft === 'chair' ? 'up' : 'down');
+                          setMode('place_furniture');
+                          soundEngine.playSfx('uiClick');
+                        }}
+                        className={`p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--hud-accent-soft)] border-[var(--hud-accent)] text-white shadow-sm'
+                            : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.09] hover:border-white/20 text-slate-200'
+                        }`}
+                      >
+                        <div className="w-12 h-12 rounded-lg bg-black/35 flex items-center justify-center">
+                          <img
+                            src={furnitureThumbs[ft]}
+                            alt={spec.label}
+                            className="max-w-11 max-h-11 pointer-events-none"
+                            style={{ imageRendering: 'pixelated' }}
+                          />
+                        </div>
+                        <span className="text-[11px] font-medium leading-tight text-center line-clamp-1 w-full">
+                          {spec.label}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {spec.w}×{spec.h}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
-              <div className="grid grid-cols-3 gap-1.5">
+                <div className="py-12 text-center text-[12px] text-slate-400">
+                  No furniture matches “{catalogSearch}”
+                </div>
+              )
+            ) : filteredTiles.length > 0 ? (
+              <div className="grid grid-cols-2 gap-2">
                 {filteredTiles.map((t) => {
                   const selected = isTileTool && activeTile === t.id;
                   return (
                     <button
                       key={t.id}
                       type="button"
-                      draggable
+                      draggable={!preview25D}
                       onDragStart={(e) => {
                         const payload: CatalogDragPayload = { kind: 'tile', tile: t.id };
                         setCatalogDrag(payload);
-                        setPreview25D(false);
+                        setActiveTile(t.id);
                         e.dataTransfer.setData('application/x-vo-catalog', JSON.stringify(payload));
                         e.dataTransfer.effectAllowed = 'copy';
                       }}
@@ -3822,212 +2632,318 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
                       onClick={() => {
                         setActiveTile(t.id);
                         if (!isTileTool) setMode('brush');
-                        setPreview25D(false);
+                        soundEngine.playSfx('uiClick');
                       }}
-                      className={`px-1 py-1.5 rounded border flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing ${
+                      className={`p-2.5 rounded-xl border text-left flex flex-col items-center gap-1.5 transition cursor-pointer ${
                         selected
-                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                          : 'bg-[#0b101b] border-[#243247] hover:border-slate-500 text-slate-300'
+                          ? 'bg-[var(--hud-accent-soft)] border-[var(--hud-accent)] text-white shadow-sm'
+                          : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.09] hover:border-white/20 text-slate-200'
                       }`}
-                      title={`${t.label} — click to paint or drag onto map`}
                     >
-                      <div className="w-10 h-10 rounded overflow-hidden border border-slate-700/70">
+                      <div className="w-12 h-12 rounded-lg bg-black/35 flex items-center justify-center overflow-hidden">
                         <img
                           src={tileThumbs[t.id]}
                           alt={t.label}
-                          draggable={false}
-                          className="w-full h-full pointer-events-none"
+                          className="w-11 h-11 pointer-events-none"
                           style={{ imageRendering: 'pixelated' }}
                         />
                       </div>
-                      <span className="text-[10px] leading-tight text-center break-words w-full min-h-[2.3em] flex items-center justify-center">
+                      <span className="text-[11px] font-medium leading-tight text-center line-clamp-1 w-full">
                         {t.label}
                       </span>
                     </button>
                   );
                 })}
               </div>
-              )
-            ) : filteredPrefabs.length === 0 ? (
-              <div className="py-6 text-center text-[11px] text-slate-500">
-                No prefabs match &ldquo;{catalogQuery.trim()}&rdquo;
-              </div>
             ) : (
-              <div className="space-y-2">
-                {filteredPrefabs.map((stamp) => {
-                  const selected = mode === 'place_prefab' && activePrefab === stamp.id;
-                  return (
-                    <button
-                      key={stamp.id}
-                      type="button"
-                      onClick={() => {
-                        setActivePrefab(stamp.id);
-                        setMode('place_prefab');
-                        setPreview25D(false);
-                        soundEngine.playSfx('uiClick');
-                        flashStatus(`Prefab ready: ${stamp.label} — click map to stamp`);
-                      }}
-                      className={`w-full p-2 rounded border text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
-                        selected
-                          ? 'bg-amber-500/20 border-amber-400 text-amber-100'
-                          : 'bg-[#0b101b] border-[#243247] hover:border-slate-500 text-slate-200'
-                      }`}
-                    >
-                      <PrefabMiniPreview id={stamp.id} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-pixel text-[10px] text-amber-200 truncate">
-                            {stamp.label}
-                          </span>
-                          <span className="text-[9px] font-mono text-slate-400 shrink-0">
-                            {stamp.w}×{stamp.h}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-400 leading-snug mt-0.5">
-                          {stamp.desc}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+              <div className="py-12 text-center text-[12px] text-slate-400">
+                No tiles match “{catalogSearch}”
               </div>
             )}
           </div>
         </aside>
-
-        {/* Interactive Full-Height Canvas Viewport */}
-        <div
-          ref={containerRef}
-          className={`flex-1 relative min-w-0 min-h-0 overflow-hidden bg-[#070b13] ${
-            preview25D
-              ? 'cursor-grab active:cursor-grabbing'
-              : mode === 'brush' ||
-                mode === 'rect_fill' ||
-                mode === 'wall_box' ||
-                mode === 'fill' ||
-                mode === 'place_furniture' ||
-                mode === 'place_prefab' ||
-                mode === 'eyedropper'
-              ? 'cursor-crosshair'
-              : mode === 'select'
-              ? 'cursor-default'
-              : 'cursor-pointer'
-          }`}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerCancel}
-          onWheel={handleWheel}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
-          onContextMenu={(e) => e.preventDefault()}
+      ) : (
+        <button
+          type="button"
+          onClick={() => setCatalogOpen(true)}
+          className="fixed left-4 top-[76px] z-20 h-11 px-4 rounded-xl hud-glass-strong shadow-2xl border border-white/12 flex items-center gap-2 text-[13px] font-semibold text-white hover:bg-white/10 transition cursor-pointer"
         >
-          <canvas ref={canvasRef} className="w-full h-full block" />
+          <IconGrid className="w-4 h-4 text-[var(--hud-accent)]" />
+          Catalog
+        </button>
+      )}
 
-          {/* Floating On-Canvas Quick-Action Bar */}
-          <div
-            ref={floatingBarRef}
-            style={{ display: 'none' }}
-            onPointerDown={(e) => e.stopPropagation()}
-            className="absolute top-0 left-0 z-20 flex items-center gap-1 bg-[#101829]/95 border border-sky-400/70 rounded-md px-1.5 py-1 shadow-xl"
-          >
-            {selectedIds.length > 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/50 font-pixel text-[9px] text-sky-200 leading-none">
-                {selectedIds.length}
-              </span>
-            )}
-            <button
-              type="button"
-              aria-label="Rotate (R)"
-              onClick={() => handleRotateAction()}
-              title="Rotate (R)"
-              className="w-6 h-6 rounded bg-amber-500/20 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 text-xs flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            >
-              ↻
-            </button>
-            <button
-              type="button"
-              aria-label="Copy across floors (Ctrl+C)"
-              onClick={handleCopySelected}
-              title="Copy across floors (Ctrl+C)"
-              className="w-6 h-6 rounded bg-violet-500/20 hover:bg-violet-500/40 border border-violet-400/50 text-violet-200 text-[10px] font-pixel flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            >
-              C
-            </button>
-            <button
-              type="button"
-              aria-label="Clone (Ctrl+D)"
-              onClick={handleDuplicateSelected}
-              title="Clone (Ctrl+D)"
-              className="w-6 h-6 rounded bg-sky-500/20 hover:bg-sky-500/40 border border-sky-400/50 text-sky-200 text-xs flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            >
-              ⧉
-            </button>
-            <button
-              type="button"
-              aria-label="Delete (Del)"
-              onClick={handleDeleteSelected}
-              title="Delete (Del)"
-              className="w-6 h-6 rounded bg-red-500/25 hover:bg-red-500/50 border border-red-400/60 text-red-200 text-xs flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-            >
-              ✕
-            </button>
+      {/* Right Floating Contextual Inspector (appears only when 1+ objects selected) */}
+      {selectedItems.length > 0 && !preview25D && (
+        <aside className="fixed right-4 top-[76px] w-[260px] z-20 hud-glass-strong rounded-xl p-3.5 shadow-2xl border border-white/12 space-y-3">
+          {selectedItem ? (
+            <>
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center shrink-0">
+                  <img
+                    src={getFurnitureThumbUrl(
+                      selectedItem.type,
+                      selectedItem.dir ?? (selectedItem.type === 'chair' ? 'up' : 'down')
+                    )}
+                    alt={FURNITURE_SPECS[selectedItem.type].label}
+                    className="max-w-10 max-h-10"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-semibold text-white truncate">
+                    {FURNITURE_SPECS[selectedItem.type].label}
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-slate-400">
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-semibold">
+                      {activeFloor === 1 ? '2F' : '1F'}
+                    </span>
+                    <span>
+                      ({selectedItem.x.toFixed(selectedItem.x % 1 === 0 ? 0 : 1)},{' '}
+                      {selectedItem.y.toFixed(selectedItem.y % 1 === 0 ? 0 : 1)})
+                    </span>
+                    <span>
+                      · {selectedItem.w}×{selectedItem.h}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Facing
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {DIR_BUTTONS.map((d) => {
+                    const curDir = selectedItem.dir ?? (selectedItem.type === 'chair' ? 'up' : 'down');
+                    return (
+                      <button
+                        key={d.dir}
+                        type="button"
+                        onClick={() => handleSetSelectedDir(d.dir)}
+                        className={`h-8 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          curDir === d.dir
+                            ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)]'
+                            : 'bg-white/5 text-slate-300 hover:bg-white/15 border border-white/10'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleRotateAction()}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Rotate (R)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDuplicateSelected}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Clone (⌘D)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAlignSelectedToTile}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Align Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteSelected}
+                  className="h-9 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 text-[12px] font-medium text-rose-300 transition cursor-pointer"
+                >
+                  Delete
+                </button>
+              </div>
+
+              {selectedItem.type === 'signboard' && (() => {
+                const sb = normalizeSignboardConfig(selectedItem.meta?.signboard);
+                return (
+                  <div className="pt-2 border-t border-white/10 space-y-2">
+                    <div className="rounded-lg bg-black/35 border border-white/10 p-2.5 space-y-1">
+                      <div className="text-[11px] font-semibold text-white truncate">
+                        {sb.text || '(Empty signboard)'}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-400 capitalize">
+                        {sb.widthTiles}t × {sb.heightPx}px · {sb.boardStyle} · {sb.fontFamily} {sb.fontSize}px
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingSignboardId(selectedItem.id)}
+                      className="w-full h-9 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-emerald-950 font-pixel text-[10px] font-bold cursor-pointer transition"
+                    >
+                      CUSTOMIZE SIGNBOARD
+                    </button>
+                  </div>
+                );
+              })()}
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[13px] font-semibold text-white">
+                    {selectedItems.length} items selected
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    On {activeFloor === 1 ? '2F Main' : '1F Atrium'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelection([])}
+                  className="h-7 px-2 rounded-lg text-[11px] text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleDuplicateSelected}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Clone All
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAlignSelectedToTile}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Align All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRotateAction()}
+                  className="h-9 rounded-xl bg-white/8 hover:bg-white/15 text-[12px] font-medium text-white transition cursor-pointer"
+                >
+                  Rotate All
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteSelected}
+                  className="h-9 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 text-[12px] font-medium text-rose-300 transition cursor-pointer"
+                >
+                  Delete All
+                </button>
+              </div>
+            </>
+          )}
+        </aside>
+      )}
+
+      {/* Status Toast Pill */}
+      {statusMsg && (
+        <div className="fixed top-[76px] left-1/2 -translate-x-1/2 z-40 pointer-events-none">
+          <div className="hud-glass-strong rounded-lg px-4 py-1.5 text-[12px] font-semibold text-white shadow-xl border border-white/15">
+            {statusMsg}
           </div>
+        </div>
+      )}
 
-          {preview25D && (
-            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-indigo-950/90 border border-indigo-400/60 font-pixel text-[10px] text-indigo-200 shadow-lg">
-              2.5D PREVIEW ONLY — Switch back to 2D to edit
-            </div>
-          )}
-
-          {statusMsg && (
-            <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded bg-[#101829]/95 border border-amber-400/60 font-pixel text-[11px] text-amber-200 shadow-xl">
-              {statusMsg}
-            </div>
-          )}
+      {/* Bottom-Left Telemetry Pill */}
+      <div className="fixed bottom-4 left-4 z-20 pointer-events-none">
+        <div className="hud-glass rounded-xl px-3.5 py-2 shadow-xl border border-white/10 flex items-center gap-3 text-[12px] font-mono text-slate-300">
+          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/20 text-sky-300 font-bold">
+            {activeFloor === 1 ? '2F' : '1F'}
+          </span>
+          <span>
+            ({cursorReadout.tx}, {cursorReadout.ty})
+          </span>
+          <span className="text-slate-500">·</span>
+          <span>
+            {draft.width}×{draft.height}
+          </span>
+          <span className="text-slate-500">·</span>
+          <span>{activeFloorView.furniture.length} obj</span>
+          <span className="hidden md:inline text-slate-500">·</span>
+          <span className="hidden md:inline text-slate-400 font-sans text-[11px]">
+            Space+Drag pan · Right-click erase · Alt flip snap
+          </span>
         </div>
       </div>
 
-      {/* Bottom Status Bar */}
-      <footer className="h-7 shrink-0 bg-[#0d1422] border-t border-[#243247] px-2.5 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400 overflow-hidden whitespace-nowrap">
-        <div className="flex items-center gap-2 min-w-0 truncate whitespace-nowrap">
-          <span className="text-amber-300 font-bold shrink-0">{activeFloor.shortLabel}</span>
-          <span className="text-slate-600 shrink-0">|</span>
-          <span className="shrink-0">
-            Tile ({cursorReadout.tx},{cursorReadout.ty}) ({cursorReadout.px},{cursorReadout.py}px)
-          </span>
-          <span className="text-slate-600 shrink-0">|</span>
-          <span className="shrink-0">
-            {draft.width}×{draft.height}
-          </span>
-          <span className="text-slate-600 shrink-0">|</span>
-          <span className="shrink-0">{draft.furniture.length} obj</span>
-          <span className="text-slate-600 shrink-0">|</span>
-          <span className="shrink-0">{draft.zones.length} zones</span>
-          <span className="text-slate-600 shrink-0">|</span>
-          <span className={`shrink-0 ${snapPx === 32 ? 'text-amber-300' : 'text-sky-300'}`}>
-            Snap:{SNAP_OPTIONS.find((o) => o.px === snapPx)?.label ?? `${snapPx}px`}
-          </span>
-          {clipboardCount > 0 && (
-            <>
-              <span className="text-slate-600 shrink-0">|</span>
-              <span className="text-violet-300 shrink-0">Clip:{clipboardCount}</span>
-            </>
-          )}
-        </div>
-        <div className="hidden lg:flex items-center gap-2 text-slate-500 min-w-0 truncate whitespace-nowrap">
-          <span>V Sel</span>
-          <span>B Brush</span>
-          <span>G Rect</span>
-          <span>F Fill</span>
-          <span>I Pick</span>
-          <span>R Rot</span>
-          <span>S Snap</span>
-          <span>Ctrl+C/V</span>
-          <span>Ctrl+Z/Y</span>
-          <span>Ctrl+S</span>
-        </div>
-      </footer>
+      {/* Bottom-Right Zoom Pill */}
+      <div className="fixed bottom-4 right-4 z-20 pointer-events-auto hud-glass-strong rounded-xl p-1 shadow-xl border border-white/12 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => handleZoomStep(-1)}
+          disabled={zoomIndex === 0}
+          title="Zoom out"
+          className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-200 hover:bg-white/10 disabled:opacity-35 transition cursor-pointer"
+        >
+          <IconMinus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => fitView()}
+          title="Click to fit map"
+          className="h-9 min-w-[56px] px-2 rounded-lg text-[12px] font-mono font-semibold text-white hover:bg-white/10 transition cursor-pointer"
+        >
+          {zoomLabel}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleZoomStep(1)}
+          disabled={zoomIndex === ZOOM_STEPS.length - 1}
+          title="Zoom in"
+          className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-200 hover:bg-white/10 disabled:opacity-35 transition cursor-pointer"
+        >
+          <IconPlus className="w-4 h-4" />
+        </button>
+        <div className="w-px h-5 bg-white/10 mx-0.5" />
+        <button
+          type="button"
+          onClick={() => fitView()}
+          title="Fit map to screen"
+          className="h-9 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-medium text-slate-200 hover:bg-white/10 transition cursor-pointer"
+        >
+          <IconFit className="w-3.5 h-3.5" />
+          Fit
+        </button>
+      </div>
+
+      {editingSignboardId && (() => {
+        const target = activeFloorView.furniture.find(
+          (f) => f.id === editingSignboardId && f.type === 'signboard'
+        );
+        if (!target) return null;
+        return (
+          <SignboardEditorModal
+            initialConfig={target.meta?.signboard}
+            onSave={(nextCfg: SignboardConfig) => {
+              const floor = activeFloorRef.current;
+              const nextLayout = applyFloorEdit(draftRef.current, floor, (view) => {
+                const nextView = cloneLayout(view);
+                const found = nextView.furniture.find((f) => f.id === target.id);
+                if (found) {
+                  const fp = getSignboardFootprint(nextCfg, found.dir);
+                  found.meta = { ...found.meta, signboard: nextCfg };
+                  found.w = fp.w;
+                  found.h = fp.h;
+                  found.x = Math.max(0, Math.min(nextView.width - fp.w, found.x));
+                  found.y = Math.max(0, Math.min(nextView.height - fp.h, found.y));
+                }
+                return nextView;
+              });
+              commitLayout(nextLayout);
+              soundEngine.playSfx('uiClick');
+              flashStatus('Updated signboard');
+            }}
+            onClose={() => setEditingSignboardId(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

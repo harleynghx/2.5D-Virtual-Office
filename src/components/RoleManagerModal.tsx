@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { getAvatarPreviewUrl } from '../engine/avatarSprites';
 import {
   AVATAR_SKIN_META,
@@ -6,6 +7,8 @@ import {
   type AvatarSkin,
 } from '../types/avatar';
 import { isOwnerRole, type UserProfile, type UserRole } from '../types/backend';
+import { KrustyKashIcon } from './KrustyKashIcon';
+import { IconClose, IconShield } from './PixelIcons';
 
 interface RoleManagerModalProps {
   currentUser: UserProfile;
@@ -19,8 +22,8 @@ interface RoleManagerModalProps {
 }
 
 const ROLE_BADGE_STYLES: Record<UserRole, string> = {
-  owner: 'bg-amber-500/20 text-amber-300 border-amber-400/50',
-  admin: 'bg-sky-500/20 text-sky-300 border-sky-400/50',
+  owner: 'bg-[var(--hud-accent-soft)] text-[var(--hud-accent)] border-[var(--hud-border-strong)]',
+  admin: 'bg-sky-500/18 text-sky-300 border-sky-400/40',
   member: 'bg-white/[0.06] text-slate-300 border-white/15',
 };
 
@@ -41,20 +44,8 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
   const [savingInvite, setSavingInvite] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const backdropPointerDownRef = useRef(false);
 
   const canManageRoles = isOwnerRole(currentUser.role);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const heroSkinThumbs = useMemo(() => {
     const ids = (Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).filter(
@@ -149,201 +140,198 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="role-manager-title"
-      onPointerDown={(e) => {
-        backdropPointerDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (backdropPointerDownRef.current && e.target === e.currentTarget) {
-          onClose();
-        }
-        backdropPointerDownRef.current = false;
-      }}
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
-    >
-      <div className="w-full max-w-3xl bg-[#0b1220]/95 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)]">
-        {/* Header */}
-        <div className="shrink-0 px-5 py-3.5 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3">
-          <div>
-            <h2
-              id="role-manager-title"
-              className="font-pixel text-sm font-bold text-amber-300 tracking-wide"
-            >
-              ROLES & ACCESS CONTROL
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              3-tier workspace RBAC enforced by Supabase Row Level Security
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Roles and Access Control"
-            className="text-xs font-pixel text-slate-400 hover:text-white cursor-pointer rounded px-1.5 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 shrink-0"
-          >
-            [ESC] CLOSE
-          </button>
-        </div>
-
-        <div className="flex-1 min-h-0 p-5 space-y-4 overflow-y-auto">
-          {/* Role Matrix Legend */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
-            <div className="bg-[#070b13]/60 border border-amber-500/30 rounded-lg p-2.5">
-              <div className="font-pixel text-[10px] text-amber-300 font-bold mb-1">
-                OWNER
+    <Dialog.Root open onOpenChange={(next) => !next && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[3px]" />
+        <Dialog.Content
+          data-hud-modal="true"
+          className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(48rem,calc(100vw-2rem))] max-h-[90vh] hud-glass-strong rounded-3xl overflow-hidden flex flex-col focus:outline-none text-slate-100"
+        >
+          {/* Header */}
+          <div className="px-6 py-4 bg-white/[0.03] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-2xl bg-[var(--hud-accent-soft)] border border-[var(--hud-border-strong)] flex items-center justify-center text-[var(--hud-accent)] shrink-0">
+                <IconShield className="w-4 h-4" />
               </div>
-              <p className="text-slate-400 leading-snug">
-                Promote/demote Admins &amp; Members + all Admin powers.
-              </p>
-            </div>
-            <div className="bg-[#070b13]/60 border border-sky-500/30 rounded-lg p-2.5">
-              <div className="font-pixel text-[10px] text-sky-300 font-bold mb-1">
-                ADMIN
+              <div className="min-w-0">
+                <Dialog.Title className="font-pixel text-sm font-bold text-[var(--hud-accent)] tracking-wide truncate">
+                  ROLES &amp; ACCESS CONTROL
+                </Dialog.Title>
+                <Dialog.Description className="text-xs text-slate-400 mt-0.5 truncate">
+                  3-tier workspace RBAC enforced by Supabase Row Level Security
+                </Dialog.Description>
               </div>
-              <p className="text-slate-400 leading-snug">
-                Edit office layout, clear whiteboard, moderate chat, set invite code.
-              </p>
             </div>
-            <div className="bg-[#070b13]/60 border border-white/10 rounded-lg p-2.5">
-              <div className="font-pixel text-[10px] text-slate-300 font-bold mb-1">
-                MEMBER
-              </div>
-              <p className="text-slate-400 leading-snug">
-                Walk, chat, claim &amp; decorate own desk, draw on whiteboard.
-              </p>
-            </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="Close roles manager"
+                className="hud-focus-ring w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer transition shrink-0"
+              >
+                <IconClose className="w-4 h-4" />
+              </button>
+            </Dialog.Close>
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="bg-red-500/15 border border-red-500/40 text-red-200 text-xs px-3 py-2 rounded-lg"
-            >
-              {error}
-            </div>
-          )}
-
-          {notice && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs px-3 py-2 rounded-lg"
-            >
-              {notice}
-            </div>
-          )}
-
-          {/* Team Roles List */}
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <h3 className="font-pixel text-xs text-slate-300 uppercase">
-                Team Roles ({profiles.length})
-              </h3>
-              {!canManageRoles && (
-                <span className="text-[11px] text-amber-300/80">
-                  Only Workspace Owners can promote or demote roles.
-                </span>
-              )}
-            </div>
-
-            <div className="bg-[#070b13]/60 border border-white/10 rounded-lg divide-y divide-white/10 max-h-[340px] overflow-y-auto">
-              {loading ? (
-                <div className="py-6 text-center text-xs text-slate-400 font-pixel">
-                  LOADING TEAM ROLES...
+          <div className="p-6 space-y-5 overflow-y-auto">
+            {/* Role Matrix Legend */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-2xl bg-white/[0.04] border border-[var(--hud-border-strong)] p-3.5">
+                <div className="font-pixel text-[10px] text-[var(--hud-accent)] font-bold mb-1">
+                  OWNER
                 </div>
-              ) : profiles.length === 0 ? (
-                <div className="py-6 text-center text-xs text-slate-500">
-                  No profiles found.
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Promote/demote Admins &amp; Members, assign hero skins, plus all Admin powers.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/[0.04] border border-sky-400/30 p-3.5">
+                <div className="font-pixel text-[10px] text-sky-300 font-bold mb-1">
+                  ADMIN
                 </div>
-              ) : (
-                profiles.map((p) => {
-                  const isSelf = p.id === currentUser.id;
-                  const isOnline = onlineUserIds.has(p.id);
-                  const rowIsOwner = p.role === 'owner';
-                  return (
-                    <div key={p.id} className="px-3.5 py-3 space-y-2.5">
-                      {/* Identity & Role Line */}
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0 flex-1 flex items-center gap-2.5">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              isOnline ? 'bg-emerald-400' : 'bg-slate-600'
-                            }`}
-                            title={isOnline ? 'Online' : 'Offline'}
-                            aria-label={isOnline ? 'Online' : 'Offline'}
-                          />
-                          <div className="w-8 h-10 rounded-md bg-[#0b1220]/90 border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
-                            <img
-                              src={getAvatarPreviewUrl(p.avatar)}
-                              alt={p.displayName}
-                              draggable={false}
-                              className="w-7 h-9 object-contain pointer-events-none"
-                              style={{ imageRendering: 'pixelated' }}
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-xs font-semibold text-white truncate max-w-full">
-                                {p.displayName}
-                                {isSelf ? ' (You)' : ''}
-                              </span>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Edit office layout, clear whiteboard, moderate chat, and set invite code.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
+                <div className="font-pixel text-[10px] text-slate-200 font-bold mb-1">
+                  MEMBER
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Walk, chat, claim &amp; decorate own desk, and draw on the whiteboard.
+                </p>
+              </div>
+            </div>
+
+            {error && (
+              <div className="bg-rose-500/15 border border-rose-400/40 text-rose-200 text-xs px-4 py-2.5 rounded-2xl">
+                {error}
+              </div>
+            )}
+
+            {notice && (
+              <div className="bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs px-4 py-2.5 rounded-2xl">
+                {notice}
+              </div>
+            )}
+
+            {/* Team Roles List */}
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 px-1">
+                <h3 className="font-pixel text-[11px] text-slate-200 uppercase">
+                  Team Roles ({profiles.length})
+                </h3>
+                {!canManageRoles && (
+                  <span className="text-xs text-[var(--hud-accent)]/85">
+                    Only Workspace Owners can promote or demote roles.
+                  </span>
+                )}
+              </div>
+
+              <div className="rounded-2xl bg-black/25 border border-white/10 divide-y divide-white/[0.07] max-h-80 overflow-y-auto">
+                {loading ? (
+                  <div className="py-8 text-center text-xs text-slate-400 font-pixel">
+                    LOADING TEAM ROLES...
+                  </div>
+                ) : profiles.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-400">
+                    No profiles found.
+                  </div>
+                ) : (
+                  profiles.map((p) => {
+                    const isSelf = p.id === currentUser.id;
+                    const isOnline = onlineUserIds.has(p.id);
+                    const rowIsOwner = p.role === 'owner';
+                    return (
+                      <div
+                        key={p.id}
+                        className="px-4 py-3 flex flex-col gap-2.5 hover:bg-white/[0.02] transition"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0 flex items-center gap-3">
+                            <div className="relative shrink-0">
+                              <div className="w-10 h-10 rounded-full bg-white/[0.06] border border-white/15 flex items-center justify-center overflow-hidden">
+                                <img
+                                  src={getAvatarPreviewUrl(p.avatar)}
+                                  alt={p.displayName}
+                                  draggable={false}
+                                  className="w-[115%] h-[115%] object-cover object-top translate-y-[4%] pointer-events-none pixelated"
+                                />
+                              </div>
                               <span
-                                className={`text-[9px] font-pixel px-1.5 py-0.5 rounded border uppercase shrink-0 ${
-                                  ROLE_BADGE_STYLES[p.role]
+                                className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#0b101b] ${
+                                  isOnline ? 'bg-emerald-400' : 'bg-slate-600'
                                 }`}
-                              >
-                                {p.role}
-                              </span>
-                              {p.avatar.skin && p.avatar.skin !== 'none' && (
-                                <span
-                                  className="text-[9px] font-pixel px-1.5 py-0.5 rounded border border-white/15 uppercase shrink-0"
-                                  style={{
-                                    backgroundColor: AVATAR_SKIN_META[p.avatar.skin].badgeBg,
-                                    color: AVATAR_SKIN_META[p.avatar.skin].textColor,
-                                  }}
-                                >
-                                  {AVATAR_SKIN_META[p.avatar.skin].shortLabel}
+                                title={isOnline ? 'Online' : 'Offline'}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[13px] font-semibold text-white truncate">
+                                  {p.displayName}
+                                  {isSelf ? ' (You)' : ''}
                                 </span>
-                              )}
+                                <span
+                                  className={`text-[9px] font-pixel px-2 py-0.5 rounded-full border uppercase ${
+                                    ROLE_BADGE_STYLES[p.role]
+                                  }`}
+                                >
+                                  {p.role}
+                                </span>
+                                {p.avatar.skin && p.avatar.skin !== 'none' && (
+                                  <span
+                                    className="text-[9px] font-pixel px-2 py-0.5 rounded-full border border-white/15 uppercase"
+                                    style={{
+                                      backgroundColor: AVATAR_SKIN_META[p.avatar.skin].badgeBg,
+                                      color: AVATAR_SKIN_META[p.avatar.skin].textColor,
+                                    }}
+                                  >
+                                    {AVATAR_SKIN_META[p.avatar.skin].shortLabel}
+                                  </span>
+                                )}
+                                {p.krustyKash > 0 && (
+                                  <span
+                                    className="bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 px-1.5 py-0.5 rounded-md inline-flex items-center gap-1 text-[10px] font-bold tabular-nums shrink-0"
+                                    title={`${p.krustyKash} Krusty Kash`}
+                                  >
+                                    <KrustyKashIcon className="w-4 h-3" />
+                                    <span>{p.krustyKash}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-400 truncate mt-0.5">
+                                {p.roleTitle}
+                              </div>
                             </div>
-                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                              {p.roleTitle}
-                            </div>
+                          </div>
+
+                          <div className="shrink-0">
+                            {canManageRoles && !rowIsOwner && !isSelf ? (
+                              <select
+                                aria-label={`Role for ${p.displayName}`}
+                                disabled={updatingId === p.id}
+                                value={p.role}
+                                onChange={(e) =>
+                                  handleRoleChange(p.id, e.target.value as 'admin' | 'member')
+                                }
+                                className="hud-focus-ring bg-black/35 border border-white/15 rounded-xl px-3 py-1.5 text-xs font-pixel text-white focus:outline-none focus:border-[var(--hud-accent)] cursor-pointer disabled:opacity-50"
+                              >
+                                <option value="admin" className="bg-[#0d1422] text-slate-100">
+                                  ADMIN
+                                </option>
+                                <option value="member" className="bg-[#0d1422] text-slate-100">
+                                  MEMBER
+                                </option>
+                              </select>
+                            ) : (
+                              <span className="text-[10px] font-pixel px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/10 text-slate-400 uppercase">
+                                {rowIsOwner ? 'LOCKED' : isSelf ? 'SELF' : p.role}
+                              </span>
+                            )}
                           </div>
                         </div>
 
-                        <div className="shrink-0">
-                          {canManageRoles && !rowIsOwner && !isSelf ? (
-                            <select
-                              aria-label={`Role for ${p.displayName}`}
-                              disabled={updatingId === p.id}
-                              value={p.role}
-                              onChange={(e) =>
-                                handleRoleChange(p.id, e.target.value as 'admin' | 'member')
-                              }
-                              className="bg-[#070b13]/80 border border-white/10 rounded-md px-2.5 py-1 text-xs font-pixel text-white focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40 cursor-pointer disabled:opacity-50"
-                            >
-                              <option value="admin">ADMIN</option>
-                              <option value="member">MEMBER</option>
-                            </select>
-                          ) : (
-                            <span className="text-[10px] font-pixel text-slate-400 uppercase px-2 py-1 rounded bg-white/[0.04] border border-white/10">
-                              {rowIsOwner ? 'LOCKED' : isSelf ? 'SELF' : p.role}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Owner Hero Skin Assignment Sub-Row */}
-                      {canManageRoles && (
-                        <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
-                          <span className="text-[10px] font-pixel text-slate-400 shrink-0 mr-1">
-                            HERO SKIN:
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        {canManageRoles && (
+                          <div className="flex flex-wrap items-center gap-1.5 pl-[52px]">
                             {(Object.keys(AVATAR_SKIN_META) as AvatarSkin[]).map((sid) => {
                               const currentSkin = p.avatar.skin ?? 'none';
                               const active = currentSkin === sid;
@@ -351,92 +339,85 @@ export const RoleManagerModal: React.FC<RoleManagerModalProps> = ({
                                 sid === 'none'
                                   ? getAvatarPreviewUrl({ ...p.avatar, skin: 'none' })
                                   : heroSkinThumbs[sid];
-                              const label =
-                                sid === 'none'
-                                  ? `Reset ${p.displayName} to Default Avatar`
-                                  : `Assign ${AVATAR_SKIN_META[sid].label} skin to ${p.displayName}`;
                               return (
                                 <button
                                   key={sid}
                                   type="button"
                                   disabled={updatingId === p.id}
-                                  aria-label={label}
-                                  aria-pressed={active}
                                   onClick={() => handleSkinChange(p.id, sid)}
                                   title={
                                     sid === 'none'
                                       ? 'Default Avatar'
                                       : `Assign ${AVATAR_SKIN_META[sid].label}`
                                   }
-                                  className={`w-8 h-9 rounded-md border flex items-center justify-center cursor-pointer transition disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
+                                  className={`hud-focus-ring w-9 h-10 rounded-xl border flex items-center justify-center cursor-pointer transition disabled:opacity-40 ${
                                     active
-                                      ? 'border-amber-400 bg-amber-500/20 ring-1 ring-amber-400/50'
-                                      : 'border-white/10 bg-[#0b1220]/80 hover:border-amber-400/60'
+                                      ? 'border-[var(--hud-accent)] bg-[var(--hud-accent-soft)] shadow-[0_0_12px_var(--hud-glow)]'
+                                      : 'border-white/10 bg-white/[0.04] hover:border-[var(--hud-border-strong)] hover:bg-white/[0.09]'
                                   }`}
                                 >
                                   <img
                                     src={src}
                                     alt={AVATAR_SKIN_META[sid].label}
                                     draggable={false}
-                                    className="w-6 h-8 object-contain pointer-events-none"
-                                    style={{ imageRendering: 'pixelated' }}
+                                    className="w-6 h-8 object-contain pointer-events-none pixelated"
                                   />
                                 </button>
                               );
                             })}
                           </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Workspace Invite Code */}
-          <div className="bg-[#070b13]/60 border border-white/10 rounded-lg p-3.5 space-y-2">
-            <div>
-              <label
-                htmlFor="workspace-invite-code"
-                className="block font-pixel text-xs text-slate-300 uppercase"
-              >
-                Workspace Invite Code
-              </label>
-              <p className="text-[11px] text-slate-400">
-                Optional code checked server-side on Email sign-up (leave empty for open sign-up).
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                id="workspace-invite-code"
-                type="text"
-                maxLength={64}
-                value={inviteDraft}
-                onChange={(e) => setInviteDraft(e.target.value)}
-                placeholder="Open (no invite code required)"
-                className="flex-1 min-w-[200px] bg-[#070b13]/80 border border-white/10 rounded-md px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60 focus-visible:ring-2 focus-visible:ring-sky-400/40"
-              />
-              <button
-                type="button"
-                disabled={savingInvite}
-                onClick={() => handleInviteSave(inviteDraft)}
-                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-pixel font-bold text-xs cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1220]"
-              >
-                SAVE CODE
-              </button>
-              <button
-                type="button"
-                disabled={savingInvite || !inviteDraft}
-                onClick={() => handleInviteSave(null)}
-                className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 border border-white/10 text-slate-200 font-pixel text-xs cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
-              >
-                CLEAR
-              </button>
+            {/* Workspace Invite Code */}
+            <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 space-y-2.5">
+              <div>
+                <h3 className="font-pixel text-[11px] text-slate-200 uppercase">
+                  Workspace Invite Code
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Optional code checked server-side on Email sign-up (leave empty for open sign-up).
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={inviteDraft}
+                  onChange={(e) => setInviteDraft(e.target.value)}
+                  placeholder="Open (no invite code required)"
+                  className="flex-1 min-w-[200px] bg-black/30 border border-white/15 rounded-xl px-3.5 py-2 text-[13px] text-white placeholder-slate-400 focus:outline-none focus:border-[var(--hud-accent)]"
+                />
+                <button
+                  type="button"
+                  disabled={savingInvite}
+                  onClick={() => handleInviteSave(inviteDraft)}
+                  className="hud-focus-ring rounded-full px-5 py-2 font-pixel font-bold text-[11px] cursor-pointer disabled:opacity-50 transition"
+                  style={{
+                    backgroundColor: 'var(--hud-accent)',
+                    color: 'var(--hud-accent-ink)',
+                  }}
+                >
+                  SAVE CODE
+                </button>
+                <button
+                  type="button"
+                  disabled={savingInvite || !inviteDraft}
+                  onClick={() => handleInviteSave(null)}
+                  className="hud-focus-ring rounded-full px-4 py-2 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 border border-white/12 text-slate-200 font-pixel text-[11px] cursor-pointer transition"
+                >
+                  CLEAR
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };

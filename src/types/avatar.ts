@@ -57,7 +57,9 @@ export type AvatarSkin =
   | 'yoda'
   | 'stormtrooper'
   | 'spongebob'
-  | 'patrick_star';
+  | 'patrick_star'
+  | 'pikachu'
+  | 'dr_doom';
 
 export type CompanionPetSpecies =
   | 'none'
@@ -239,6 +241,18 @@ export const AVATAR_SKIN_META: Record<
     shortLabel: 'Patrick',
     badgeBg: 'rgba(236,72,153,0.22)',
     textColor: '#fbcfe8',
+  },
+  pikachu: {
+    label: 'Pikachu',
+    shortLabel: 'Pikachu',
+    badgeBg: 'rgba(250,204,21,0.24)',
+    textColor: '#fde047',
+  },
+  dr_doom: {
+    label: 'Doctor Doom',
+    shortLabel: 'Doom',
+    badgeBg: 'rgba(21,128,61,0.28)',
+    textColor: '#86efac',
   },
 };
 

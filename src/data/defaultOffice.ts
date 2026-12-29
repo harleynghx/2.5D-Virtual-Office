@@ -30,7 +30,6 @@ export const FURNITURE_SPECS: Record<FurnitureType, FurnitureFootprintSpec> = {
   cabinet: { w: 2, h: 1, walkable: false, label: 'Cabinet', interactive: false },
   plant: { w: 1, h: 1, walkable: false, label: 'Potted Plant', interactive: false },
   atrium_tree: { w: 3, h: 3, walkable: false, label: 'Atrium Tree Bench', interactive: true },
-  spark_pet: { w: 1, h: 1, walkable: true, label: 'Pikachu', interactive: false },
   whiteboard: { w: 2, h: 1, walkable: false, label: 'Shared Whiteboard', interactive: true },
   jukebox: { w: 1, h: 1, walkable: false, label: 'Lo-fi Jukebox', interactive: true },
   ping_pong: { w: 3, h: 2, walkable: false, label: 'Ping-Pong Table', interactive: true },
@@ -41,6 +40,7 @@ export const FURNITURE_SPECS: Record<FurnitureType, FurnitureFootprintSpec> = {
   cafe_table: { w: 1, h: 1, walkable: false, label: 'Cafe Table', interactive: false },
   filing_cabinet: { w: 1, h: 1, walkable: false, label: 'Filing Cabinet', interactive: false },
   floor_lamp: { w: 1, h: 1, walkable: false, label: 'Floor Lamp', interactive: true },
+  signboard: { w: 3, h: 1, walkable: false, label: 'Signboard', interactive: true },
   elevator: { w: 2, h: 1, walkable: false, label: 'Elevator', interactive: true },
   stairs_up: { w: 2, h: 2, walkable: true, label: 'Stairs Up', interactive: true },
   stairs_down: { w: 2, h: 2, walkable: true, label: 'Stairs Down', interactive: true },
@@ -75,6 +75,141 @@ export function getRotatedFootprint(
     return { w: spec.h, h: spec.w };
   }
   return { w: spec.w, h: spec.h };
+}
+
+export function createDefaultOfficeLayout(): OfficeLayout {
+  const width = 28;
+  const height = 19;
+
+  const tiles: TileType[][] = Array.from({ length: height }, (_, y) =>
+    Array.from({ length: width }, (_, x): TileType => {
+      if (y === 0 || y === height - 1 || x === 0 || x === width - 1) return 'wall_top';
+      if (y === 1) {
+        if (x === 3 || x === 4 || x === 12 || x === 15 || x === 23 || x === 24) {
+          return 'window';
+        }
+        return 'wall_front';
+      }
+
+      // Top rooms
+      if (y >= 2 && y <= 6 && x >= 1 && x <= 8) return 'floor_lounge';
+      if (y >= 2 && y <= 6 && x >= 9 && x <= 18) return 'floor_wood';
+      if (y >= 2 && y <= 6 && x >= 19 && x <= 26) return 'floor_kitchen';
+
+      // Horizontal dividers with wide 2-tile entryways into central atrium
+      if (y === 7 && x >= 1 && x <= 7) return 'divider_blue';
+      if (y === 7 && x >= 20 && x <= 26) return 'divider_amber';
+
+      // Left & right work pods
+      if (y >= 8 && y <= 14 && x >= 1 && x <= 8) return 'floor_carpet_blue';
+      if (y >= 8 && y <= 14 && x >= 19 && x <= 26) return 'floor_carpet_amber';
+
+      // Lower corners (Lounge corner & Game corner)
+      if (y >= 15 && y <= 17 && x >= 1 && x <= 8) return 'floor_wood';
+      if (y >= 15 && y <= 17 && x >= 19 && x <= 26) return 'floor_wood';
+
+      return 'floor_check';
+    })
+  );
+
+  const furniture: FurnitureItem[] = [
+    // Lounge (top-left)
+    { id: 'rug-lounge-1', type: 'rug_lounge', x: 3, y: 3, w: 4, h: 3 },
+    { id: 'bookshelf-1', type: 'bookshelf', x: 1, y: 2, w: 2, h: 1 },
+    { id: 'sofa-1', type: 'sofa', x: 3, y: 2, w: 3, h: 1, dir: 'down' },
+    { id: 'jukebox-1', type: 'jukebox', x: 7, y: 2, w: 1, h: 1 },
+    { id: 'cafe-lounge-1', type: 'cafe_table', x: 6, y: 4, w: 1, h: 1 },
+    { id: 'lamp-lounge-1', type: 'floor_lamp', x: 1, y: 5, w: 1, h: 1 },
+    { id: 'plant-lounge-1', type: 'plant', x: 8, y: 2, w: 1, h: 1 },
+
+    // Meeting Room (top-center)
+    { id: 'whiteboard-1', type: 'whiteboard', x: 16, y: 2, w: 2, h: 1 },
+    { id: 'conf-table-1', type: 'conf_table', x: 12, y: 3, w: 4, h: 2 },
+    { id: 'chair-meet-1', type: 'chair', x: 12, y: 2, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
+    { id: 'chair-meet-2', type: 'chair', x: 13, y: 2, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
+    { id: 'chair-meet-3', type: 'chair', x: 14, y: 2, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
+    { id: 'chair-meet-4', type: 'chair', x: 12, y: 5, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
+    { id: 'chair-meet-5', type: 'chair', x: 13, y: 5, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
+    { id: 'chair-meet-6', type: 'chair', x: 14, y: 5, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
+    { id: 'plant-meet-1', type: 'plant', x: 10, y: 2, w: 1, h: 1 },
+
+    // Kitchen (top-right)
+    { id: 'kitchen-counter-1', type: 'kitchen_counter', x: 20, y: 2, w: 2, h: 1 },
+    { id: 'coffee-1', type: 'coffee_machine', x: 22, y: 2, w: 1, h: 1 },
+    { id: 'vending-1', type: 'vending_machine', x: 24, y: 2, w: 1, h: 1 },
+    { id: 'water-1', type: 'water_cooler', x: 25, y: 2, w: 1, h: 1 },
+    { id: 'cafe-kitchen-1', type: 'cafe_table', x: 23, y: 5, w: 1, h: 1 },
+    { id: 'chair-kitchen-1', type: 'chair', x: 22, y: 5, w: 1, h: 1, dir: 'right', meta: { seatKind: 'lounge' } },
+    { id: 'chair-kitchen-2', type: 'chair', x: 24, y: 5, w: 1, h: 1, dir: 'left', meta: { seatKind: 'lounge' } },
+
+    // Left Work Pod (Desks A1-A4)
+    { id: 'cabinet-a1', type: 'filing_cabinet', x: 1, y: 8, w: 1, h: 1 },
+    { id: 'desk-1', type: 'desk_slot', x: 2, y: 9, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk A1' } },
+    { id: 'chair-desk-1', type: 'chair', x: 2, y: 10, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-1' } },
+
+    { id: 'desk-2', type: 'desk_slot', x: 6, y: 9, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk A2' } },
+    { id: 'chair-desk-2', type: 'chair', x: 6, y: 10, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-2' } },
+
+    { id: 'desk-3', type: 'desk_slot', x: 2, y: 12, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk A3' } },
+    { id: 'chair-desk-3', type: 'chair', x: 2, y: 13, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-3' } },
+
+    { id: 'desk-4', type: 'desk_slot', x: 6, y: 12, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk A4' } },
+    { id: 'chair-desk-4', type: 'chair', x: 6, y: 13, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-4' } },
+
+    // Right Work Pod (Desks B1-B4)
+    { id: 'cabinet-b1', type: 'filing_cabinet', x: 26, y: 8, w: 1, h: 1 },
+    { id: 'desk-5', type: 'desk_slot', x: 20, y: 9, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk B1' } },
+    { id: 'chair-desk-5', type: 'chair', x: 20, y: 10, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-5' } },
+
+    { id: 'desk-6', type: 'desk_slot', x: 24, y: 9, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk B2' } },
+    { id: 'chair-desk-6', type: 'chair', x: 24, y: 10, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-6' } },
+
+    { id: 'desk-7', type: 'desk_slot', x: 20, y: 12, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk B3' } },
+    { id: 'chair-desk-7', type: 'chair', x: 20, y: 13, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-7' } },
+
+    { id: 'desk-8', type: 'desk_slot', x: 24, y: 12, w: 2, h: 1, dir: 'down', meta: { deskLabel: 'Desk B4' } },
+    { id: 'chair-desk-8', type: 'chair', x: 24, y: 13, w: 1, h: 1, dir: 'up', meta: { seatKind: 'desk', pairedDeskId: 'desk-8' } },
+
+    // Central Atrium & Reception
+    { id: 'plant-mid-1', type: 'plant', x: 10, y: 9, w: 1, h: 1 },
+    { id: 'plant-mid-2', type: 'plant', x: 17, y: 9, w: 1, h: 1 },
+    { id: 'lamp-atrium-1', type: 'floor_lamp', x: 10, y: 12, w: 1, h: 1 },
+    { id: 'reception-1', type: 'reception_desk', x: 12, y: 12, w: 3, h: 1 },
+    { id: 'plant-rec-1', type: 'plant', x: 16, y: 12, w: 1, h: 1 },
+    { id: 'rug-entry-1', type: 'rug_entry', x: 12, y: 15, w: 3, h: 2 },
+
+    // Lower Lounge Corner (bottom-left)
+    { id: 'bookshelf-2', type: 'bookshelf', x: 1, y: 16, w: 2, h: 1 },
+    { id: 'sofa-2', type: 'sofa', x: 4, y: 16, w: 3, h: 1, dir: 'up' },
+
+    // Game Corner (bottom-right)
+    { id: 'pingpong-1', type: 'ping_pong', x: 20, y: 15, w: 3, h: 2 },
+    { id: 'dartboard-1', type: 'dartboard', x: 25, y: 15, w: 1, h: 1 },
+    { id: 'plant-game-1', type: 'plant', x: 26, y: 16, w: 1, h: 1 },
+  ];
+
+  const zones = [
+    { id: 'zone-lounge', label: 'LOUNGE', x: 4, y: 2, color: '#38bdf8' },
+    { id: 'zone-meeting', label: 'MEETING ROOM', x: 13, y: 2, color: '#a78bfa' },
+    { id: 'zone-kitchen', label: 'KITCHEN', x: 22, y: 2, color: '#fb923c' },
+    { id: 'zone-work-a', label: 'WORK FLOOR A', x: 4, y: 8, color: '#60a5fa' },
+    { id: 'zone-work-b', label: 'WORK FLOOR B', x: 22, y: 8, color: '#fbbf24' },
+    { id: 'zone-reception', label: 'RECEPTION', x: 13, y: 11, color: '#f472b6' },
+    { id: 'zone-game', label: 'GAME CORNER', x: 22, y: 14, color: '#34d399' },
+  ];
+
+  return {
+    width,
+    height,
+    tiles,
+    furniture,
+    zones,
+    spawn: { x: 13, y: 15 },
+  };
+}
+
+export function cloneLayout(layout: OfficeLayout): OfficeLayout {
+  return JSON.parse(JSON.stringify(layout)) as OfficeLayout;
 }
 
 function makePairedDesk(
@@ -478,7 +613,6 @@ export function createDefaultFloor4RooftopGym(): OfficeFloor {
     { id: 'f4-yoga-1', type: 'yoga_mat', x: 12, y: 8, w: 1, h: 2, dir: 'down' },
     { id: 'f4-yoga-2', type: 'yoga_mat', x: 14, y: 8, w: 1, h: 2, dir: 'down', meta: { variant: 'lavender' } },
     { id: 'f4-yoga-3', type: 'yoga_mat', x: 16, y: 8, w: 1, h: 2, dir: 'down' },
-    { id: 'f4-spark-pet', type: 'spark_pet', x: 15, y: 10, w: 1, h: 1 },
     { id: 'f4-planter-3', type: 'planter_box', x: 12, y: 12, w: 2, h: 1 },
     { id: 'f4-planter-4', type: 'planter_box', x: 15, y: 12, w: 2, h: 1 },
 
@@ -527,177 +661,3 @@ export function createDefaultFloor4RooftopGym(): OfficeFloor {
 export const createDefaultFloor2SkyTerrace = createDefaultFloor2WorkFloor;
 export const createDefaultFloor3ArcadeDojo = createDefaultFloor3StudioMeetings;
 
-export function createDefaultOfficeLayout(): OfficeLayout {
-  const width = 28;
-  const height = 19;
-
-  const tiles: TileType[][] = Array.from({ length: height }, (_, y) =>
-    Array.from({ length: width }, (_, x): TileType => {
-      if (y === 0 || y === height - 1 || x === 0 || x === width - 1) return 'wall_top';
-      if (y === 1) {
-        if (x === 3 || x === 4 || x === 8 || x === 9 || x === 18 || x === 19 || x === 23 || x === 24) {
-          return 'window';
-        }
-        return 'wall_front';
-      }
-
-      // Left / Top-Left: Pantry & Cafe (x=1..12, y=2..8)
-      if (y >= 2 && y <= 8 && x >= 1 && x <= 6) return 'floor_kitchen';
-      if (y >= 2 && y <= 8 && x >= 7 && x <= 12) return 'floor_lounge';
-
-      // Two glass-walled Meeting Rooms (x=1..12, y=10..17) with wide 2-tile doors
-      if (y === 10 && x >= 1 && x <= 12) {
-        if (x === 2 || x === 3 || x === 7 || x === 8) return 'floor_wood';
-        return 'glass_wall';
-      }
-      if ((x === 6 || x === 12) && y >= 11 && y <= 17) return 'glass_wall_v';
-      if (y >= 11 && y <= 17 && x >= 1 && x <= 5) return 'floor_carpet_blue';
-      if (y >= 11 && y <= 17 && x >= 7 && x <= 11) return 'floor_carpet_amber';
-
-      // Right-Hand Work Hub (x=16..26, y=2..17)
-      if (x >= 16 && x <= 26 && y >= 2 && y <= 8) return 'floor_carpet_blue';
-      if (x >= 16 && x <= 26 && y === 9) return 'floor_wood';
-      if (x >= 16 && x <= 26 && y >= 10 && y <= 17) return 'floor_carpet_amber';
-
-      // Core boulevard & cross-walkway
-      if (x >= 13 && x <= 15) return 'floor_wood';
-      if (y === 9 && x >= 1 && x <= 12) return 'floor_wood';
-
-      return 'floor_check';
-    })
-  );
-
-  const furniture: FurnitureItem[] = [
-    // Pantry & Cafe (top-left, x=1..12, y=2..8)
-    { id: 'kitchen-counter-1', type: 'kitchen_counter', x: 1, y: 2, w: 2, h: 1 },
-    { id: 'coffee-1', type: 'coffee_machine', x: 3, y: 2, w: 1, h: 1 },
-    { id: 'water-1', type: 'water_cooler', x: 4, y: 2, w: 1, h: 1 },
-    { id: 'vending-1', type: 'vending_machine', x: 5, y: 2, w: 1, h: 1 },
-    { id: 'plant-pantry-1', type: 'plant', x: 6, y: 2, w: 1, h: 1 },
-    { id: 'cafe-kitchen-1', type: 'cafe_table', x: 3, y: 5, w: 1, h: 1 },
-    { id: 'chair-kitchen-1', type: 'chair', x: 2, y: 5, w: 1, h: 1, dir: 'right', meta: { seatKind: 'lounge' } },
-    { id: 'chair-kitchen-2', type: 'chair', x: 4, y: 5, w: 1, h: 1, dir: 'left', meta: { seatKind: 'lounge' } },
-    { id: 'cafe-kitchen-2', type: 'cafe_table', x: 3, y: 7, w: 1, h: 1 },
-    { id: 'chair-kitchen-3', type: 'chair', x: 2, y: 7, w: 1, h: 1, dir: 'right', meta: { seatKind: 'lounge' } },
-    { id: 'chair-kitchen-4', type: 'chair', x: 4, y: 7, w: 1, h: 1, dir: 'left', meta: { seatKind: 'lounge' } },
-    { id: 'plant-pantry-2', type: 'plant', x: 1, y: 7, w: 1, h: 1 },
-
-    // Cozy Lounge inside Pantry Wing
-    { id: 'jukebox-1', type: 'jukebox', x: 7, y: 2, w: 1, h: 1 },
-    { id: 'sofa-1', type: 'sofa', x: 8, y: 2, w: 3, h: 1, dir: 'down' },
-    { id: 'lamp-lounge-1', type: 'floor_lamp', x: 11, y: 2, w: 1, h: 1 },
-    { id: 'rug-lounge-1', type: 'rug_lounge', x: 8, y: 4, w: 4, h: 3 },
-    { id: 'cafe-lounge-1', type: 'cafe_table', x: 9, y: 5, w: 1, h: 1 },
-    { id: 'spark-pet-1', type: 'spark_pet', x: 10, y: 6, w: 1, h: 1 },
-
-    // Meeting Room 1 (West, x=1..5, y=11..17)
-    { id: 'whiteboard-1', type: 'whiteboard', x: 4, y: 11, w: 2, h: 1 },
-    { id: 'conf-table-1', type: 'conf_table', x: 1, y: 14, w: 4, h: 2 },
-    { id: 'chair-meet-1', type: 'chair', x: 1, y: 13, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-2', type: 'chair', x: 2, y: 13, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-3', type: 'chair', x: 3, y: 13, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-4', type: 'chair', x: 1, y: 16, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-5', type: 'chair', x: 2, y: 16, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-6', type: 'chair', x: 3, y: 16, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
-
-    // Meeting Room 2 (East, x=7..11, y=11..17)
-    { id: 'whiteboard-2', type: 'whiteboard', x: 9, y: 11, w: 2, h: 1 },
-    { id: 'conf-table-2', type: 'conf_table', x: 8, y: 14, w: 4, h: 2 },
-    { id: 'chair-meet-7', type: 'chair', x: 8, y: 13, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-8', type: 'chair', x: 9, y: 13, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-9', type: 'chair', x: 10, y: 13, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-10', type: 'chair', x: 8, y: 16, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-11', type: 'chair', x: 9, y: 16, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
-    { id: 'chair-meet-12', type: 'chair', x: 10, y: 16, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
-
-    // Core Vertical Transport (1F)
-    {
-      id: 'elevator-f1',
-      type: 'elevator',
-      x: 13,
-      y: 2,
-      w: 2,
-      h: 1,
-      dir: 'down',
-      meta: { portalGroupId: 'main-elevator' },
-    },
-    { id: 'rug-entry-1', type: 'rug_entry', x: 13, y: 12, w: 3, h: 2 },
-    {
-      id: 'stairs-up-f1',
-      type: 'stairs_up',
-      x: 13,
-      y: 15,
-      w: 2,
-      h: 2,
-      dir: 'up',
-      meta: { portalGroupId: 'stairs-1-2' },
-    },
-
-    // Right-Hand Work Hub (12 paired desks: 3 cols x 4 rows)
-    ...makePairedDesk('desk-1', 'chair-desk-1', 17, 3, 'Desk A1'),
-    ...makePairedDesk('desk-2', 'chair-desk-2', 20, 3, 'Desk A2'),
-    ...makePairedDesk('desk-3', 'chair-desk-3', 23, 3, 'Desk A3'),
-    ...makePairedDesk('desk-4', 'chair-desk-4', 17, 6, 'Desk A4'),
-    ...makePairedDesk('desk-5', 'chair-desk-5', 20, 6, 'Desk A5'),
-    ...makePairedDesk('desk-6', 'chair-desk-6', 23, 6, 'Desk A6'),
-    ...makePairedDesk('desk-7', 'chair-desk-7', 17, 10, 'Desk B1'),
-    ...makePairedDesk('desk-8', 'chair-desk-8', 20, 10, 'Desk B2'),
-    ...makePairedDesk('desk-9', 'chair-desk-9', 23, 10, 'Desk B3'),
-    ...makePairedDesk('desk-10', 'chair-desk-10', 17, 13, 'Desk B4'),
-    ...makePairedDesk('desk-11', 'chair-desk-11', 20, 13, 'Desk B5'),
-    ...makePairedDesk('desk-12', 'chair-desk-12', 23, 13, 'Desk B6'),
-
-    // Work Hub Storage, Lighting & Foliage
-    { id: 'cabinet-b1', type: 'filing_cabinet', x: 26, y: 3, w: 1, h: 1 },
-    { id: 'cabinet-b2', type: 'filing_cabinet', x: 26, y: 6, w: 1, h: 1 },
-    { id: 'cabinet-b3', type: 'filing_cabinet', x: 26, y: 10, w: 1, h: 1 },
-    { id: 'cabinet-b4', type: 'filing_cabinet', x: 26, y: 13, w: 1, h: 1 },
-    { id: 'plant-work-1', type: 'plant', x: 26, y: 2, w: 1, h: 1 },
-    { id: 'lamp-work-1', type: 'floor_lamp', x: 26, y: 9, w: 1, h: 1 },
-    { id: 'lamp-work-2', type: 'floor_lamp', x: 16, y: 17, w: 1, h: 1 },
-    { id: 'bookshelf-1', type: 'bookshelf', x: 20, y: 17, w: 2, h: 1 },
-    { id: 'plant-work-2', type: 'plant', x: 26, y: 17, w: 1, h: 1 },
-  ];
-
-  const zones: ZoneLabel[] = [
-    { id: 'zone-pantry', label: 'PANTRY & CAFE', x: 6, y: 3, color: '#fb923c' },
-    { id: 'zone-meeting-1', label: 'MEETING A', x: 3, y: 12, color: '#38bdf8' },
-    { id: 'zone-meeting-2', label: 'MEETING B', x: 9, y: 12, color: '#fbbf24' },
-    { id: 'zone-work-hub', label: 'WORK HUB', x: 21, y: 9, color: '#60a5fa' },
-    { id: 'zone-lobby', label: '1F LOBBY', x: 14, y: 8, color: '#f472b6' },
-  ];
-
-  const floor1: OfficeFloor = {
-    id: 'floor-1',
-    name: 'Pantry & Work Hub',
-    shortLabel: '1F',
-    level: 1,
-    theme: 'office',
-    width,
-    height,
-    tiles,
-    furniture,
-    zones,
-    spawn: { x: 14, y: 13 },
-  };
-
-  const floor2 = createDefaultFloor2WorkFloor();
-  const floor3 = createDefaultFloor3StudioMeetings();
-  const floor4 = createDefaultFloor4RooftopGym();
-
-  return {
-    schemaVersion: 2,
-    defaultFloorId: 'floor-1',
-    floors: [floor1, floor2, floor3, floor4],
-    width: floor1.width,
-    height: floor1.height,
-    tiles: floor1.tiles,
-    furniture: floor1.furniture,
-    zones: floor1.zones,
-    spawn: floor1.spawn,
-  };
-}
-
-export function cloneLayout(layout: OfficeLayout): OfficeLayout {
-  return JSON.parse(JSON.stringify(layout)) as OfficeLayout;
-}
