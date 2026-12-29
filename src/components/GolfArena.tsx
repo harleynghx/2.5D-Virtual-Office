@@ -2,7 +2,6 @@ import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from
 import * as THREE from 'three';
 import { soundEngine } from '../audio/soundEngine';
 import {
-  drawFirstPersonGolfCartOverlay,
   drawFirstPersonGolfHands,
 } from '../engine/golf1pHands';
 import {
@@ -933,7 +932,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     inCart: false,
     cartSeat: null as 'driver' | 'passenger' | null,
     cartMph: 0,
-    cartCam: 'first' as 'first' | 'third',
+    cartCam: 'third' as 'first' | 'third',
     nearCartSeat: null as 'driver' | 'passenger' | null,
     distFromBallYards: 0,
     underfootSurface: 'tee' as GolfSurface,
@@ -1015,7 +1014,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
   const cartVisualsRef = useRef<Map<string, GolfCartVisual>>(new Map());
   const localCartIdRef = useRef<string | null>(null);
   const localCartSeatRef = useRef<'driver' | 'passenger' | null>(null);
-  const cartCamModeRef = useRef<'first' | 'third'>('first');
+  const cartCamModeRef = useRef<'first' | 'third'>('third');
   const hornSeqRef = useRef(0);
   const warnedGreenCartRef = useRef(false);
   const nearCartSeatRef = useRef<'driver' | 'passenger' | null>(null);
@@ -1133,6 +1132,12 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         const exitPos = getCartExitWorldPos(cart, seat, hole);
         playerPosRef.current = { x: exitPos.x, y: getTerrainHeight(hole, exitPos.x, exitPos.z), z: exitPos.z };
         cart.speed *= 0.35;
+        const bNow = ballRef.current;
+        const distToBallYds = Math.hypot(bNow.x - exitPos.x, bNow.z - exitPos.z) * YARDS_PER_UNIT;
+        if (distToBallYds <= 12) {
+          yawRef.current = Math.atan2(bNow.x - exitPos.x, bNow.z - exitPos.z);
+          pitchRef.current = clubIdRef.current === 'putter' ? -0.22 : -0.09;
+        }
       }
       playerVelYRef.current = 0;
       playerJumpOffsetRef.current = 0;
@@ -2124,11 +2129,14 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         : WALK_EYE_HEIGHT;
       eyeHeightRef.current += (targetEye - eyeHeightRef.current) * (1 - Math.exp(-12 * dt));
 
-      // Power charging oscillation + live ~10 Hz broadcast so friends see backswing!
+      // Smooth predictable linear triangle power ramp (slower for putter precision)
       if (chargingRef.current) {
+        const isPutter = GOLF_CLUBS[clubIdRef.current].kind === 'putter';
+        const rampRate = isPutter ? 0.68 : 1.05;
         const elapsed = (nowMs - chargeStartMsRef.current) / 1000;
-        const wave = 0.5 - 0.5 * Math.cos(Math.min(elapsed * 1.45, Math.PI * 4));
-        chargePowerRef.current = Math.max(0.06, Math.min(1, wave));
+        const cycle = (elapsed * rampRate) % 2;
+        const tri = cycle <= 1 ? cycle : 2 - cycle;
+        chargePowerRef.current = Math.max(0.08, Math.min(1, 0.08 + tri * 0.92));
         if (Math.abs(chargePowerRef.current - lastBroadcastChargeRef.current) >= 0.025) {
           broadcastNow(false);
         }
@@ -2363,7 +2371,11 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
           }
         }
         const visual = cartVisualsMap.get(cart.id);
-        if (visual) syncGolfCartVisual(visual, cart);
+        if (visual) {
+          syncGolfCartVisual(visual, cart);
+          const isMy1pCart = cart.id === activeCartId && cartCamModeRef.current === 'first';
+          visual.steeringWheel.visible = !isMy1pCart;
+        }
       }
 
       // Detect nearest cart prompt when on foot
@@ -2401,12 +2413,12 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
           const backX = Math.sin(activeCart.yaw);
           const backZ = Math.cos(activeCart.yaw);
           const chasePos = new THREE.Vector3(
-            activeCart.x - backX * 5.6,
-            activeCart.y + 2.75,
-            activeCart.z - backZ * 5.6
+            activeCart.x - backX * 6.4,
+            activeCart.y + 3.25,
+            activeCart.z - backZ * 6.4
           );
-          camera.position.lerp(chasePos, 1 - Math.exp(-8.5 * dt));
-          camera.lookAt(activeCart.x + backX * 2.4, activeCart.y + 1.15, activeCart.z + backZ * 2.4);
+          camera.position.lerp(chasePos, 1 - Math.exp(-8 * dt));
+          camera.lookAt(activeCart.x + backX * 6.8, activeCart.y + 1.15, activeCart.z + backZ * 6.8);
           updateRemoteGolferRig(localCartAvatarRig, {
             px: seatPos.x,
             pz: seatPos.z,
@@ -2672,16 +2684,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         if (hctx) {
           hctx.clearRect(0, 0, hc.width, hc.height);
           if (!matchDoneRef.current) {
-            if (activeCart && localCartSeatRef.current && cartCamModeRef.current === 'first') {
-              drawFirstPersonGolfCartOverlay(hctx, hc.width, hc.height, {
-                avatar: localPlayer.avatar,
-                seat: localCartSeatRef.current,
-                steer: activeCart.steer,
-                speedUnits: activeCart.speed,
-                boosting: localCartSeatRef.current === 'driver' && Boolean(keysRef.current['shift']) && Math.abs(activeCart.speed) > 2,
-                nowSec,
-              });
-            } else if (!activeCart && !b.sunk) {
+            if (!activeCart && !b.sunk) {
               drawFirstPersonGolfHands(hctx, hc.width, hc.height, {
                 avatar: localPlayer.avatar,
                 clubId: clubIdRef.current,
@@ -2866,7 +2869,18 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
             <div>
               <div className="text-[9px] font-pixel text-slate-400">WIND</div>
               <div className="font-mono text-xs font-bold text-sky-200">
-                {currentHole.wind.mph} mph
+                {currentHole.wind.mph} mph{' '}
+                <span className="text-[9px] text-sky-300/80">
+                  {(() => {
+                    const aimX = Math.sin(aimYawRef.current);
+                    const aimZ = Math.cos(aimYawRef.current);
+                    const wLen = Math.hypot(currentHole.wind.x, currentHole.wind.z) || 1;
+                    const dot = (currentHole.wind.x * aimX + currentHole.wind.z * aimZ) / wLen;
+                    if (dot > 0.45) return 'TAIL';
+                    if (dot < -0.45) return 'HEAD';
+                    return 'CROSS';
+                  })()}
+                </span>
               </div>
             </div>
           </div>
@@ -3033,34 +3047,73 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         </div>
       )}
 
-      {/* Bottom-Center Swing Power Bar */}
-      <div
-        data-golf-ui="true"
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-glass-strong rounded-xl border border-white/15 px-4 py-2.5 min-w-[230px] shadow-xl pointer-events-none"
-      >
-        <div className="flex items-center justify-between text-[10px] font-pixel mb-1.5">
-          <span className="text-slate-300">
-            {hud.chargePct > 0 ? `POWER ${Math.round(hud.chargePct * 100)}%` : 'SWING POWER'}
-          </span>
-          <span className="text-amber-300 font-mono">
-            {hud.inReach ? `~${hud.predictedCarryYards} yd` : `${hud.distFromBallYards} yd away`}
-          </span>
+      {/* Bottom-Center Swing Power Bar (or clean Cart HUD while driving) */}
+      {hud.inCart ? (
+        <div
+          data-golf-ui="true"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-glass-strong rounded-xl border border-emerald-400/35 px-4 py-2.5 min-w-[260px] shadow-xl pointer-events-none"
+        >
+          <div className="flex items-center justify-between gap-4 text-[10px] font-pixel">
+            <span className="text-emerald-300">
+              {hud.cartSeat === 'driver' ? 'GOLF BUGGY' : 'SHOTGUN SEAT'}
+            </span>
+            <span className="font-mono text-sm font-black text-white">
+              {hud.cartMph} <span className="text-[10px] text-slate-400">MPH</span>
+            </span>
+          </div>
+          <div className="mt-1.5 h-2 rounded-md bg-slate-950/80 border border-white/15 overflow-hidden">
+            <div
+              className="h-full bg-emerald-400 transition-[width] duration-75"
+              style={{ width: `${Math.min(100, Math.round((hud.cartMph / 28) * 100))}%` }}
+            />
+          </div>
+          <div className="mt-1.5 text-center text-[9px] font-mono text-slate-300">
+            V: {hud.cartCam === 'third' ? '1P' : '3P'} Cam · F: Horn · Shift: Turbo · G: Exit
+          </div>
         </div>
-        <div className="h-3 rounded-md bg-slate-950/80 border border-white/15 overflow-hidden">
-          <div
-            className="h-full transition-[width] duration-75"
-            style={{
-              width: `${Math.round((hud.chargePct > 0 ? hud.chargePct : 0) * 100)}%`,
-              backgroundColor:
-                hud.chargePct < 0.45
-                  ? '#4ade80'
-                  : hud.chargePct < 0.78
-                  ? '#facc15'
-                  : '#ef4444',
-            }}
-          />
+      ) : (
+        <div
+          data-golf-ui="true"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-glass-strong rounded-xl border border-white/15 px-4 py-2.5 min-w-[250px] shadow-xl pointer-events-none"
+        >
+          <div className="flex items-center justify-between text-[10px] font-pixel mb-1.5">
+            <span className="text-slate-300">
+              {hud.chargePct > 0 ? `POWER ${Math.round(hud.chargePct * 100)}%` : 'SWING POWER'}
+            </span>
+            <span className="text-amber-300 font-mono">
+              {hud.inReach ? `~${hud.predictedCarryYards} yd` : `${hud.distFromBallYards} yd away`}
+            </span>
+          </div>
+          <div className="relative h-3 rounded-md bg-slate-950/80 border border-white/15 overflow-hidden">
+            <div
+              className="h-full transition-[width] duration-75"
+              style={{
+                width: `${Math.round((hud.chargePct > 0 ? hud.chargePct : 0) * 100)}%`,
+                backgroundColor:
+                  hud.chargePct < 0.45
+                    ? '#4ade80'
+                    : hud.chargePct < 0.78
+                    ? '#facc15'
+                    : '#ef4444',
+              }}
+            />
+            {hud.inReach && (
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_6px_#38bdf8]"
+                style={{
+                  left: `${Math.round(
+                    Math.max(
+                      8,
+                      Math.min(100, (hud.distYards / Math.max(1, GOLF_CLUBS[clubId].maxYards)) * 100)
+                    )
+                  )}%`,
+                }}
+                title="Ideal power to pin"
+              />
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Bottom-Right Controls Legend */}
       <div className="fixed bottom-4 right-4 z-30 pointer-events-none hidden xl:flex items-center gap-2 hud-glass rounded-xl px-3 py-2 text-[10px] font-mono text-slate-200 border border-white/15">

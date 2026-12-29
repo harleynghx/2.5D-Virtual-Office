@@ -156,24 +156,20 @@ function stripLegacySparkPets(items: FurnitureItem[]): FurnitureItem[] {
 }
 
 export function ensureLowerFloor(layout: OfficeLayout): OfficeLayout {
-  if (layout.lowerFloor && layout.lowerFloor.tiles?.length) {
-    const cleanUpper = stripLegacySparkPets(layout.furniture);
-    const cleanLower = stripLegacySparkPets(layout.lowerFloor.furniture);
-    if (
-      cleanUpper.length === layout.furniture.length &&
-      cleanLower.length === layout.lowerFloor.furniture.length
-    ) {
-      return layout;
-    }
-    return {
-      ...layout,
-      furniture: cleanUpper,
-      lowerFloor: {
-        ...layout.lowerFloor,
-        furniture: cleanLower,
-      },
-    };
+  // Multi-floor offices now render each floor as its own separate screen via floorUtils.ts.
+  // Strip any legacy stacked lowerFloor so floors never double-render on top of each other.
+  const cleanUpper = stripLegacySparkPets(layout.furniture);
+  if (!layout.lowerFloor && cleanUpper.length === layout.furniture.length) {
+    return layout;
   }
+  const { lowerFloor: _removed, ...rest } = layout;
+  return {
+    ...rest,
+    furniture: cleanUpper,
+  };
+}
+
+export function buildLegacyLowerFloor_UNUSED(layout: OfficeLayout): OfficeLayout {
 
   const w = layout.width;
   const h = layout.height;

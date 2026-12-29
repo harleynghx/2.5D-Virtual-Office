@@ -21,6 +21,8 @@ import type {
   ActiveSlashEffect,
   FloatingCombatText,
 } from './combat';
+import type { CompanionPetRenderItem } from './companionPet';
+import { getCompanionPetSpriteSet } from './companionPetSprites';
 import { getAvatarSpriteSet, type AvatarPose } from './avatarSprites';
 import {
   getZoomScale,
@@ -110,6 +112,7 @@ export interface RenderSceneInput {
   nearestPrompt: { item: FurnitureItem; label: string } | null;
   jukeboxPlaying: boolean;
   particles: Particle[];
+  companionPets?: CompanionPetRenderItem[];
   upperFloorAlpha?: number;
   showCombat?: boolean;
   slashes?: ActiveSlashEffect[];
@@ -1726,6 +1729,29 @@ function renderClassic2D(
     });
   }
 
+  if (input.companionPets && input.companionPets.length > 0) {
+    for (const pet of input.companionPets) {
+      const owner = players.find((pl) => pl.userId === pet.userId);
+      const sprite = getCompanionPetSpriteSet(pet.species, owner?.avatar.pet?.tint).frames[
+        `${pet.dir}_${pet.pose}`
+      ];
+      entities.push({
+        sortY: pet.y,
+        subLayer: 2,
+        draw: (c) => {
+          c.save();
+          c.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          c.beginPath();
+          c.ellipse(Math.round(pet.x), Math.round(pet.y - 1), 7, 3, 0, 0, Math.PI * 2);
+          c.fill();
+          c.imageSmoothingEnabled = false;
+          c.drawImage(sprite as CanvasImageSource, Math.round(pet.x - 10), Math.round(pet.y - 19 + pet.bob), 20, 20);
+          c.restore();
+        },
+      });
+    }
+  }
+
   entities.sort((a, b) => a.sortY - b.sortY || a.subLayer - b.subLayer);
   for (let i = 0; i < entities.length; i++) {
     entities[i].draw(ctx);
@@ -2476,6 +2502,35 @@ function renderDiorama25D(
     ? players.filter((p) => (p.z ?? getFloorElevation(layout, p.floor ?? 1)) >= elev * 0.5)
     : players;
   pushLayerPlayers(stackItems, f1Players, layout.furniture, 1);
+
+  if (input.companionPets && input.companionPets.length > 0) {
+    for (const pet of input.companionPets) {
+      const owner = players.find((pl) => pl.userId === pet.userId);
+      const screenDir = projectDirToScreen(pet.dir, camera.yaw);
+      const sprite = getCompanionPetSpriteSet(pet.species, owner?.avatar.pet?.tint).frames[
+        `${screenDir}_${pet.pose}`
+      ];
+      stackItems.push({
+        depth: floorDepth(pet.x, pet.y) + 0.5,
+        subLayer: 3,
+        draw: () => {
+          const pos = projectWorld(pet.x, pet.y, Math.max(0, -pet.bob), camera, width, height);
+          const sc = getZoomScale(camera) * 1.05;
+          const dw = Math.round(20 * sc);
+          const dh = Math.round(20 * sc);
+          ctx.save();
+          const gpos = projectWorld(pet.x, pet.y, 0, camera, width, height);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(gpos.sx, gpos.sy, 7 * sc, 3.2 * sc, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(sprite as CanvasImageSource, Math.round(pos.sx - dw / 2), Math.round(pos.sy - dh + 2 * sc), dw, dh);
+          ctx.restore();
+        },
+      });
+    }
+  }
 
   stackItems.sort((a, b) => a.depth - b.depth || a.subLayer - b.subLayer);
   for (let i = 0; i < stackItems.length; i++) {

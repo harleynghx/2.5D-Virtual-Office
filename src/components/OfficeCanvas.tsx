@@ -15,6 +15,12 @@ import {
   type ViewMode,
 } from '../engine/camera';
 import {
+  stepCompanionPets,
+  triggerPetReaction,
+  type CompanionPetRenderItem,
+  type CompanionPetSim,
+} from '../engine/companionPet';
+import {
   angleToDirection,
   getWeaponForSkin,
   WEAPON_SPECS,
@@ -273,6 +279,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const cameraFollowRef = useRef(true);
   const upperAlphaRef = useRef(1);
   const lastReportedFloorRef = useRef<FloorLevel>(localPresence.floor ?? 1);
+  const companionPetsRef = useRef<Map<string, CompanionPetSim>>(new Map());
+  const companionPetRenderRef = useRef<CompanionPetRenderItem[]>([]);
 
   const getPlayerCenterTarget = (cam: CameraState, p: SimPlayer) =>
     getCenteredCameraTarget(
@@ -547,6 +555,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         me.activeEmote = emote;
         me.emoteExpiresAt = emote === 'dance' ? null : performance.now() + 2600;
         spawnEmoteBurst(me.x, me.y, emote);
+        triggerPetReaction(companionPetsRef.current, me.userId, 'cheer', performance.now(), 1800);
         soundEngine.playEmoteSfx(emote);
       },
       triggerLocalSoundboard: (soundId: MemeSoundId) => {
@@ -1940,6 +1949,25 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           }
         : undefined;
 
+      const allPlayers = [me, ...Array.from(remoteSimsRef.current.values())];
+      companionPetRenderRef.current = stepCompanionPets(
+        companionPetsRef.current,
+        allPlayers.map((pl) => ({
+          userId: pl.userId,
+          x: pl.x,
+          y: pl.y,
+          dir: pl.dir,
+          status: pl.status,
+          isMoving: pl.isMoving,
+          sittingChairId: pl.sittingChairId,
+          activeEmote: pl.activeEmote,
+          pet: pl.avatar.pet,
+        })),
+        dt,
+        now,
+        curLayout
+      );
+
       renderOfficeScene({
         ctx,
         width: viewW,
@@ -1949,7 +1977,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         layout: curLayout,
         camera: cameraRef.current,
         lighting: curLighting,
-        players: [me, ...Array.from(remoteSimsRef.current.values())],
+        players: allPlayers,
+        companionPets: companionPetRenderRef.current,
         localUserId: uid,
         deskAssignments: assigns,
         deskCustomizations: customs,

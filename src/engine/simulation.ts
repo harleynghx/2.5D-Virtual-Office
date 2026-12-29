@@ -561,6 +561,16 @@ export function findNearestInteractiveFurniture(
     'atrium_tree',
     'floor_lamp',
     'signboard',
+    'elevator',
+    'stairs_up',
+    'stairs_down',
+    'arcade_cabinet',
+    'treadmill',
+    'bench_press',
+    'dumbbell_rack',
+    'yoga_mat',
+    'punching_bag',
+    'pullup_rig',
   ]);
 
   let best: FurnitureItem | null = null;

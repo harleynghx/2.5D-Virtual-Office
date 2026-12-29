@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Separate-screen floors, companion pets restored, and Golf 3P buggy fixes
+2026-12-29 14:48 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Replaced the stacked double-layer floor with separate full-screen floors (`FloorSwitcher`, `ElevatorModal`, working `elevator`, `stairs_up`, `stairs_down`, and interactive gym props) while filtering teammates per floor.
+  - Restored the companion pet system across `AvatarEditorModal` (species picker, name input, color tints), `OfficeCanvas` (following + emote cheering), and both 2D and 2.5D office rendering.
+  - Fixed Golf buggy camera to default to smooth 3rd-person chase view, hid the blocking 3D steering wheel in 1st-person view, and replaced the overlapping 2D wheel/power bar with a clean Cart HUD pill.
+  - Improved Golf swing mechanics with a smooth triangle power ramp, an ideal pin-distance marker tick on the power bar, relative wind labels (`HEAD` / `TAIL` / `CROSS`), and auto-facing the ball on cart exit.
+- **Supabase SQL touched:** None
+
 ### Doctor Doom hero skin & Doom Bolt weapon (v1.30.0)
 2026-12-28 15:15 · `main` · **Harley** · `[SQL]`
 

@@ -7,6 +7,7 @@ import { AvatarEditorModal } from './components/AvatarEditorModal';
 import { ChangelogModal } from './components/ChangelogModal';
 import { DartboardModal } from './components/DartboardModal';
 import { DeskEditorModal } from './components/DeskEditorModal';
+import { ElevatorModal, FloorSwitcher } from './components/FloorSwitcher';
 import type { DuelArenaHandle, DuelParticipant } from './components/DuelArena';
 const DuelArena = React.lazy(() =>
   import('./components/DuelArena').then((m) => ({ default: m.DuelArena }))
@@ -37,6 +38,13 @@ import {
 } from './engine/camera';
 import { getGlobalOfficeTime } from './engine/globalTime';
 import { ensureLowerFloor } from './engine/lowerFloor';
+import {
+  DEFAULT_FLOOR_ID,
+  findDeskFloorId,
+  findFloorArrivalSpot,
+  getFloorAsLayout,
+  getLayoutFloors,
+} from './engine/floorUtils';
 import {
   loadSavedLocalSpot,
   saveLocalSpot,
@@ -172,6 +180,19 @@ export const App: React.FC = () => {
 
   // Full-screen Map Editor Studio state
   const [adminEditMode, setAdminEditMode] = useState(false);
+
+  // Separate-screen multi-floor state
+  const [showElevatorModal, setShowElevatorModal] = useState(false);
+  const [activeFloorId, setActiveFloorId] = useState<string>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('floor');
+      return q && q.trim() ? q.trim() : DEFAULT_FLOOR_ID;
+    } catch {
+      return DEFAULT_FLOOR_ID;
+    }
+  });
+  const activeFloorIdRef = useRef(activeFloorId);
+  activeFloorIdRef.current = activeFloorId;
 
   // Duel challenge & arena state
   const [challengeTarget, setChallengeTarget] = useState<PresenceState | null>(null);
@@ -356,6 +377,7 @@ export const App: React.FC = () => {
       y: savedSpot?.y ?? spawnPos.y,
       dir: savedSpot?.dir ?? 'down',
       floor: savedSpot?.floor ?? 1,
+      floorId: activeFloorIdRef.current,
       sittingChairId: savedSpot?.sittingChairId ?? null,
       activeEmote: null,
       hp: 100,
@@ -871,10 +893,123 @@ export const App: React.FC = () => {
     [backend, giveHeldItem, handleTriggerEmote, profile, showToast, updateLocalPresence]
   );
 
+  const floors = useMemo(() => getLayoutFloors(layout), [layout]);
+
+  const activeFloor = useMemo(() => {
+    return floors.find((f) => f.id === activeFloorId) ?? floors[0];
+  }, [floors, activeFloorId]);
+
+  const activeFloorView = useMemo(
+    () => getFloorAsLayout(layout, activeFloor?.id ?? DEFAULT_FLOOR_ID),
+    [layout, activeFloor]
+  );
+
+  const floorCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const f of floors) counts[f.id] = 0;
+    const seen = new Set<string>();
+    for (const p of Object.values(peers)) {
+      seen.add(p.userId);
+      const fid = p.floorId ?? DEFAULT_FLOOR_ID;
+      counts[fid] = (counts[fid] ?? 0) + 1;
+    }
+    if (localPresence && !seen.has(localPresence.userId)) {
+      const fid = localPresence.floorId ?? activeFloor?.id ?? DEFAULT_FLOOR_ID;
+      counts[fid] = (counts[fid] ?? 0) + 1;
+    }
+    return counts;
+  }, [floors, peers, localPresence, activeFloor]);
+
+  const peersOnActiveFloor = useMemo(() => {
+    const targetFid = activeFloor?.id ?? DEFAULT_FLOOR_ID;
+    const out: Record<string, PresenceState> = {};
+    for (const [uid, p] of Object.entries(peers)) {
+      if ((p.floorId ?? DEFAULT_FLOOR_ID) === targetFid) {
+        out[uid] = p;
+      }
+    }
+    return out;
+  }, [peers, activeFloor]);
+
+  const switchToFloor = useCallback(
+    (targetFloorId: string, preferPortal?: 'elevator' | 'stairs_down' | 'stairs_up') => {
+      const target = floors.find((f) => f.id === targetFloorId);
+      if (!target) return;
+      setActiveFloorId(target.id);
+      activeFloorIdRef.current = target.id;
+      setShowElevatorModal(false);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('floor', target.id);
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // ignore URL update failures
+      }
+      const spot = findFloorArrivalSpot(target, preferPortal);
+      soundEngine.playSfx('stand');
+      updateLocalPresence({
+        floorId: target.id,
+        floor: 1,
+        x: spot.x,
+        y: spot.y,
+        sittingChairId: null,
+      });
+      window.setTimeout(() => {
+        canvasHandleRef.current?.focusAt(spot.x, spot.y);
+      }, 40);
+      showToast(`Moved to ${target.shortLabel} — ${target.name}`);
+    },
+    [floors, showToast, updateLocalPresence]
+  );
+
   const handleInteractFurniture = useCallback(
     (item: FurnitureItem) => {
       if (!profile) return;
       switch (item.type) {
+        case 'elevator': {
+          soundEngine.playSfx('uiClick');
+          setShowElevatorModal(true);
+          break;
+        }
+        case 'stairs_up': {
+          const curIdx = floors.findIndex((f) => f.id === activeFloor?.id);
+          const nextFloor = curIdx >= 0 ? floors[curIdx + 1] : undefined;
+          if (nextFloor) {
+            switchToFloor(nextFloor.id, 'stairs_down');
+          } else {
+            showToast('You are already on the top floor!');
+          }
+          break;
+        }
+        case 'stairs_down': {
+          const curIdx = floors.findIndex((f) => f.id === activeFloor?.id);
+          const prevFloor = curIdx > 0 ? floors[curIdx - 1] : undefined;
+          if (prevFloor) {
+            switchToFloor(prevFloor.id, 'stairs_up');
+          } else {
+            showToast('You are already on the ground floor!');
+          }
+          break;
+        }
+        case 'arcade_cabinet': {
+          soundEngine.playSfx('arcadeBlip');
+          showToast('Arcade cabinet ready! Grab a quick break.');
+          break;
+        }
+        case 'treadmill':
+        case 'bench_press':
+        case 'dumbbell_rack':
+        case 'yoga_mat':
+        case 'punching_bag':
+        case 'pullup_rig': {
+          soundEngine.playSfx('gymBell');
+          updateLocalPresence({
+            status: 'break',
+            customStatus: `Working out (${item.type.replace('_', ' ')})`,
+          });
+          showToast('Rep complete! Feeling energized 💪');
+          break;
+        }
         case 'chair': {
           const seatKind = item.meta?.seatKind;
           const nextStatus: UserStatus =
@@ -957,7 +1092,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [giveHeldItem, profile, showToast, updateLocalPresence]
+    [activeFloor?.id, floors, giveHeldItem, profile, showToast, switchToFloor, updateLocalPresence]
   );
 
   const clampLocalPlayerToLayout = useCallback(
@@ -1121,10 +1256,10 @@ export const App: React.FC = () => {
     >
       <div className="absolute inset-0">
         <OfficeCanvas
-          layout={layout}
+          layout={activeFloorView}
           localUserId={profile.id}
           localPresence={localPresence}
-          peers={peers}
+          peers={peersOnActiveFloor}
           deskAssignments={deskAssignments}
           deskCustomizations={deskCustomizations}
           floorLampStates={floorLampStates}
@@ -1167,6 +1302,7 @@ export const App: React.FC = () => {
               showPingPong ||
               showDartboard ||
               showGolfLobby ||
+              showElevatorModal ||
               signboardModalId ||
               showKrustyKashConfig
           )}
@@ -1179,6 +1315,51 @@ export const App: React.FC = () => {
           handleRef={canvasHandleRef}
         />
       </div>
+
+      {!activeDuel && !activeGolfMatch && !adminEditMode && (
+        <FloorSwitcher
+          floors={floors}
+          activeFloorId={activeFloor?.id ?? DEFAULT_FLOOR_ID}
+          floorCounts={floorCounts}
+          myDeskFloorId={myClaimedDesk ? findDeskFloorId(layout, myClaimedDesk.deskId) : null}
+          onSelectFloor={(fid) => {
+            const target = floors.find((f) => f.id === fid);
+            if (!target || fid === activeFloor?.id) return;
+            switchToFloor(fid, 'elevator');
+          }}
+          onCopyFloorLink={(fid) => {
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.set('floor', fid);
+              navigator.clipboard?.writeText(url.toString()).catch(() => {});
+              showToast('Floor link copied!');
+            } catch {
+              showToast('Could not copy link');
+            }
+          }}
+        />
+      )}
+
+      {showElevatorModal && !activeDuel && !activeGolfMatch && (
+        <ElevatorModal
+          floors={floors}
+          activeFloorId={activeFloor?.id ?? DEFAULT_FLOOR_ID}
+          floorCounts={floorCounts}
+          myDeskFloorId={myClaimedDesk ? findDeskFloorId(layout, myClaimedDesk.deskId) : null}
+          onSelectFloor={(fid) => switchToFloor(fid, 'elevator')}
+          onSelectZone={(fid, zone) => {
+            if (fid !== activeFloor?.id) {
+              switchToFloor(fid, 'elevator');
+            } else {
+              setShowElevatorModal(false);
+            }
+            window.setTimeout(() => {
+              canvasHandleRef.current?.focusAt(zone.x * 32, zone.y * 32);
+            }, 80);
+          }}
+          onClose={() => setShowElevatorModal(false)}
+        />
+      )}
 
       <HudShell
         profile={profile}
