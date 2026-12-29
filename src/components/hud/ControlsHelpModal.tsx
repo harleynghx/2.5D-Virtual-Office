@@ -31,7 +31,7 @@ const GROUPS = [
   {
     title: 'Social, Emotes & Meme Soundboard',
     items: [
-      { keys: ['Enter'], desc: 'Open chat & history (speech bubble)' },
+      { keys: ['Enter'], desc: 'Open chat everywhere (T in Golf)' },
       { keys: ['Tab', '1-7'], desc: 'Emotes & Live Meme Soundboard' },
       { keys: ['/'], desc: 'Open Quick Actions / Command Palette' },
       { keys: ['T', 'C'], desc: 'Toggle Team / Chat drawer' },

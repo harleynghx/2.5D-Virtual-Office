@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { soundEngine } from '../audio/soundEngine';
+import { useHudStore } from '../store/hudStore';
 import {
   drawFirstPersonGolfHands,
 } from '../engine/golf1pHands';
@@ -995,6 +996,12 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
   const lastSwingPowerRef = useRef(0);
   const swingAtRef = useRef(0);
   const keysRef = useRef<Record<string, boolean>>({});
+  const quickChatOpen = useHudStore((s) => s.quickChatOpen);
+  useEffect(() => {
+    if (quickChatOpen) {
+      keysRef.current = {};
+    }
+  }, [quickChatOpen]);
   const postSinkDeadlineRef = useRef<number | null>(null);
   const intermissionRef = useRef(false);
   const matchDoneRef = useRef(false);
@@ -2053,6 +2060,15 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     // Input handlers
     const onKeyDown = (e: KeyboardEvent) => {
       if (matchDoneRef.current) return;
+      if (
+        useHudStore.getState().quickChatOpen ||
+        (e.target instanceof HTMLElement &&
+          (e.target.tagName === 'INPUT' ||
+            e.target.tagName === 'TEXTAREA' ||
+            e.target.isContentEditable))
+      ) {
+        return;
+      }
       const k = e.key.toLowerCase();
       keysRef.current[k] = true;
 
@@ -2115,6 +2131,15 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      if (
+        useHudStore.getState().quickChatOpen ||
+        (e.target instanceof HTMLElement &&
+          (e.target.tagName === 'INPUT' ||
+            e.target.tagName === 'TEXTAREA' ||
+            e.target.isContentEditable))
+      ) {
+        return;
+      }
       const k = e.key.toLowerCase();
       keysRef.current[k] = false;
       if (e.key === 'Tab') {

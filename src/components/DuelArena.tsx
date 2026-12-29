@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { soundEngine } from '../audio/soundEngine';
+import { useHudStore } from '../store/hudStore';
 import { getAvatarSpriteSet, type AvatarPose } from '../engine/avatarSprites';
 import {
   angleToDirection,
@@ -579,6 +580,15 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   const keysRef = useRef<Set<string>>(new Set());
   const pointerHeldRef = useRef<boolean>(false);
   const adsHeldRef = useRef<boolean>(false);
+  const quickChatOpen = useHudStore((s) => s.quickChatOpen);
+  useEffect(() => {
+    if (quickChatOpen) {
+      keysRef.current.clear();
+      pointerHeldRef.current = false;
+      adsHeldRef.current = false;
+      dragLookRef.current.active = false;
+    }
+  }, [quickChatOpen]);
   const dragLookRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
     active: false,
     lastX: 0,
@@ -1276,6 +1286,15 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        useHudStore.getState().quickChatOpen ||
+        (e.target instanceof HTMLElement &&
+          (e.target.tagName === 'INPUT' ||
+            e.target.tagName === 'TEXTAREA' ||
+            e.target.isContentEditable))
+      ) {
+        return;
+      }
       if (endedRef.current) {
         if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
           e.preventDefault();

@@ -12,9 +12,24 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.31.0';
+export const CURRENT_VERSION = 'v1.31.1';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.31.1',
+    date: '2026-12-29',
+    title: 'Global FPS Chat Everywhere',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Made the translucent FPS chat console accessible everywhere — Office, Zen Mode, modals, Map Studio, 3D Duel Arena, and 3D Golf Arena (press Enter everywhere, or T in Golf so swinging stays uninterrupted).',
+      },
+      {
+        tag: 'FIX',
+        text: 'Isolated keyboard and pointer-lock input while typing in chat so keys never trigger movement, swinging, or duel actions.',
+      },
+    ],
+  },
   {
     version: 'v1.31.0',
     date: '2026-12-29',

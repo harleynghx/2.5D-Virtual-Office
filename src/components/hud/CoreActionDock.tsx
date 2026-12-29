@@ -1,8 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { AnimatePresence, m } from 'motion/react';
 import { isAdminRole, type UserRole } from '../../types/backend';
-import type { ChatMessage } from '../../types/realtime';
 import { KrustyKashIcon } from '../KrustyKashIcon';
 import {
   IconAvatar,
@@ -12,7 +10,6 @@ import {
   IconEdit,
   IconGolf,
   IconRespawn,
-  IconSend,
   IconShield,
   IconSmile,
 } from '../PixelIcons';
@@ -20,12 +17,8 @@ import {
 interface CoreActionDockProps {
   quickChatOpen: boolean;
   onToggleQuickChat: () => void;
-  onCloseQuickChat: () => void;
-  onSendChat: (text: string) => void;
   onOpenChatHistory: () => void;
   unreadChat: number;
-  chatMessages: ChatMessage[];
-  localUserId: string;
   emoteWheelOpen: boolean;
   onToggleEmoteWheel: () => void;
   onOpenCommand: () => void;
@@ -42,21 +35,11 @@ interface CoreActionDockProps {
   onOpenKrustyKashConfig: () => void;
 }
 
-function formatChatTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
 export const CoreActionDock: React.FC<CoreActionDockProps> = ({
   quickChatOpen,
   onToggleQuickChat,
-  onCloseQuickChat,
-  onSendChat,
   onOpenChatHistory,
   unreadChat,
-  chatMessages,
-  localUserId,
   emoteWheelOpen,
   onToggleEmoteWheel,
   onOpenCommand,
@@ -72,152 +55,10 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
   onOpenRoleManager,
   onOpenKrustyKashConfig,
 }) => {
-  const [quickDraft, setQuickDraft] = useState('');
-  const quickInputRef = useRef<HTMLInputElement | null>(null);
-  const historyEndRef = useRef<HTMLDivElement | null>(null);
   const isAdmin = isAdminRole(userRole);
-
-  useEffect(() => {
-    if (quickChatOpen) {
-      const id = window.setTimeout(() => quickInputRef.current?.focus(), 20);
-      return () => window.clearTimeout(id);
-    }
-    return undefined;
-  }, [quickChatOpen]);
-
-  useEffect(() => {
-    if (!quickChatOpen) return;
-    historyEndRef.current?.scrollIntoView({ behavior: 'auto' });
-  }, [quickChatOpen, chatMessages.length]);
-
-  const submitQuickChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = quickDraft.trim();
-    if (!trimmed) {
-      onCloseQuickChat();
-      return;
-    }
-    onSendChat(trimmed);
-    setQuickDraft('');
-    onCloseQuickChat();
-  };
 
   return (
     <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2.5">
-      {/* Classic FPS-style Chat Console with Scrollable History ("Enter") */}
-      <AnimatePresence>
-        {quickChatOpen && (
-          <m.div
-            key="quick-chat"
-            initial={{ opacity: 0, y: 12, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.97 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-            className="w-[min(32rem,calc(100vw-2rem))] bg-[#060911]/45 backdrop-blur-sm border border-white/10 rounded-xl shadow-xl overflow-hidden flex flex-col"
-          >
-            {/* Header */}
-            <div className="px-3 py-1 border-b border-white/10 bg-white/[0.02] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <IconChat className="w-3.5 h-3.5 text-[var(--hud-accent)] shrink-0" />
-                <span className="font-pixel text-[9px] text-[var(--hud-accent)] tracking-wider drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
-                  ALL CHAT
-                </span>
-                <span className="font-mono text-[10px] text-slate-300/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
-                  {chatMessages.length}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCloseQuickChat();
-                    onOpenChatHistory();
-                  }}
-                  className="text-[9px] font-pixel px-2 py-1 rounded-md bg-white/[0.08] hover:bg-white/[0.16] text-slate-100 cursor-pointer shrink-0 transition"
-                  title="Open full chat drawer"
-                >
-                  LOG
-                </button>
-                <span className="hud-kbd text-[9px]">ESC</span>
-              </div>
-            </div>
-
-            {/* Scrollable History Feed */}
-            <div className="max-h-[210px] overflow-y-auto px-3 py-2 space-y-1 font-mono text-[12px] leading-snug">
-              {chatMessages.length === 0 ? (
-                <p className="text-slate-200/80 text-[11px] py-3 text-center drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                  No messages yet — say hi to the office!
-                </p>
-              ) : (
-                chatMessages.slice(-50).map((msg) => {
-                  const time = formatChatTime(msg.createdAt);
-                  const isMe = msg.userId === localUserId;
-                  return (
-                    <div
-                      key={msg.id}
-                      className="break-words drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
-                    >
-                      {time && (
-                        <span className="text-[10px] text-slate-300/75 mr-1.5 select-none">
-                          [{time}]
-                        </span>
-                      )}
-                      <span
-                        className="font-semibold"
-                        style={{ color: msg.authorColor || '#f5c84c' }}
-                      >
-                        {msg.authorName}
-                        {isMe ? ' (you)' : ''}
-                      </span>
-                      <span className="text-slate-300/80">: </span>
-                      <span className="text-white">{msg.text}</span>
-                    </div>
-                  );
-                })
-              )}
-              <div ref={historyEndRef} />
-            </div>
-
-            {/* FPS Input Row */}
-            <form
-              onSubmit={submitQuickChat}
-              className="border-t border-white/10 bg-black/25 px-2.5 py-2 flex items-center gap-2"
-            >
-              <span className="font-pixel text-[9px] text-[var(--hud-accent)] bg-[var(--hud-accent-soft)] border border-[var(--hud-border-strong)] px-1.5 py-1 rounded shrink-0">
-                [ALL]
-              </span>
-              <input
-                ref={quickInputRef}
-                type="text"
-                maxLength={400}
-                value={quickDraft}
-                onChange={(e) => setQuickDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onCloseQuickChat();
-                  }
-                }}
-                placeholder="Type message... (/dance, /coffee, /status)"
-                aria-label="Chat message"
-                className="flex-1 bg-transparent font-mono text-[12px] text-white placeholder-slate-200/70 focus:outline-none min-w-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
-              />
-              <button
-                type="submit"
-                aria-label="Send message"
-                className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer shrink-0 transition"
-                style={{
-                  backgroundColor: 'var(--hud-accent)',
-                  color: 'var(--hud-accent-ink)',
-                }}
-              >
-                <IconSend className="w-3.5 h-3.5" />
-              </button>
-            </form>
-          </m.div>
-        )}
-      </AnimatePresence>
 
       {/* Expanded primary floating dock — high-value controls surfaced directly outside */}
       <nav

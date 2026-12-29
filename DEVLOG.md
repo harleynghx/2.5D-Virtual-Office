@@ -13,6 +13,15 @@
 
 ## Pending (Not on `main` yet)
 
+### Global FPS chat accessible everywhere (v1.31.1)
+2026-12-29 17:58 · `main` · **Harley**
+
+- **Summary:**
+  - Extracted the translucent FPS chat overlay into a global component mounted above modals, Zen Mode, Map Studio, Duel Arena, and Golf Arena with a floating Chat toggle button in fullscreen modes.
+  - Mapped `Enter` to open chat everywhere (and `T` in Golf so `Enter` swinging keeps working), exiting pointer lock automatically when opening chat.
+  - Isolated Golf and Duel keyboard/mouse input while typing in chat so messages never trigger movement, shots, or attacks.
+- **Supabase SQL touched:** None
+
 ### Multi-floor HQ, FPS chat, perf boost & PR #8 merge (v1.31.0)
 2026-12-29 17:54 · `main` · **Harley & Aryan**
 

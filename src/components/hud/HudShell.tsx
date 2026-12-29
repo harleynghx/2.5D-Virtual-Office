@@ -9,13 +9,14 @@ import type { KrustyKashConfig } from '../../types/krustyKash';
 import type { FloorLevel, LightingMode, OfficeLayout } from '../../types/office';
 import type { ChatMessage, DuelInvitePayload, GolfRoomAnnouncePayload, PresenceState } from '../../types/realtime';
 import type { MemeSoundId } from '../../types/soundboard';
-import { IconEye } from '../PixelIcons';
+import { IconChat, IconEye } from '../PixelIcons';
 import { AmbientPill } from './AmbientPill';
 import { CommandPalette } from './CommandPalette';
 import { ControlsHelpModal } from './ControlsHelpModal';
 import { CoreActionDock } from './CoreActionDock';
 import { EmoteSoundboardHub } from './EmoteSoundboardHub';
 import { FloatingDrawer } from './FloatingDrawer';
+import { FpsChatOverlay } from './FpsChatOverlay';
 import { GlobalTimePill } from './GlobalTimePill';
 import { KrustyKashPill } from './KrustyKashPill';
 import { NotificationRail } from './NotificationRail';
@@ -176,7 +177,72 @@ export const HudShell: React.FC<HudShellProps> = ({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (activeDuelOpen || activeGolfOpen) return;
+      if (e.key === 'Escape') {
+        const st = useHudStore.getState();
+        if (st.quickChatOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setQuickChatOpen(false);
+          return;
+        }
+        if (st.emoteWheelOpen) {
+          setEmoteWheelOpen(false);
+          return;
+        }
+      }
+
+      if (isTypingTarget(e.target)) return;
+
+      const isInteractiveTarget = (target: EventTarget | null) => {
+        if (!(target instanceof HTMLElement)) return false;
+        const tag = target.tagName;
+        if (tag === 'BUTTON' || tag === 'A') return true;
+        return Boolean(
+          target.closest('button, a, [role="button"], [role="option"], [cmdk-input]')
+        );
+      };
+
+      if (activeGolfOpen) {
+        if (
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          e.key.toLowerCase() === 't' &&
+          !isInteractiveTarget(e.target)
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          try {
+            document.exitPointerLock?.();
+          } catch {
+            /* ignore */
+          }
+          setQuickChatOpen(true);
+          onClearUnreadChat();
+        }
+        return;
+      }
+
+      if (activeDuelOpen) {
+        if (
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          e.key === 'Enter' &&
+          !isInteractiveTarget(e.target)
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          try {
+            document.exitPointerLock?.();
+          } catch {
+            /* ignore */
+          }
+          setQuickChatOpen(true);
+          onClearUnreadChat();
+        }
+        return;
+      }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         if (adminEditMode) return;
@@ -185,34 +251,20 @@ export const HudShell: React.FC<HudShellProps> = ({
         return;
       }
 
-      if (e.key === 'Escape') {
-        const st = useHudStore.getState();
-        if (st.emoteWheelOpen) {
-          setEmoteWheelOpen(false);
-        } else if (st.quickChatOpen) {
-          setQuickChatOpen(false);
-        }
-        return;
-      }
-
-      if (adminEditMode) return;
-      if (isTypingTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (document.querySelector('[data-hud-modal="true"]')) return;
 
       if (e.key === 'Enter') {
-        const tgt = e.target;
-        const safeCanvasOrBody =
-          tgt === document.body ||
-          tgt === document.documentElement ||
-          (tgt instanceof HTMLElement && tgt.tagName === 'CANVAS');
-        if (safeCanvasOrBody) {
+        const st = useHudStore.getState();
+        if (!st.commandOpen && !isInteractiveTarget(e.target)) {
           e.preventDefault();
           setQuickChatOpen(true);
           onClearUnreadChat();
         }
         return;
       }
+
+      if (adminEditMode) return;
+      if (document.querySelector('[data-hud-modal="true"]')) return;
 
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -280,9 +332,66 @@ export const HudShell: React.FC<HudShellProps> = ({
   ]);
 
   if (adminEditMode || activeDuelOpen || activeGolfOpen) {
+    const chatShortcutLabel = activeGolfOpen ? 'T' : 'Enter';
+    const chatPillPos = adminEditMode
+      ? 'fixed bottom-4 left-1/2 -translate-x-1/2 z-[65]'
+      : 'fixed left-4 top-1/2 -translate-y-1/2 z-[65]';
     return (
       <LazyMotion features={domAnimation}>
         <MotionConfig reducedMotion="user">
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                document.exitPointerLock?.();
+              } catch {
+                /* ignore */
+              }
+              if (!quickChatOpen) onClearUnreadChat();
+              toggleQuickChat();
+            }}
+            aria-label={`Chat (${chatShortcutLabel})`}
+            aria-pressed={quickChatOpen}
+            className={`${chatPillPos} hud-glass hud-focus-ring h-9 px-3 rounded-xl flex items-center gap-1.5 text-[12px] font-semibold cursor-pointer transition ${
+              quickChatOpen
+                ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)]'
+                : 'text-white hover:border-[var(--hud-border-strong)]'
+            }`}
+          >
+            <IconChat className="w-4 h-4 shrink-0" />
+            <span>Chat</span>
+            <span
+              className={`font-mono text-[8px] leading-none px-1 py-0.5 rounded border ${
+                quickChatOpen
+                  ? 'bg-black/15 border-black/25 text-[var(--hud-accent-ink)]'
+                  : 'bg-white/[0.08] border-white/15 text-slate-300'
+              }`}
+              aria-hidden="true"
+            >
+              {chatShortcutLabel}
+            </span>
+            {unreadChat > 0 && !quickChatOpen && (
+              <span
+                className="font-pixel text-[9px] font-bold px-1.5 py-0.5 rounded-md leading-none"
+                style={{
+                  backgroundColor: 'var(--hud-accent)',
+                  color: 'var(--hud-accent-ink)',
+                }}
+              >
+                {unreadChat > 99 ? '99+' : unreadChat}
+              </span>
+            )}
+          </button>
+
+          <FpsChatOverlay
+            open={quickChatOpen}
+            chatMessages={chatMessages}
+            localUserId={profile.id}
+            showLogButton={false}
+            onSendChat={onSendChat}
+            onClose={() => setQuickChatOpen(false)}
+          />
+
           <Toaster
             position="bottom-center"
             offset={{ bottom: 20 }}
@@ -441,22 +550,18 @@ export const HudShell: React.FC<HudShellProps> = ({
                   onClose={() => setEmoteWheelOpen(false)}
                 />
 
-                {/* Bottom-Center: Expanded High-Value Core Dock + Classic FPS Chat Console */}
+                {/* Bottom-Center: Expanded High-Value Core Dock */}
                 <CoreActionDock
                   quickChatOpen={quickChatOpen}
                   onToggleQuickChat={() => {
                     if (!quickChatOpen) onClearUnreadChat();
                     toggleQuickChat();
                   }}
-                  onCloseQuickChat={() => setQuickChatOpen(false)}
-                  onSendChat={onSendChat}
                   onOpenChatHistory={() => {
                     openDrawer('chat');
                     onClearUnreadChat();
                   }}
                   unreadChat={unreadChat}
-                  chatMessages={chatMessages}
-                  localUserId={profile.id}
                   emoteWheelOpen={emoteWheelOpen}
                   onToggleEmoteWheel={toggleEmoteWheel}
                   onOpenCommand={() => setCommandOpen(true)}
@@ -512,6 +617,20 @@ export const HudShell: React.FC<HudShellProps> = ({
 
           {/* Controls & Shortcuts Modal (?) */}
           <ControlsHelpModal open={helpOpen} onOpenChange={setHelpOpen} />
+
+          {/* Global Translucent FPS Chat Overlay (accessible above modals & Zen Mode) */}
+          <FpsChatOverlay
+            open={quickChatOpen}
+            chatMessages={chatMessages}
+            localUserId={profile.id}
+            showLogButton={!zenMode}
+            onSendChat={onSendChat}
+            onClose={() => setQuickChatOpen(false)}
+            onOpenChatHistory={() => {
+              openDrawer('chat');
+              onClearUnreadChat();
+            }}
+          />
 
           {/* Queued Frosted Glass Toasts */}
           <Toaster
