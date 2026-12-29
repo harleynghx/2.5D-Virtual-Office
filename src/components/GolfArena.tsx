@@ -13,6 +13,7 @@ import {
 import {
   buildGolfCartMesh,
   CART_ENTER_DIST,
+  createGolfCartState,
   disposeGolfCartVisual,
   findSafeCartSpotNear,
   getCartExitWorldPos,
@@ -927,12 +928,17 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     lie: 'tee' as GolfSurface,
     chargePct: 0,
     predictedCarryYards: 215,
+    predictedTotalYards: 230,
+    landingSurface: 'fairway' as GolfSurface,
     inReach: true,
     crouching: false,
     inCart: false,
     cartSeat: null as 'driver' | 'passenger' | null,
     cartMph: 0,
     cartCam: 'third' as 'first' | 'third',
+    cartDrifting: false,
+    cartDriftTier: 0 as 0 | 1 | 2,
+    cartBoostActive: false,
     nearCartSeat: null as 'driver' | 'passenger' | null,
     distFromBallYards: 0,
     underfootSurface: 'tee' as GolfSurface,
@@ -1020,6 +1026,10 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
   const nearCartSeatRef = useRef<'driver' | 'passenger' | null>(null);
   const cartRebuildFnRef = useRef<((hole: GolfHoleDef) => void) | null>(null);
   const localCartAvatarRigRef = useRef<RemoteGolferRig | null>(null);
+  const lastDriftSparkRef = useRef(0);
+  const driftTierHudRef = useRef<0 | 1 | 2>(0);
+  const cartDriftingHudRef = useRef(false);
+  const cartBoostHudRef = useRef(false);
 
   const showBanner = (text: string, color = '#4ade80', durationMs = 2600) => {
     bannerTextRef.current = text;
@@ -1198,7 +1208,22 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
       return !driverId && !passengerId;
     });
     if (!freeCart) {
-      showBanner('ALL CARTS ARE IN USE', '#fbbf24', 1800);
+      if (cartsRef.current.length < 8 && sceneRef.current) {
+        const spot = findSafeCartSpotNear(hole, playerPosRef.current.x, playerPosRef.current.z, yawRef.current);
+        const id = `cart-${cartsRef.current.length}`;
+        const spawned = createGolfCartState(id, hole, spot.x, spot.z, yawRef.current);
+        cartsRef.current.push(spawned);
+        const accents = [0x10b981, 0x0284c7, 0xd97706, 0x7c3aed, 0xf43f5e, 0x06b6d4];
+        const visual = buildGolfCartMesh(accents[cartsRef.current.length % accents.length]);
+        syncGolfCartVisual(visual, spawned);
+        sceneRef.current.add(visual.group);
+        cartVisualsRef.current.set(id, visual);
+        soundEngine.playSfx('uiClick');
+        showBanner('SPAWNED NEW GO-KART! · PRESS G TO DRIVE', '#38bdf8', 2000);
+        broadcastNow(true);
+        return;
+      }
+      showBanner('ALL 8 GO-KARTS ARE IN USE', '#fbbf24', 1800);
       return;
     }
     const spot = findSafeCartSpotNear(hole, playerPosRef.current.x, playerPosRef.current.z, yawRef.current);
@@ -1610,7 +1635,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
 
     // Golf cart spawner & 3D meshes
     const cartVisualsMap = cartVisualsRef.current;
-    const CART_ACCENTS = [0x10b981, 0x0284c7, 0xd97706, 0x7c3aed];
+    const CART_ACCENTS = [0x10b981, 0x0284c7, 0xd97706, 0x7c3aed, 0xf43f5e, 0x06b6d4];
     const rebuildCartsForHole = (hole: GolfHoleDef) => {
       cartVisualsMap.forEach((v) => {
         scene.remove(v.group);
@@ -1707,17 +1732,59 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     scene.add(arcLine);
 
     const landingRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.55, 0.92, 32),
+      new THREE.RingGeometry(0.75, 1.25, 32),
       new THREE.MeshBasicMaterial({
         color: 0x4ade80,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
     landingRing.rotation.x = -Math.PI / 2;
     scene.add(landingRing);
+
+    const landingOuterRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.55, 1.95, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x4ade80,
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    landingOuterRing.rotation.x = -Math.PI / 2;
+    scene.add(landingOuterRing);
+
+    const landingBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.35, 7.5, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x4ade80,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    landingBeam.visible = false;
+    scene.add(landingBeam);
+
+    // 16 glowing animated 3D trajectory beads along the predicted shot arc
+    const beadCount = 16;
+    const arcBeads: THREE.Mesh[] = [];
+    const beadGeo = new THREE.SphereGeometry(0.18, 10, 10);
+    for (let bi = 0; bi < beadCount; bi++) {
+      const bMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const bead = new THREE.Mesh(beadGeo, bMat);
+      bead.visible = false;
+      scene.add(bead);
+      arcBeads.push(bead);
+    }
 
     // 3D Shot Flight Tracer Ribbon
     const tracerMaxPts = 260;
@@ -1886,10 +1953,18 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
 
       swingSeqRef.current += 1;
       lastSwingPowerRef.current = clampedPower;
-      launchGolfShot(b, hole, yawRef.current, clampedPower, activeClub);
+      const isPutter = GOLF_CLUBS[activeClub].kind === 'putter';
+      let shotYaw = yawRef.current;
+      let effectivePower = clampedPower;
+      if (!isPutter && clampedPower > 0.95) {
+        const excess = (clampedPower - 0.95) / 0.05;
+        shotYaw += (Math.random() - 0.5) * 2 * excess * 0.095;
+        effectivePower = Math.min(1.05, clampedPower * (1 + excess * 0.05));
+        showBanner('OVERPOWERED! SLIGHT SCATTER', '#fb923c', 1600);
+      }
+      launchGolfShot(b, hole, shotYaw, effectivePower, activeClub);
       swingAtRef.current = performance.now();
       playerMovingRef.current = false;
-      const isPutter = GOLF_CLUBS[activeClub].kind === 'putter';
       soundEngine.playSfx(isPutter ? 'golfPutt' : 'golfSwing');
 
       const turfColor =
@@ -2251,11 +2326,18 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
       // Update 3D Aim Arc & Landing Ring when on foot inside SWING_REACH
       let previewLanding: { x: number; z: number; surface: GolfSurface } | null = null;
       let predictedCarry = 0;
+      let predictedTotal = 0;
+      let predictedLandingSurface: GolfSurface = 'fairway';
       if (inReach && !matchDoneRef.current) {
+        // Teedle-style [ / ] fine-tune aim nudge (preserves Q/E club switching & C crouch)
+        if (keysRef.current['[']) yawRef.current += 0.85 * dt;
+        if (keysRef.current[']']) yawRef.current -= 0.85 * dt;
+
         aimYawRef.current = yawRef.current;
         const previewPower = chargingRef.current ? chargePowerRef.current : 0.78;
         const preview = computeTrajectoryPreview(b, hole, yawRef.current, previewPower, clubIdRef.current);
         predictedCarry = preview.carryYards;
+        predictedTotal = preview.totalYards;
         const count = Math.min(arcMaxPts, preview.points.length);
         const pAttr = arcGeo.attributes.position as THREE.BufferAttribute;
         for (let i = 0; i < count; i++) {
@@ -2266,16 +2348,46 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         pAttr.needsUpdate = true;
         arcLine.computeLineDistances();
         arcLine.visible = count >= 2;
-        arcMat.color.set(chargingRef.current ? 0xfde047 : GOLF_CLUBS[clubIdRef.current].color);
+        const arcColorHex = chargingRef.current
+          ? previewPower > 0.95
+            ? 0xef4444
+            : 0xfde047
+          : new THREE.Color(GOLF_CLUBS[clubIdRef.current].color).getHex();
+        arcMat.color.setHex(arcColorHex);
+
+        // Animate glowing beads marching smoothly forward along the shot path
+        for (let bi = 0; bi < arcBeads.length; bi++) {
+          const bead = arcBeads[bi];
+          if (count < 4) {
+            bead.visible = false;
+            continue;
+          }
+          const t = ((bi / arcBeads.length) + nowSec * 0.45) % 1;
+          const ptIdx = Math.min(count - 1, Math.floor(t * (count - 1)));
+          const pt = preview.points[ptIdx];
+          bead.position.set(pt.x, pt.y + 0.08, pt.z);
+          bead.scale.setScalar(0.7 + Math.sin(nowSec * 6 + bi) * 0.18);
+          (bead.material as THREE.MeshBasicMaterial).color.setHex(
+            chargingRef.current && previewPower > 0.95 ? 0xf87171 : 0xffffff
+          );
+          bead.visible = true;
+        }
 
         if (preview.landing) {
+          predictedLandingSurface = preview.landing.surface;
           previewLanding = {
             x: preview.landing.x,
             z: preview.landing.z,
             surface: preview.landing.surface,
           };
           landingRing.visible = true;
-          landingRing.position.set(preview.landing.x, preview.landing.y + 0.04, preview.landing.z);
+          landingOuterRing.visible = true;
+          landingBeam.visible = true;
+          landingRing.position.set(preview.landing.x, preview.landing.y + 0.05, preview.landing.z);
+          landingOuterRing.position.set(preview.landing.x, preview.landing.y + 0.04, preview.landing.z);
+          const outerPulse = 1 + Math.sin(nowSec * 5) * 0.16;
+          landingOuterRing.scale.setScalar(outerPulse);
+          landingBeam.position.set(preview.landing.x, preview.landing.y + 3.75, preview.landing.z);
           const ringColor =
             preview.landing.surface === 'water'
               ? 0xef4444
@@ -2285,12 +2397,19 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
               ? 0x4ade80
               : 0xa3e635;
           (landingRing.material as THREE.MeshBasicMaterial).color.setHex(ringColor);
+          (landingOuterRing.material as THREE.MeshBasicMaterial).color.setHex(ringColor);
+          (landingBeam.material as THREE.MeshBasicMaterial).color.setHex(ringColor);
         } else {
           landingRing.visible = false;
+          landingOuterRing.visible = false;
+          landingBeam.visible = false;
         }
       } else {
         arcLine.visible = false;
         landingRing.visible = false;
+        landingOuterRing.visible = false;
+        landingBeam.visible = false;
+        for (const bead of arcBeads) bead.visible = false;
       }
 
       // ── Step Carts (Local Driver Physics + Remote Cart Interpolation) ─────
@@ -2324,6 +2443,26 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
             yawRef.current += cart.yaw - prevYaw;
           }
           if (ce.hitTree) soundEngine.playSfx('golfBounce');
+          cartDriftingHudRef.current = Boolean(ce.drifting);
+          driftTierHudRef.current = ce.driftTier ?? 0;
+          cartBoostHudRef.current = cart.driftBoostTimer > 0;
+          if (ce.drifting && nowMs - lastDriftSparkRef.current > 70) {
+            lastDriftSparkRef.current = nowMs;
+            const bX = cart.x - Math.sin(cart.yaw) * 0.95;
+            const bZ = cart.z - Math.cos(cart.yaw) * 0.95;
+            const sparkCol =
+              ce.driftTier === 2 ? 0xfde047 : ce.driftTier === 1 ? 0x38bdf8 : 0xe2e8f0;
+            spawnBurst(bX, cart.y + 0.2, bZ, sparkCol, 4, 2.5);
+          }
+          if (ce.driftBoostTriggered) {
+            soundEngine.playSfx('golfBoost');
+            spawnBurst(cart.x, cart.y + 0.4, cart.z, ce.driftBoostTriggered === 2 ? 0xfde047 : 0x38bdf8, 12, 4.2);
+            showBanner(
+              ce.driftBoostTriggered === 2 ? 'SUPER DRIFT BOOST!' : 'MINI-TURBO!',
+              ce.driftBoostTriggered === 2 ? '#fde047' : '#38bdf8',
+              1200
+            );
+          }
           if (ce.onGreen && !warnedGreenCartRef.current) {
             warnedGreenCartRef.current = true;
             showBanner('CAREFUL ON THE GREEN!', '#fbbf24', 1800);
@@ -2743,12 +2882,17 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
           lie,
           chargePct: chargingRef.current ? chargePowerRef.current : 0,
           predictedCarryYards: predictedCarry,
+          predictedTotalYards: predictedTotal,
+          landingSurface: predictedLandingSurface,
           inReach,
           crouching: isCrouching,
           inCart: Boolean(activeCart),
           cartSeat: activeCart ? localCartSeatRef.current : null,
           cartMph: activeCart ? Math.round(Math.abs(activeCart.speed) * CART_MPH_FACTOR) : 0,
           cartCam: cartCamModeRef.current,
+          cartDrifting: Boolean(activeCart && cartDriftingHudRef.current),
+          cartDriftTier: activeCart ? driftTierHudRef.current : 0,
+          cartBoostActive: Boolean(activeCart && cartBoostHudRef.current),
           nearCartSeat: nearCartSeatRef.current,
           distFromBallYards,
           underfootSurface,
@@ -3051,50 +3195,98 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
       {hud.inCart ? (
         <div
           data-golf-ui="true"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-glass-strong rounded-xl border border-emerald-400/35 px-4 py-2.5 min-w-[260px] shadow-xl pointer-events-none"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-glass-strong rounded-xl border border-emerald-400/35 px-4 py-2.5 min-w-[290px] shadow-xl pointer-events-none"
         >
           <div className="flex items-center justify-between gap-4 text-[10px] font-pixel">
-            <span className="text-emerald-300">
-              {hud.cartSeat === 'driver' ? 'GOLF BUGGY' : 'SHOTGUN SEAT'}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-emerald-300">
+                {hud.cartSeat === 'driver' ? 'GO-KART' : 'SHOTGUN SEAT'}
+              </span>
+              {hud.cartBoostActive && (
+                <span className="rounded px-1.5 py-0.5 text-[8px] bg-amber-400/25 border border-amber-300/60 text-amber-200">
+                  TURBO!
+                </span>
+              )}
+              {hud.cartDrifting && (
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[8px] border ${
+                    hud.cartDriftTier === 2
+                      ? 'bg-amber-400/25 border-amber-300 text-amber-200'
+                      : hud.cartDriftTier === 1
+                      ? 'bg-sky-400/25 border-sky-300 text-sky-200'
+                      : 'bg-slate-400/20 border-slate-300/50 text-slate-200'
+                  }`}
+                >
+                  {hud.cartDriftTier === 2 ? 'SUPER DRIFT' : hud.cartDriftTier === 1 ? 'DRIFT T1' : 'DRIFT'}
+                </span>
+              )}
+            </div>
             <span className="font-mono text-sm font-black text-white">
               {hud.cartMph} <span className="text-[10px] text-slate-400">MPH</span>
             </span>
           </div>
           <div className="mt-1.5 h-2 rounded-md bg-slate-950/80 border border-white/15 overflow-hidden">
             <div
-              className="h-full bg-emerald-400 transition-[width] duration-75"
-              style={{ width: `${Math.min(100, Math.round((hud.cartMph / 28) * 100))}%` }}
+              className={`h-full transition-[width] duration-75 ${
+                hud.cartBoostActive
+                  ? 'bg-amber-300'
+                  : hud.cartDriftTier === 2
+                  ? 'bg-amber-400'
+                  : hud.cartDriftTier === 1
+                  ? 'bg-sky-400'
+                  : 'bg-emerald-400'
+              }`}
+              style={{ width: `${Math.min(100, Math.round((hud.cartMph / 32) * 100))}%` }}
             />
           </div>
           <div className="mt-1.5 text-center text-[9px] font-mono text-slate-300">
-            V: {hud.cartCam === 'third' ? '1P' : '3P'} Cam · F: Horn · Shift: Turbo · G: Exit
+            Space+A/D: Drift · V: {hud.cartCam === 'third' ? '1P' : '3P'} Cam · F: Horn · H: Spawn Kart · G: Exit
           </div>
         </div>
       ) : (
         <div
           data-golf-ui="true"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-glass-strong rounded-xl border border-white/15 px-4 py-2.5 min-w-[250px] shadow-xl pointer-events-none"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-glass-strong rounded-xl border border-white/15 px-4 py-2.5 min-w-[280px] shadow-xl pointer-events-none"
         >
-          <div className="flex items-center justify-between text-[10px] font-pixel mb-1.5">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-pixel mb-1.5">
             <span className="text-slate-300">
-              {hud.chargePct > 0 ? `POWER ${Math.round(hud.chargePct * 100)}%` : 'SWING POWER'}
+              {hud.chargePct > 0
+                ? hud.chargePct > 0.95
+                  ? `OVERPOWER ${Math.round(hud.chargePct * 100)}%`
+                  : `POWER ${Math.round(hud.chargePct * 100)}%`
+                : 'SWING POWER'}
             </span>
-            <span className="text-amber-300 font-mono">
-              {hud.inReach ? `~${hud.predictedCarryYards} yd` : `${hud.distFromBallYards} yd away`}
-            </span>
+            {hud.inReach ? (
+              <div className="flex items-center gap-1.5">
+                <span className="text-amber-300 font-mono">
+                  {hud.predictedCarryYards}c · {hud.predictedTotalYards}t yd
+                </span>
+                <span
+                  className="rounded px-1 py-0.5 text-[8px] font-bold border border-white/15 bg-black/40"
+                  style={{ color: surfaceLabel(hud.landingSurface).color }}
+                >
+                  {surfaceLabel(hud.landingSurface).text}
+                </span>
+              </div>
+            ) : (
+              <span className="text-amber-300 font-mono">{hud.distFromBallYards} yd away</span>
+            )}
           </div>
           <div className="relative h-3 rounded-md bg-slate-950/80 border border-white/15 overflow-hidden">
+            {/* Teedle-style 95-100% Red Overpower Scatter Zone */}
+            <div className="absolute right-0 top-0 bottom-0 w-[5%] bg-red-500/35 border-l border-red-400/60" />
             <div
               className="h-full transition-[width] duration-75"
               style={{
                 width: `${Math.round((hud.chargePct > 0 ? hud.chargePct : 0) * 100)}%`,
                 backgroundColor:
-                  hud.chargePct < 0.45
+                  hud.chargePct > 0.95
+                    ? '#ef4444'
+                    : hud.chargePct < 0.45
                     ? '#4ade80'
-                    : hud.chargePct < 0.78
+                    : hud.chargePct < 0.8
                     ? '#facc15'
-                    : '#ef4444',
+                    : '#fb923c',
               }}
             />
             {hud.inReach && (
@@ -3112,6 +3304,11 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
               />
             )}
           </div>
+          {hud.inReach && (
+            <div className="mt-1 text-center text-[9px] font-mono text-slate-400">
+              [ / ] Fine Aim · Hold LMB Swing · Stay &le;95% for pure accuracy
+            </div>
+          )}
         </div>
       )}
 

@@ -20,6 +20,12 @@ export interface GolfCartState {
   roll: number;
   wheelSpin: number;
   braking: boolean;
+  drifting: boolean;
+  driftDir: -1 | 0 | 1;
+  driftCharge: number;
+  driftBoostTimer: number;
+  driftBoostLevel: 0 | 1 | 2;
+  slipAngle: number;
   driverId: string | null;
   passengerId: string | null;
   // Smooth interpolation targets for remote-driven carts
@@ -51,6 +57,9 @@ export interface GolfCartStepEvents {
   hitTree?: boolean;
   hitWaterEdge?: boolean;
   onGreen?: boolean;
+  drifting?: boolean;
+  driftTier?: 0 | 1 | 2;
+  driftBoostTriggered?: 1 | 2;
 }
 
 function makeWheelMesh(tireMat: THREE.Material, rimMat: THREE.Material): THREE.Mesh {
@@ -405,8 +414,45 @@ export function findSafeCartSpotNear(
   };
 }
 
+export function createGolfCartState(
+  id: string,
+  hole: GolfHoleDef,
+  x: number,
+  z: number,
+  yaw: number
+): GolfCartState {
+  const y = getTerrainHeight(hole, x, z);
+  return {
+    id,
+    x,
+    y,
+    z,
+    yaw,
+    speed: 0,
+    steer: 0,
+    pitch: 0,
+    roll: 0,
+    wheelSpin: 0,
+    braking: false,
+    drifting: false,
+    driftDir: 0,
+    driftCharge: 0,
+    driftBoostTimer: 0,
+    driftBoostLevel: 0,
+    slipAngle: 0,
+    driverId: null,
+    passengerId: null,
+    targetX: x,
+    targetZ: z,
+    targetYaw: yaw,
+    targetSpeed: 0,
+    targetSteer: 0,
+    lastRemoteSyncMs: 0,
+  };
+}
+
 export function spawnHoleCarts(hole: GolfHoleDef, playerCount: number): GolfCartState[] {
-  const count = Math.max(1, Math.ceil(playerCount / 2));
+  const count = Math.max(4, Math.min(8, playerCount + 2));
   const rightX = -Math.cos(hole.initialYaw);
   const rightZ = Math.sin(hole.initialYaw);
   const fwdX = Math.sin(hole.initialYaw);
@@ -414,8 +460,10 @@ export function spawnHoleCarts(hole: GolfHoleDef, playerCount: number): GolfCart
 
   const carts: GolfCartState[] = [];
   for (let i = 0; i < count; i++) {
-    let cx = hole.tee.x + rightX * (5.6 + i * 3.1) - fwdX * 1.4;
-    let cz = hole.tee.z + rightZ * (5.6 + i * 3.1) - fwdZ * 1.4;
+    const row = Math.floor(i / 4);
+    const col = i % 4;
+    let cx = hole.tee.x + rightX * (5.6 + col * 3.2) - fwdX * (1.4 + row * 4.2);
+    let cz = hole.tee.z + rightZ * (5.6 + col * 3.2) - fwdZ * (1.4 + row * 4.2);
     cx = Math.max(hole.bounds.minX + 3.5, Math.min(hole.bounds.maxX - 3.5, cx));
     cz = Math.max(hole.bounds.minZ + 3.5, Math.min(hole.bounds.maxZ - 3.5, cz));
     if (!isSpotClear(hole, cx, cz, CART_RADIUS + 0.2)) {
@@ -423,28 +471,7 @@ export function spawnHoleCarts(hole: GolfHoleDef, playerCount: number): GolfCart
       cx = safe.x;
       cz = safe.z;
     }
-    const y = getTerrainHeight(hole, cx, cz);
-    carts.push({
-      id: `cart-${i}`,
-      x: cx,
-      y,
-      z: cz,
-      yaw: hole.initialYaw,
-      speed: 0,
-      steer: 0,
-      pitch: 0,
-      roll: 0,
-      wheelSpin: 0,
-      braking: false,
-      driverId: null,
-      passengerId: null,
-      targetX: cx,
-      targetZ: cz,
-      targetYaw: hole.initialYaw,
-      targetSpeed: 0,
-      targetSteer: 0,
-      lastRemoteSyncMs: 0,
-    });
+    carts.push(createGolfCartState(`cart-${i}`, hole, cx, cz, hole.initialYaw));
   }
   return carts;
 }
@@ -465,16 +492,59 @@ export function stepGolfCartPhysics(
   const surf = sampleSurface(hole, cart.x, cart.z).surface;
   if (surf === 'green') events.onGreen = true;
 
+  // Decay active mini-turbo boost timer
+  if (cart.driftBoostTimer > 0) {
+    cart.driftBoostTimer = Math.max(0, cart.driftBoostTimer - clampedDt);
+    if (cart.driftBoostTimer === 0) cart.driftBoostLevel = 0;
+  }
+
+  const boostMult =
+    cart.driftBoostLevel === 2 ? 1.18 : cart.driftBoostLevel === 1 ? 1.08 : 1.0;
+
+  // Arcade drift state machine (hold Space + steer at speed)
+  const wantDrift =
+    input.handbrake &&
+    cart.speed >= 7.5 &&
+    (cart.drifting || Math.abs(input.steerInput) > 0.1);
+
+  if (wantDrift) {
+    if (!cart.drifting) {
+      cart.drifting = true;
+      cart.driftDir = input.steerInput > 0 ? 1 : -1;
+      cart.driftCharge = 0;
+    }
+    cart.driftCharge = Math.min(1.6, cart.driftCharge + clampedDt);
+    events.drifting = true;
+    events.driftTier = cart.driftCharge >= 1.15 ? 2 : cart.driftCharge >= 0.55 ? 1 : 0;
+  } else if (cart.drifting) {
+    if (cart.driftCharge >= 0.55) {
+      const tier: 1 | 2 = cart.driftCharge >= 1.15 ? 2 : 1;
+      cart.driftBoostLevel = tier;
+      cart.driftBoostTimer = tier === 2 ? 1.35 : 0.8;
+      events.driftBoostTriggered = tier;
+    }
+    cart.drifting = false;
+    cart.driftDir = 0;
+    cart.driftCharge = 0;
+  }
+
   const surfMult =
     surf === 'sand' ? 0.55 : surf === 'rough' ? 0.8 : surf === 'green' ? 0.85 : 1.0;
-  const maxFwd = (input.boost ? CART_BOOST_SPEED : CART_MAX_SPEED) * surfMult;
+  const maxFwd = (input.boost ? CART_BOOST_SPEED : CART_MAX_SPEED) * surfMult * boostMult;
 
-  if (input.handbrake) {
+  if (cart.drifting) {
+    // Maintain snappy cornering speed during drift instead of slamming to a stop
+    const targetDriftSpd = Math.max(cart.speed, CART_MAX_SPEED * 0.85 * surfMult);
+    cart.speed += (targetDriftSpd - cart.speed) * Math.min(1, 2.2 * clampedDt);
+    if (input.throttle < -0.01) {
+      cart.speed = Math.max(0, cart.speed - 10 * clampedDt);
+    }
+  } else if (input.handbrake) {
     const decel = 26 * clampedDt;
     if (Math.abs(cart.speed) <= decel) cart.speed = 0;
     else cart.speed -= Math.sign(cart.speed) * decel;
-  } else if (input.throttle > 0.01) {
-    const accel = (input.boost ? 24 : 16.5) * surfMult;
+  } else if (input.throttle > 0.01 || cart.driftBoostTimer > 0) {
+    const accel = (input.boost || cart.driftBoostTimer > 0 ? 26 : 16.5) * surfMult * boostMult;
     cart.speed = Math.min(maxFwd, cart.speed + accel * clampedDt);
   } else if (input.throttle < -0.01) {
     if (cart.speed > 0.4) {
@@ -490,14 +560,20 @@ export function stepGolfCartPhysics(
 
   cart.braking =
     (input.throttle < -0.01 && cart.speed > 0.5) ||
-    input.handbrake ||
+    (input.handbrake && !cart.drifting) ||
     cart.speed < -0.3;
 
-  // Turn rate scales with velocity (extra drift bite on handbrake at speed)
+  // Turn rate scales with velocity; locked drift arc with counter-steer modulation
   const speedFrac = Math.min(1, Math.abs(cart.speed) / 3.2);
-  const driftMult = input.handbrake && Math.abs(cart.speed) > 6 ? 1.38 : 1;
   const turnDir = cart.speed >= 0 ? 1 : -1;
-  cart.yaw += cart.steer * 2.05 * speedFrac * driftMult * turnDir * clampedDt;
+  if (cart.drifting && cart.driftDir !== 0) {
+    cart.yaw += (cart.driftDir * 1.45 + cart.steer * 0.95) * speedFrac * clampedDt;
+  } else {
+    cart.yaw += cart.steer * 2.05 * speedFrac * turnDir * clampedDt;
+  }
+
+  const targetSlip = cart.drifting ? cart.driftDir * 0.28 : 0;
+  cart.slipAngle += (targetSlip - cart.slipAngle) * (1 - Math.exp(-9 * clampedDt));
 
   const fwdX = Math.sin(cart.yaw);
   const fwdZ = Math.cos(cart.yaw);
@@ -559,7 +635,7 @@ export function stepGolfCartPhysics(
 
 export function syncGolfCartVisual(visual: GolfCartVisual, cart: GolfCartState): void {
   visual.group.position.set(cart.x, cart.y, cart.z);
-  visual.group.rotation.set(cart.pitch, cart.yaw, cart.roll, 'YXZ');
+  visual.group.rotation.set(cart.pitch, cart.yaw + cart.slipAngle, cart.roll, 'YXZ');
   visual.frontLeftPivot.rotation.y = cart.steer * 0.46;
   visual.frontRightPivot.rotation.y = cart.steer * 0.46;
   for (const w of visual.wheels) {

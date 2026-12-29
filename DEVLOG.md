@@ -13,6 +13,16 @@
 
 ## Pending (Not on `main` yet)
 
+### Go-kart drift & mini-turbo, multi-karts, and Teedle-style golf aiming
+2026-12-29 14:58 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added arcade go-kart drifting (`Space` + `A`/`D` at speed) with rear tail-out slip angle, rear-wheel sparks (white → blue Tier 1 → gold Tier 2), and release mini-turbo boosts with sound and banner feedback.
+  - Increased multiplayer go-kart spawning to 4–8 color-coded karts per hole, and pressing `H` spawns a brand-new kart if all existing karts are in use.
+  - Upgraded Golf aiming to be unmistakable: 16 glowing animated 3D trajectory beads along the shot arc, double pulsing landing bullseye ring with vertical light beam color-coded by surface, and `[`/`]` fine-tune aim nudging.
+  - Added Teedle-inspired shot risk/reward: shots past 95% power enter a red overpower scatter zone (+5% distance, slight scatter) while ≤95% stays dead-accurate, with live `carry · total yd` and landing surface badge on the power bar.
+- **Supabase SQL touched:** None
+
 ### Separate-screen floors, companion pets restored, and Golf 3P buggy fixes
 2026-12-29 14:48 · `aryan-dev` · **Aryan**
 
