@@ -12,9 +12,36 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.30.0';
+export const CURRENT_VERSION = 'v1.31.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.31.0',
+    date: '2026-12-29',
+    title: 'Multi-Floor HQ, Gym & Arcade, FPS Chat & Performance Boost',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added multi-floor navigation (1F-4F vertical left-side floor bar, Elevator modal, [ / ] shortcuts, and 1F-4F editing in Map Studio) while preserving Main HQ stacked 2-floor atrium and stairs.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Added 6 interactive gym equipment props, Pixel Snake and Breath Pacer arcade mini-games, and companion pets that follow you around the office.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Upgraded Enter chat into a classic translucent FPS chat console with scrollable colored history and timestamps, added inline shortcut keycaps to HUD buttons, and mapped / to Quick Actions.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Major 2.5D and HUD performance optimizations (O(1) reference caches, off-screen viewport culling, hidden 1F culling, lighter glass blur, DPR cap) plus scrollbar-free bottom dock and go-kart drifting/Golf HUD polish.',
+      },
+      {
+        tag: 'FIX',
+        text: 'Fixed cross-floor ghost teammates, lift floor-teleport and wall alignment, Golf left-click swing/focus/particle cleanup, and empty left-column handling on lowerFloor.',
+      },
+    ],
+  },
   {
     version: 'v1.30.0',
     date: '2026-12-28',

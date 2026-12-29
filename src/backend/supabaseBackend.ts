@@ -98,6 +98,7 @@ interface CompactPresenceWire {
     d: Direction;
     ch: string | null;
     fl?: 0 | 1;
+    fid?: string;
   };
   t: number;
 }
@@ -124,6 +125,7 @@ function encodePresenceWire(state: PresenceState): CompactPresenceWire {
       d: state.dir,
       ch: state.sittingChairId,
       fl: state.floor === 0 ? 0 : 1,
+      ...(state.floorId ? { fid: state.floorId } : {}),
     },
     t: state.lastSeen,
   };
@@ -155,6 +157,7 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
       y: typeof p.y === 'number' ? p.y : 0,
       dir: (p.d as Direction) ?? 'down',
       floor: p.fl === 0 ? 0 : 1,
+      floorId: typeof p.fid === 'string' ? p.fid : undefined,
       sittingChairId: typeof p.ch === 'string' ? p.ch : null,
       lastSeen: typeof obj.t === 'number' ? obj.t : Date.now(),
     };
@@ -179,6 +182,7 @@ function decodePresenceWire(raw: unknown): PresenceState | null {
       x: typeof obj.x === 'number' ? obj.x : 0,
       y: typeof obj.y === 'number' ? obj.y : 0,
       dir: (obj.dir as Direction) ?? 'down',
+      floorId: typeof obj.floorId === 'string' ? obj.floorId : undefined,
       sittingChairId: typeof obj.sittingChairId === 'string' ? obj.sittingChairId : null,
       lastSeen: typeof obj.lastSeen === 'number' ? obj.lastSeen : Date.now(),
     };
@@ -596,10 +600,12 @@ export class SupabaseBackend implements OfficeBackend {
       ...(patch ?? {}),
       lastSeen: Date.now(),
     };
+    const floorChanged =
+      patch?.floorId !== undefined && patch.floorId !== base.floorId;
     const wasMissing = !this.activePeers.has(userId);
     this.lastKnownPeers.set(userId, updated);
     this.activePeers.set(userId, updated);
-    if (wasMissing) {
+    if (wasMissing || floorChanged) {
       this.emitActivePeers();
     }
   }
@@ -850,7 +856,10 @@ export class SupabaseBackend implements OfficeBackend {
       })
       .on('broadcast', { event: 'walk_target' }, ({ payload }) => {
         const wt = payload as WalkTargetPayload;
-        this.touchPeerFromBroadcast(wt.userId);
+        this.touchPeerFromBroadcast(
+          wt.userId,
+          wt.floorId ? { floorId: wt.floorId } : undefined
+        );
         this.handlers.onWalkTarget?.(wt);
       })
       .on('broadcast', { event: 'vel_update' }, ({ payload }) => {
@@ -861,6 +870,7 @@ export class SupabaseBackend implements OfficeBackend {
             y: vel.y,
             dir: vel.dir,
             floor: vel.floor,
+            floorId: vel.floorId,
             sittingChairId: vel.sittingChairId,
           });
         }

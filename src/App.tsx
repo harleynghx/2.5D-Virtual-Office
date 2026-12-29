@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast as sonnerToast } from 'sonner';
 import { soundEngine } from './audio/soundEngine';
 import { createBackend, isSupabaseConfigured } from './backend/createBackend';
+import { ArcadeGameModal, type ArcadeMode } from './components/ArcadeGameModal';
 import { AuthScreen } from './components/AuthScreen';
 import { AvatarEditorModal } from './components/AvatarEditorModal';
 import { ChangelogModal } from './components/ChangelogModal';
 import { DartboardModal } from './components/DartboardModal';
 import { DeskEditorModal } from './components/DeskEditorModal';
+import { ElevatorModal, FloorSwitcher } from './components/FloorSwitcher';
 import type { DuelArenaHandle, DuelParticipant } from './components/DuelArena';
 const DuelArena = React.lazy(() =>
   import('./components/DuelArena').then((m) => ({ default: m.DuelArena }))
@@ -27,6 +29,7 @@ import { PingPongModal } from './components/PingPongModal';
 import { RoleManagerModal } from './components/RoleManagerModal';
 import { SignboardEditorModal } from './components/SignboardEditorModal';
 import { WhiteboardModal } from './components/WhiteboardModal';
+import { recordGymActivity, type GymActivityKey } from './data/dailyRituals';
 import { cloneLayout, createDefaultOfficeLayout } from './data/defaultOffice';
 import { CURRENT_VERSION } from './data/changelog';
 import { useHudStore } from './store/hudStore';
@@ -37,6 +40,13 @@ import {
 } from './engine/camera';
 import { getGlobalOfficeTime } from './engine/globalTime';
 import { ensureLowerFloor } from './engine/lowerFloor';
+import {
+  DEFAULT_FLOOR_ID,
+  findDeskFloorId,
+  findFloorArrivalSpot,
+  getFloorAsLayout,
+  getLayoutFloors,
+} from './engine/floorUtils';
 import {
   loadSavedLocalSpot,
   saveLocalSpot,
@@ -101,6 +111,8 @@ export const App: React.FC = () => {
     ensureLowerFloor(createDefaultOfficeLayout())
   );
   const [peers, setPeers] = useState<Record<string, PresenceState>>({});
+  const peersRef = useRef<Record<string, PresenceState>>({});
+  peersRef.current = peers;
   const [deskAssignments, setDeskAssignments] = useState<DeskAssignment[]>([]);
   const [deskCustomizations, setDeskCustomizations] = useState<
     Record<string, DeskCustomization>
@@ -172,6 +184,20 @@ export const App: React.FC = () => {
 
   // Full-screen Map Editor Studio state
   const [adminEditMode, setAdminEditMode] = useState(false);
+
+  // Separate-screen multi-floor state
+  const [showElevatorModal, setShowElevatorModal] = useState(false);
+  const [arcadeModalMode, setArcadeModalMode] = useState<ArcadeMode | null>(null);
+  const [activeFloorId, setActiveFloorId] = useState<string>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('floor');
+      return q && q.trim() ? q.trim() : DEFAULT_FLOOR_ID;
+    } catch {
+      return DEFAULT_FLOOR_ID;
+    }
+  });
+  const activeFloorIdRef = useRef(activeFloorId);
+  activeFloorIdRef.current = activeFloorId;
 
   // Duel challenge & arena state
   const [challengeTarget, setChallengeTarget] = useState<PresenceState | null>(null);
@@ -356,6 +382,7 @@ export const App: React.FC = () => {
       y: savedSpot?.y ?? spawnPos.y,
       dir: savedSpot?.dir ?? 'down',
       floor: savedSpot?.floor ?? 1,
+      floorId: activeFloorIdRef.current,
       sittingChairId: savedSpot?.sittingChairId ?? null,
       activeEmote: null,
       hp: 100,
@@ -374,7 +401,21 @@ export const App: React.FC = () => {
           if (!cancelled) setPeers(nextPeers);
         },
         onWalkTarget: (payload) => {
-          canvasHandleRef.current?.applyRemoteWalk(payload);
+          const prevPeer = peersRef.current[payload.userId];
+          if (payload.floorId && prevPeer && prevPeer.floorId !== payload.floorId) {
+            setPeers((prev) => {
+              const cur = prev[payload.userId];
+              if (!cur || cur.floorId === payload.floorId) return prev;
+              return {
+                ...prev,
+                [payload.userId]: { ...cur, floorId: payload.floorId },
+              };
+            });
+          }
+          const peerFloorId = payload.floorId ?? prevPeer?.floorId ?? DEFAULT_FLOOR_ID;
+          if (peerFloorId === activeFloorIdRef.current) {
+            canvasHandleRef.current?.applyRemoteWalk(payload);
+          }
         },
         onVelocityUpdate: (payload) => {
           if (payload.duelId) {
@@ -383,10 +424,35 @@ export const App: React.FC = () => {
             }
             return;
           }
-          canvasHandleRef.current?.applyRemoteVel(payload);
+          const prevPeer = peersRef.current[payload.userId];
+          if (payload.floorId && prevPeer && prevPeer.floorId !== payload.floorId) {
+            setPeers((prev) => {
+              const cur = prev[payload.userId];
+              if (!cur || cur.floorId === payload.floorId) return prev;
+              return {
+                ...prev,
+                [payload.userId]: {
+                  ...cur,
+                  x: payload.x,
+                  y: payload.y,
+                  dir: payload.dir,
+                  floor: payload.floor ?? cur.floor,
+                  floorId: payload.floorId,
+                  sittingChairId: payload.sittingChairId,
+                },
+              };
+            });
+          }
+          const peerFloorId = payload.floorId ?? prevPeer?.floorId ?? DEFAULT_FLOOR_ID;
+          if (peerFloorId === activeFloorIdRef.current) {
+            canvasHandleRef.current?.applyRemoteVel(payload);
+          }
         },
         onEmote: (payload) => {
-          canvasHandleRef.current?.applyRemoteEmote(payload);
+          const peerFloorId = peersRef.current[payload.userId]?.floorId ?? DEFAULT_FLOOR_ID;
+          if (peerFloorId === activeFloorIdRef.current) {
+            canvasHandleRef.current?.applyRemoteEmote(payload);
+          }
         },
         onSoundboard: (payload) => {
           if (payload.userId === activeProfile.id) return;
@@ -403,7 +469,10 @@ export const App: React.FC = () => {
             }
             return;
           }
-          canvasHandleRef.current?.applyRemoteAttack(payload);
+          const peerFloorId = peersRef.current[payload.attackerId]?.floorId ?? DEFAULT_FLOOR_ID;
+          if (peerFloorId === activeFloorIdRef.current) {
+            canvasHandleRef.current?.applyRemoteAttack(payload);
+          }
         },
         onDamage: (payload) => {
           if (activeDuelRef.current && payload.duelId === activeDuelRef.current.duelId) {
@@ -647,6 +716,9 @@ export const App: React.FC = () => {
           backend.broadcastGolfRoomAnnounce(updated);
         },
         onGolfStart: (payload) => {
+          if (activeGolfMatchRef.current?.roomId === payload.roomId) {
+            return;
+          }
           if (
             joinedGolfRoomIdRef.current === payload.roomId ||
             payload.players.some((p) => p.userId === activeProfile.id)
@@ -871,10 +943,224 @@ export const App: React.FC = () => {
     [backend, giveHeldItem, handleTriggerEmote, profile, showToast, updateLocalPresence]
   );
 
+  const floors = useMemo(() => getLayoutFloors(layout), [layout]);
+
+  const activeFloor = useMemo(() => {
+    return floors.find((f) => f.id === activeFloorId) ?? floors[0];
+  }, [floors, activeFloorId]);
+
+  const activeFloorView = useMemo(
+    () => getFloorAsLayout(layout, activeFloor?.id ?? DEFAULT_FLOOR_ID),
+    [layout, activeFloor]
+  );
+
+  const floorCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const f of floors) counts[f.id] = 0;
+    const seen = new Set<string>();
+    for (const p of Object.values(peers)) {
+      seen.add(p.userId);
+      const fid = p.floorId ?? DEFAULT_FLOOR_ID;
+      counts[fid] = (counts[fid] ?? 0) + 1;
+    }
+    if (localPresence && !seen.has(localPresence.userId)) {
+      const fid = localPresence.floorId ?? activeFloor?.id ?? DEFAULT_FLOOR_ID;
+      counts[fid] = (counts[fid] ?? 0) + 1;
+    }
+    return counts;
+  }, [floors, peers, localPresence, activeFloor]);
+
+  const peersOnActiveFloor = useMemo(() => {
+    const targetFid = activeFloor?.id ?? DEFAULT_FLOOR_ID;
+    const out: Record<string, PresenceState> = {};
+    for (const [uid, p] of Object.entries(peers)) {
+      if ((p.floorId ?? DEFAULT_FLOOR_ID) === targetFid) {
+        out[uid] = p;
+      }
+    }
+    return out;
+  }, [peers, activeFloor]);
+
+  const switchToFloor = useCallback(
+    (targetFloorId: string, preferPortal?: 'elevator' | 'stairs_down' | 'stairs_up') => {
+      const target = floors.find((f) => f.id === targetFloorId);
+      if (!target) return;
+      setActiveFloorId(target.id);
+      activeFloorIdRef.current = target.id;
+      setShowElevatorModal(false);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('floor', target.id);
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // ignore URL update failures
+      }
+      const spot = findFloorArrivalSpot(target, preferPortal);
+      soundEngine.playSfx('stand');
+      updateLocalPresence({
+        floorId: target.id,
+        floor: 1,
+        x: spot.x,
+        y: spot.y,
+        sittingChairId: null,
+      });
+      window.setTimeout(() => {
+        canvasHandleRef.current?.focusAt(spot.x, spot.y);
+      }, 40);
+      showToast(`Moved to ${target.shortLabel} — ${target.name}`);
+    },
+    [floors, showToast, updateLocalPresence]
+  );
+
+  // Keyboard shortcuts [ / ] to switch floors
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== '[' && e.key !== ']') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        !profile ||
+        activeDuel ||
+        activeGolfMatch ||
+        adminEditMode ||
+        showWhiteboard ||
+        showPingPong ||
+        showDartboard ||
+        showGolfLobby ||
+        showElevatorModal ||
+        arcadeModalMode ||
+        signboardModalId ||
+        showKrustyKashConfig ||
+        floors.length <= 1
+      ) {
+        return;
+      }
+      const curIdx = floors.findIndex((f) => f.id === activeFloor?.id);
+      if (curIdx < 0) return;
+      const nextIdx = e.key === ']' ? curIdx + 1 : curIdx - 1;
+      const nextFloor = floors[nextIdx];
+      if (!nextFloor) return;
+      e.preventDefault();
+      switchToFloor(nextFloor.id, 'elevator');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeDuel,
+    activeFloor?.id,
+    activeGolfMatch,
+    adminEditMode,
+    arcadeModalMode,
+    floors,
+    profile,
+    showDartboard,
+    showElevatorModal,
+    showGolfLobby,
+    showKrustyKashConfig,
+    showPingPong,
+    showWhiteboard,
+    signboardModalId,
+    switchToFloor,
+  ]);
+
   const handleInteractFurniture = useCallback(
     (item: FurnitureItem) => {
       if (!profile) return;
       switch (item.type) {
+        case 'elevator': {
+          soundEngine.playSfx('uiClick');
+          setShowElevatorModal(true);
+          break;
+        }
+        case 'stairs_up': {
+          const curIdx = floors.findIndex((f) => f.id === activeFloor?.id);
+          const nextFloor = curIdx >= 0 ? floors[curIdx + 1] : undefined;
+          if (nextFloor) {
+            switchToFloor(nextFloor.id, 'stairs_down');
+          } else {
+            showToast('You are already on the top floor!');
+          }
+          break;
+        }
+        case 'stairs_down': {
+          const curIdx = floors.findIndex((f) => f.id === activeFloor?.id);
+          const prevFloor = curIdx > 0 ? floors[curIdx - 1] : undefined;
+          if (prevFloor) {
+            switchToFloor(prevFloor.id, 'stairs_up');
+          } else {
+            showToast('You are already on the ground floor!');
+          }
+          break;
+        }
+        case 'arcade_cabinet': {
+          soundEngine.playSfx('arcadeBlip');
+          setArcadeModalMode('snake');
+          break;
+        }
+        case 'treadmill': {
+          soundEngine.playSfx('uiClick');
+          handleTriggerEmote('sweat');
+          const next = recordGymActivity('treadmill' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('treadmill', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Running on treadmill' });
+          showToast(`Cardio time! Hit the treadmill. (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'bench_press': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('focus');
+          const next = recordGymActivity('bench_press' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('bench_press', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Bench pressing' });
+          showToast(`Crushing a bench press set! (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'dumbbell_rack': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('focus');
+          const next = recordGymActivity('dumbbell_rack' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('dumbbell_rack', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Lifting dumbbells' });
+          showToast(`Grabbed a pair of dumbbells! (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'pullup_rig': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('sweat');
+          const next = recordGymActivity('pullup_rig' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('pullup_rig', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Doing pull-ups' });
+          showToast(`Clean pull-ups! Feel the burn. (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'punching_bag': {
+          soundEngine.playSfx('gymThud');
+          handleTriggerEmote('party');
+          const next = recordGymActivity('punching_bag' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('punching_bag', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Hitting heavy bag' });
+          showToast(`Pow! Nice combo on the heavy bag! (#${next.gym.totalReps} workout today)`);
+          break;
+        }
+        case 'yoga_mat': {
+          soundEngine.playSfx('gymBell');
+          handleTriggerEmote('heart');
+          const next = recordGymActivity('yoga_mat' as GymActivityKey);
+          canvasHandleRef.current?.showWorkoutProgress('yoga_mat', next.gym.totalReps);
+          updateLocalPresence({ status: 'break', customStatus: 'Yoga & breathwork' });
+          showToast(`Deep breath & stretch on the rooftop. (#${next.gym.totalReps} workout today)`);
+          setArcadeModalMode('breath');
+          break;
+        }
         case 'chair': {
           const seatKind = item.meta?.seatKind;
           const nextStatus: UserStatus =
@@ -957,7 +1243,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [giveHeldItem, profile, showToast, updateLocalPresence]
+    [activeFloor?.id, floors, giveHeldItem, handleTriggerEmote, profile, showToast, switchToFloor, updateLocalPresence]
   );
 
   const clampLocalPlayerToLayout = useCallback(
@@ -1121,10 +1407,10 @@ export const App: React.FC = () => {
     >
       <div className="absolute inset-0">
         <OfficeCanvas
-          layout={layout}
+          layout={activeFloorView}
           localUserId={profile.id}
           localPresence={localPresence}
-          peers={peers}
+          peers={peersOnActiveFloor}
           deskAssignments={deskAssignments}
           deskCustomizations={deskCustomizations}
           floorLampStates={floorLampStates}
@@ -1138,8 +1424,18 @@ export const App: React.FC = () => {
             setZoomIndex(nextIdx);
           }}
           onViewModeChange={(nextMode) => setViewMode(nextMode)}
-          onBroadcastWalk={(payload) => backend.broadcastWalkTarget(payload)}
-          onBroadcastVel={(payload) => backend.broadcastVelocity(payload)}
+          onBroadcastWalk={(payload) =>
+            backend.broadcastWalkTarget({
+              ...payload,
+              floorId: payload.floorId ?? activeFloorIdRef.current,
+            })
+          }
+          onBroadcastVel={(payload) =>
+            backend.broadcastVelocity({
+              ...payload,
+              floorId: payload.floorId ?? activeFloorIdRef.current,
+            })
+          }
           onBroadcastAttack={(payload) => backend.broadcastAttack(payload)}
           onSyncLocalState={(patch) => updateLocalPresence(patch)}
           onInteractFurniture={handleInteractFurniture}
@@ -1167,6 +1463,8 @@ export const App: React.FC = () => {
               showPingPong ||
               showDartboard ||
               showGolfLobby ||
+              showElevatorModal ||
+              arcadeModalMode ||
               signboardModalId ||
               showKrustyKashConfig
           )}
@@ -1179,6 +1477,62 @@ export const App: React.FC = () => {
           handleRef={canvasHandleRef}
         />
       </div>
+
+      {!activeDuel && !activeGolfMatch && !adminEditMode && (
+        <FloorSwitcher
+          floors={floors}
+          activeFloorId={activeFloor?.id ?? DEFAULT_FLOOR_ID}
+          floorCounts={floorCounts}
+          myDeskFloorId={myClaimedDesk ? findDeskFloorId(layout, myClaimedDesk.deskId) : null}
+          onSelectFloor={(fid) => {
+            const target = floors.find((f) => f.id === fid);
+            if (!target || fid === activeFloor?.id) return;
+            switchToFloor(fid, 'elevator');
+          }}
+          onCopyFloorLink={(fid) => {
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.set('floor', fid);
+              navigator.clipboard?.writeText(url.toString()).catch(() => {});
+              showToast('Floor link copied!');
+            } catch {
+              showToast('Could not copy link');
+            }
+          }}
+        />
+      )}
+
+      {showElevatorModal && !activeDuel && !activeGolfMatch && (
+        <ElevatorModal
+          floors={floors}
+          activeFloorId={activeFloor?.id ?? DEFAULT_FLOOR_ID}
+          floorCounts={floorCounts}
+          myDeskFloorId={myClaimedDesk ? findDeskFloorId(layout, myClaimedDesk.deskId) : null}
+          onSelectFloor={(fid) => switchToFloor(fid, 'elevator')}
+          onSelectZone={(fid, zone) => {
+            if (fid !== activeFloor?.id) {
+              switchToFloor(fid, 'elevator');
+            } else {
+              setShowElevatorModal(false);
+            }
+            window.setTimeout(() => {
+              canvasHandleRef.current?.focusAt(zone.x * 32, zone.y * 32);
+            }, 80);
+          }}
+          onClose={() => setShowElevatorModal(false)}
+        />
+      )}
+
+      {arcadeModalMode && !activeDuel && !activeGolfMatch && (
+        <ArcadeGameModal
+          initialMode={arcadeModalMode}
+          onOpenPracticeArena={() => {
+            setArcadeModalMode(null);
+            showToast('Challenge a teammate in the office to enter the Duel Arena!');
+          }}
+          onClose={() => setArcadeModalMode(null)}
+        />
+      )}
 
       <HudShell
         profile={profile}
@@ -1217,7 +1571,15 @@ export const App: React.FC = () => {
           }
         }}
         onFocusPlayer={(p) => {
-          canvasHandleRef.current?.focusAt(p.x, p.y);
+          const targetFid = p.floorId ?? DEFAULT_FLOOR_ID;
+          if (targetFid !== activeFloorIdRef.current) {
+            switchToFloor(targetFid, 'elevator');
+            window.setTimeout(() => {
+              canvasHandleRef.current?.focusAt(p.x, p.y);
+            }, 90);
+          } else {
+            canvasHandleRef.current?.focusAt(p.x, p.y);
+          }
         }}
         onFocusSpot={(wx, wy) => {
           canvasHandleRef.current?.focusAt(wx, wy);
@@ -1367,6 +1729,7 @@ export const App: React.FC = () => {
       {adminEditMode && isAdminRole(profile.role) && (
         <MapEditorStudio
           initialLayout={layout}
+          initialFloorId={activeFloor?.id ?? DEFAULT_FLOOR_ID}
           deskAssignments={deskAssignments}
           deskCustomizations={deskCustomizations}
           floorLampStates={floorLampStates}
@@ -1375,14 +1738,14 @@ export const App: React.FC = () => {
           onSave={async (nextLayout) => {
             await backend.saveLayout(nextLayout);
             setLayout(nextLayout);
-            clampLocalPlayerToLayout(nextLayout);
+            clampLocalPlayerToLayout(getFloorAsLayout(nextLayout, activeFloorIdRef.current));
             setAdminEditMode(false);
             showToast('Map published for all teammates!');
           }}
           onResetDefault={async (def) => {
             await backend.resetLayout(def);
             setLayout(def);
-            clampLocalPlayerToLayout(def);
+            clampLocalPlayerToLayout(getFloorAsLayout(def, activeFloorIdRef.current));
             showToast('Reset office to default layout');
           }}
           onCancel={() => setAdminEditMode(false)}
@@ -1791,13 +2154,13 @@ export const App: React.FC = () => {
             }}
             onPlayAgain={() => {
               const prev = activeGolfMatch;
-              setActiveGolfMatch(null);
               if (prev.isSolo) {
                 setActiveGolfMatch({
                   ...prev,
                   roomId: `golf-solo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 });
               } else {
+                setActiveGolfMatch(null);
                 setShowGolfLobby(true);
               }
             }}

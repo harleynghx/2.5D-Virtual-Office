@@ -1,16 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { getAvatarPreviewUrl, getAvatarSpriteSet } from '../engine/avatarSprites';
+import { getCompanionPetPreviewUrl } from '../engine/companionPetSprites';
 import {
   AVATAR_SKIN_META,
+  COMPANION_PET_META,
   HAIR_COLORS,
   NAMEPLATE_COLORS,
   OUTFIT_COLORS,
   PANTS_COLORS,
+  PET_TINT_SWATCHES,
   SKIN_PALETTE,
   type Accessory,
   type AvatarConfig,
   type AvatarSkin,
+  type CompanionPetSpecies,
   type Direction,
   type HairStyle,
   type OutfitStyle,
@@ -43,6 +47,16 @@ const OUTFIT_STYLES: { id: OutfitStyle; label: string }[] = [
   { id: 'tshirt', label: 'T-Shirt' },
   { id: 'blazer', label: 'Blazer' },
   { id: 'overalls', label: 'Overalls' },
+];
+
+const COMPANION_PET_SPECIES: CompanionPetSpecies[] = [
+  'none',
+  'volt_mouse',
+  'ember_lizard',
+  'aqua_turtle',
+  'sprout_frog',
+  'fluff_fox',
+  'ghost_imp',
 ];
 
 const ACCESSORIES: { id: Accessory; label: string }[] = [
@@ -447,6 +461,138 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Companion Pet Picker */}
+            <div className="pt-4 border-t border-white/10 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="block text-[10px] font-pixel text-emerald-300">
+                  COMPANION PET
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  Follows you around every floor
+                </span>
+              </div>
+              <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                {COMPANION_PET_SPECIES.map((sid) => {
+                  const currentSpecies = avatar.pet?.species ?? 'none';
+                  const active = currentSpecies === sid;
+                  const meta = COMPANION_PET_META[sid];
+                  const previewSrc =
+                    sid !== 'none'
+                      ? getCompanionPetPreviewUrl(sid, 'down', 'idle', active ? avatar.pet?.tint : undefined)
+                      : null;
+                  return (
+                    <button
+                      key={sid}
+                      type="button"
+                      onClick={() =>
+                        setAvatar((prev) => ({
+                          ...prev,
+                          pet:
+                            sid === 'none'
+                              ? { species: 'none' }
+                              : {
+                                  species: sid,
+                                  ...(prev.pet?.name ? { name: prev.pet.name } : {}),
+                                  ...(prev.pet?.tint ? { tint: prev.pet.tint } : {}),
+                                },
+                        }))
+                      }
+                      className={`rounded-lg p-1.5 border text-center cursor-pointer transition flex flex-col items-center justify-center gap-0.5 ${
+                        active
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                          : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.09]'
+                      }`}
+                    >
+                      {previewSrc ? (
+                        <img
+                          src={previewSrc}
+                          alt={meta.label}
+                          className="w-8 h-8 object-contain"
+                          style={{ imageRendering: 'pixelated' }}
+                        />
+                      ) : (
+                        <span className="w-8 h-8 flex items-center justify-center text-slate-500 text-xs">
+                          ✕
+                        </span>
+                      )}
+                      <span className="text-[9px] font-pixel leading-tight truncate max-w-full">
+                        {meta.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {(avatar.pet?.species ?? 'none') !== 'none' && (
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <input
+                    type="text"
+                    maxLength={16}
+                    value={avatar.pet?.name ?? ''}
+                    onChange={(e) =>
+                      setAvatar((prev) => ({
+                        ...prev,
+                        pet: {
+                          species: prev.pet?.species ?? 'volt_mouse',
+                          ...(prev.pet?.tint ? { tint: prev.pet.tint } : {}),
+                          name: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder={COMPANION_PET_META[avatar.pet?.species ?? 'volt_mouse'].defaultName || 'Pet name...'}
+                    className="bg-white/[0.06] border border-white/15 rounded-lg px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 w-40"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-pressed={!avatar.pet?.tint}
+                      onClick={() =>
+                        setAvatar((prev) => ({
+                          ...prev,
+                          pet: {
+                            species: prev.pet?.species ?? 'volt_mouse',
+                            ...(prev.pet?.name ? { name: prev.pet.name } : {}),
+                          },
+                        }))
+                      }
+                      className={`px-2 py-0.5 rounded-full text-[9px] font-pixel border cursor-pointer ${
+                        !avatar.pet?.tint
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                          : 'bg-white/[0.04] border-white/15 text-slate-300'
+                      }`}
+                    >
+                      Default
+                    </button>
+                    {PET_TINT_SWATCHES.map((sw) => {
+                      const activeTint = avatar.pet?.tint?.toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          aria-label={`Pet tint ${sw.label}`}
+                          aria-pressed={activeTint}
+                          title={sw.label}
+                          onClick={() =>
+                            setAvatar((prev) => ({
+                              ...prev,
+                              pet: {
+                                species: prev.pet?.species ?? 'volt_mouse',
+                                ...(prev.pet?.name ? { name: prev.pet.name } : {}),
+                                tint: sw.hex,
+                              },
+                            }))
+                          }
+                          className={`w-5 h-5 rounded-full border-2 cursor-pointer transition ${
+                            activeTint ? 'border-white scale-110' : 'border-white/20 hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: sw.hex }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2.5 pt-4 border-t border-white/10">

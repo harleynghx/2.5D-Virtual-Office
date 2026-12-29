@@ -164,11 +164,17 @@ const stackCache = new Map<string, SpriteStack>();
 
 function getOrBake(key: string, build: () => VoxelModel): SpriteStack {
   const hit = stackCache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    // Promote hit to most-recently-used position
+    stackCache.delete(key);
+    stackCache.set(key, hit);
+    return hit;
+  }
   const baked = build().bake();
-  if (stackCache.size > 320) {
+  while (stackCache.size >= 360) {
     const oldest = stackCache.keys().next().value;
-    if (oldest) stackCache.delete(oldest);
+    if (!oldest) break;
+    stackCache.delete(oldest);
   }
   stackCache.set(key, baked);
   return baked;
@@ -291,6 +297,57 @@ export function getTileStack(tile: TileType): SpriteStack | null {
         m.box(2, 6, 24, 4, 6, 5, '#e0f2fe');
         m.box(2, 20, 12, 4, 6, 5, '#e0f2fe');
         m.box(0, 0, 39, 8, 32, 3, '#64748b');
+        return m;
+      });
+    case 'railing':
+      return getOrBake('tile:railing', () => {
+        const m = new VoxelModel(32, 8, 22);
+        // Bottom curb track
+        m.box(0, 1, 0, 32, 6, 3, '#334155');
+        // Translucent-feel sky glass balustrade core
+        m.box(2, 3, 3, 28, 2, 14, '#7dd3fc');
+        m.box(2, 3, 11, 28, 2, 6, '#bae6fd');
+        m.box(6, 3, 11, 5, 2, 4, '#e0f2fe');
+        m.box(21, 3, 7, 4, 2, 4, '#e0f2fe');
+        // Brushed aluminum vertical posts
+        m.box(0, 1, 3, 2, 6, 16, '#475569');
+        m.box(15, 2, 3, 2, 4, 16, '#64748b');
+        m.box(30, 1, 3, 2, 6, 16, '#475569');
+        // Sleek brushed top handrail
+        m.box(0, 1, 19, 32, 6, 2, '#64748b');
+        m.box(0, 1, 21, 32, 6, 1, '#e2e8f0');
+        return m;
+      });
+    case 'railing_v':
+      return getOrBake('tile:railing_v', () => {
+        const m = new VoxelModel(8, 32, 22);
+        // Bottom curb track
+        m.box(1, 0, 0, 6, 32, 3, '#334155');
+        // Sky glass balustrade core
+        m.box(3, 2, 3, 2, 28, 14, '#7dd3fc');
+        m.box(3, 2, 11, 2, 28, 6, '#bae6fd');
+        m.box(3, 6, 11, 2, 5, 4, '#e0f2fe');
+        m.box(3, 21, 7, 2, 4, 4, '#e0f2fe');
+        // Brushed aluminum posts
+        m.box(1, 0, 3, 6, 2, 16, '#475569');
+        m.box(2, 15, 3, 4, 2, 16, '#64748b');
+        m.box(1, 30, 3, 6, 2, 16, '#475569');
+        // Top brushed handrail
+        m.box(1, 0, 19, 6, 32, 2, '#64748b');
+        m.box(1, 0, 21, 6, 32, 1, '#e2e8f0');
+        return m;
+      });
+    case 'wall_arcade':
+      return getOrBake('tile:wall_arcade', () => {
+        const m = new VoxelModel(32, 32, 40);
+        // Baseboard & dark indigo structure
+        m.box(0, 0, 0, 32, 32, 4, '#0c091a');
+        m.box(0, 0, 4, 32, 32, 34, '#221a45');
+        m.box(0, 0, 16, 32, 32, 2, '#a21caf');
+        m.box(0, 0, 17, 32, 32, 1, '#f0abfc');
+        m.box(0, 0, 30, 32, 32, 2, '#0891b2');
+        m.box(0, 0, 31, 32, 32, 1, '#22d3ee');
+        m.box(0, 0, 38, 32, 32, 2, '#130f26');
         return m;
       });
     default:
@@ -436,14 +493,19 @@ export function getChairStack(color: string, dir: Direction): SpriteStack {
 
 export function getDeskStack(
   custom: DeskCustomization | undefined,
-  lit: boolean
+  lit: boolean,
+  stickyColor?: string
 ): SpriteStack {
   const mon = custom?.monitorStyle ?? 'none';
   const lamp = custom?.lampStyle ?? 'none';
   const plant = custom?.plantStyle ?? 'none';
   const mug = custom?.mugStyle ?? 'none';
   const plush = custom?.plushieStyle ?? 'none';
-  const key = `desk:v2:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}`;
+  const resolvedSticky =
+    stickyColor && stickyColor.trim().length > 0 ? stickyColor.trim() : '';
+  const key = resolvedSticky
+    ? `desk:v2:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}:st:${resolvedSticky}`
+    : `desk:v2:${mon}:${lit ? 1 : 0}:${lamp}:${plant}:${mug}:${plush}`;
 
   return getOrBake(key, () => {
     const stackH =
@@ -570,6 +632,12 @@ export function getDeskStack(
       m.box(5, 16, 18, 6, 6, 6, col);
     }
 
+    // Sticky note (matches 2D right-side desktop note)
+    if (resolvedSticky) {
+      m.box(50, 15, 18, 6, 5, 1, resolvedSticky);
+      m.box(52, 15, 18, 2, 1, 1, shadeHex(resolvedSticky, 0.8));
+    }
+
     return m;
   });
 }
@@ -640,15 +708,11 @@ export function getFurnitureStack(
         return m;
       });
     case 'sofa':
-      return getOrBake(`furn:sofa:${item.dir ?? 'down'}`, () => {
+      return getOrBake('furn:sofa', () => {
         const m = new VoxelModel(92, 30, 22);
         m.box(2, 2, 0, 88, 26, 8, '#312e81');
         m.box(8, 6, 8, 76, 20, 4, '#4f46e5');
-        if (item.dir === 'up') {
-          m.box(2, 22, 8, 88, 6, 13, '#3730a3');
-        } else {
-          m.box(2, 2, 8, 88, 6, 13, '#3730a3');
-        }
+        m.box(2, 2, 8, 88, 6, 13, '#3730a3');
         m.box(2, 2, 8, 6, 26, 9, '#3730a3');
         m.box(84, 2, 8, 6, 26, 9, '#3730a3');
         return m;
@@ -1026,6 +1090,440 @@ export function getFurnitureStack(
 
         return m;
       });
+    case 'elevator':
+      return getOrBake('furn:elevator', () => {
+        const m = new VoxelModel(60, 24, 48);
+        // Outer steel shaft housing
+        m.box(1, 0, 0, 58, 22, 46, '#334155');
+        m.box(0, 0, 46, 60, 24, 2, '#64748b');
+        // Threshold sill plate
+        m.box(6, 20, 0, 44, 4, 2, '#cbd5e1');
+        // Recessed stainless twin doors facing south (+y)
+        m.box(7, 19, 2, 19, 3, 30, '#64748b');
+        m.box(28, 19, 2, 19, 3, 30, '#64748b');
+        m.box(10, 21, 3, 4, 1, 28, '#94a3b8');
+        m.box(31, 21, 3, 4, 1, 28, '#94a3b8');
+        // Dark center seam
+        m.box(26, 19, 2, 2, 3, 30, '#0f172a');
+        // Top transom indicator screen with amber/cyan LED bars
+        m.box(8, 20, 34, 44, 3, 9, '#0f172a');
+        m.box(12, 22, 37, 6, 1, 3, '#22d3ee');
+        m.box(26, 22, 36, 8, 1, 5, '#facc15');
+        m.box(42, 22, 37, 6, 1, 3, '#f472b6');
+        // Call button panel on right jamb
+        m.box(50, 21, 14, 6, 2, 12, '#1e293b');
+        m.box(52, 22, 21, 2, 1, 3, '#22d3ee');
+        m.box(52, 22, 16, 2, 1, 3, '#facc15');
+        return m;
+      });
+    case 'stairs_up':
+      return getOrBake('furn:stairs_up', () => {
+        const m = new VoxelModel(60, 60, 28);
+        // Side structural walls / stringers
+        m.box(1, 1, 0, 4, 58, 22, '#334155');
+        m.box(55, 1, 0, 4, 58, 22, '#334155');
+        // Brushed steel handrails
+        m.box(1, 1, 22, 4, 58, 2, '#94a3b8');
+        m.box(55, 1, 22, 4, 58, 2, '#94a3b8');
+        m.box(2, 1, 24, 2, 58, 1, '#e2e8f0');
+        m.box(56, 1, 24, 2, 58, 1, '#e2e8f0');
+        // 7 ascending warm oak steps toward +y (model forward; dir='up' rotates PI to ascend north)
+        const treadColors = ['#785234', '#875d3c', '#966844', '#a5744e', '#b48058', '#c38d64', '#d19b72'];
+        for (let i = 0; i < 7; i++) {
+          const y0 = 1 + i * 8;
+          const h = (i + 1) * 3;
+          m.box(5, y0, 0, 50, 8, Math.max(1, h - 1), '#3f2818');
+          m.box(5, y0, Math.max(1, h - 1), 50, 8, 1, treadColors[i]);
+          // Subtle warm yellow chevron pointing forward (+y -> north when dir='up')
+          if (i === 2 || i === 4) {
+            m.box(28, y0 + 4, h, 4, 2, 1, '#fde047');
+            m.box(25, y0 + 2, h, 10, 2, 1, '#fde047');
+          }
+        }
+        return m;
+      });
+    case 'stairs_down':
+      return getOrBake('furn:stairs_down', () => {
+        const m = new VoxelModel(60, 60, 14);
+        // Outer recessed stairwell rim
+        m.box(1, 1, 0, 58, 58, 4, '#334155');
+        // Carve interior stairwell opening
+        m.carve(6, 4, 0, 48, 52, 4);
+        // Dark stepping interior treads descending into shadow toward north
+        const stepColors = ['#64748b', '#516075', '#404d61', '#313c4e', '#242d3d', '#18202c', '#0e141f'];
+        for (let i = 0; i < 7; i++) {
+          const y0 = 49 - i * 7;
+          m.box(6, y0, i < 2 ? 1 : 0, 48, 7, 1, stepColors[i]);
+        }
+        // Brushed steel side rails framing stairwell
+        m.box(1, 1, 4, 4, 58, 8, '#475569');
+        m.box(55, 1, 4, 4, 58, 8, '#475569');
+        m.box(1, 1, 12, 4, 58, 2, '#94a3b8');
+        m.box(55, 1, 12, 4, 58, 2, '#94a3b8');
+        // South threshold bar with sky-blue downward arrow marker
+        m.box(5, 55, 4, 50, 4, 2, '#64748b');
+        m.box(25, 55, 6, 10, 2, 1, '#38bdf8');
+        m.box(28, 53, 6, 4, 2, 1, '#38bdf8');
+        return m;
+      });
+    case 'arcade_cabinet': {
+      const variant = item.meta?.variant ?? 'cyber';
+      return getOrBake(`furn:arcade_cabinet:${variant}`, () => {
+        const trim =
+          variant === 'retro'
+            ? '#f97316'
+            : variant === 'synth'
+            ? '#22d3ee'
+            : variant === 'emerald'
+            ? '#4ade80'
+            : '#e879f9';
+        const marquee =
+          variant === 'retro'
+            ? '#ef4444'
+            : variant === 'synth'
+            ? '#a855f7'
+            : variant === 'emerald'
+            ? '#10b981'
+            : '#f472b6';
+        const trimRight =
+          variant === 'retro'
+            ? '#facc15'
+            : variant === 'synth'
+            ? '#f472b6'
+            : variant === 'emerald'
+            ? '#22d3ee'
+            : '#22d3ee';
+        const m = new VoxelModel(26, 26, 44);
+        // Main dark indigo cabinet shell
+        m.box(2, 2, 0, 22, 18, 42, '#1e1b4b');
+        // Vibrant side T-molding trim
+        m.box(1, 2, 0, 1, 18, 42, trim);
+        m.box(24, 2, 0, 1, 18, 42, trimRight);
+        // Lower coin-door panel + glowing orange slots
+        m.box(8, 19, 4, 10, 2, 10, '#0f172a');
+        m.box(10, 20, 7, 2, 1, 4, '#f97316');
+        m.box(14, 20, 7, 2, 1, 4, '#f97316');
+        // Jutting slanted control deck with joystick + buttons
+        m.box(2, 18, 16, 22, 7, 4, '#312e81');
+        m.box(3, 19, 20, 20, 5, 1, '#4338ca');
+        m.box(7, 21, 21, 1, 1, 2, '#94a3b8');
+        m.box(6, 20, 23, 3, 3, 2, '#ef4444');
+        m.box(15, 21, 21, 2, 2, 1, '#22d3ee');
+        m.box(18, 20, 21, 2, 2, 1, '#facc15');
+        m.box(20, 22, 21, 2, 2, 1, '#f472b6');
+        // Recessed CRT screen with retro pixel game scene
+        m.box(4, 19, 22, 18, 2, 12, '#090d1f');
+        m.box(6, 20, 29, 3, 1, 2, '#4ade80');
+        m.box(11, 20, 29, 3, 1, 2, '#4ade80');
+        m.box(16, 20, 29, 3, 1, 2, '#4ade80');
+        m.box(11, 20, 24, 4, 1, 2, '#22d3ee');
+        m.box(12, 20, 26, 2, 1, 2, '#facc15');
+        // Overhanging glowing backlit top marquee
+        m.box(2, 4, 36, 22, 19, 7, '#1e1b4b');
+        m.box(4, 21, 37, 18, 2, 5, marquee);
+        m.box(6, 22, 38, 4, 1, 3, '#facc15');
+        m.box(12, 22, 38, 3, 1, 3, '#f8fafc');
+        m.box(17, 22, 38, 3, 1, 3, '#facc15');
+        return m;
+      });
+    }
+    case 'patio_umbrella':
+      return getOrBake('furn:patio_umbrella', () => {
+        const m = new VoxelModel(60, 60, 44);
+        const cx = 30;
+        const cy = 30;
+        // Heavy dark iron base & tall aluminum pole
+        m.cyl(cx, cy, 0, 7, 2, '#334155');
+        m.cyl(cx, cy, 2, 2, 34, '#64748b');
+        // Round teak slatted patio table underneath
+        m.cyl(cx, cy, 13, 17, 2, '#6b4226');
+        m.cyl(cx, cy, 15, 17, 1, '#a4714a');
+        // Stepped conical scalloped coastal umbrella canopy (alternating cream & terracotta wedges)
+        const layers = 11;
+        for (let i = 0; i < layers; i++) {
+          const z = 30 + i;
+          const r = 28 - i * 2.4;
+          const r2 = r * r;
+          const x0 = Math.max(0, Math.floor(cx - r));
+          const x1 = Math.min(59, Math.ceil(cx + r));
+          const y0 = Math.max(0, Math.floor(cy - r));
+          const y1 = Math.min(59, Math.ceil(cy + r));
+          for (let iy = y0; iy <= y1; iy++) {
+            for (let ix = x0; ix <= x1; ix++) {
+              const dx = ix + 0.5 - cx;
+              const dy = iy + 0.5 - cy;
+              const d2 = dx * dx + dy * dy;
+              if (d2 > r2) continue;
+              if (i < layers - 2 && d2 < (r - 3.5) * (r - 3.5)) continue;
+              const ang = Math.atan2(dy, dx) + Math.PI;
+              const wedge = Math.floor((ang / (Math.PI * 2)) * 8);
+              const isTerra = wedge % 2 === 0;
+              m.set(ix, iy, z, isTerra ? (i === 0 ? '#c2410c' : '#ea580c') : (i === 0 ? '#d6d0be' : '#f8f4e8'));
+            }
+          }
+        }
+        // Brass top finial
+        m.cyl(cx, cy, 41, 2.5, 3, '#fbbf24');
+        return m;
+      });
+    case 'planter_box':
+      return getOrBake('furn:planter_box', () => {
+        const m = new VoxelModel(60, 26, 26);
+        // Dark steel corner brackets & cedar trough body
+        m.box(2, 2, 0, 56, 22, 13, '#8b572a');
+        m.box(2, 2, 4, 56, 22, 1, '#6c401d');
+        m.box(2, 2, 9, 56, 22, 1, '#6c401d');
+        m.box(2, 2, 0, 3, 22, 14, '#1e293b');
+        m.box(55, 2, 0, 3, 22, 14, '#1e293b');
+        // Overhanging rim + dark soil bed
+        m.box(1, 1, 13, 58, 24, 2, '#a4714a');
+        m.box(4, 4, 14, 52, 18, 2, '#3b2c20');
+        // Lush multi-lobe green hedge
+        m.ellipsoid(14, 13, 18, 10, 8, 5, '#15803d');
+        m.ellipsoid(28, 13, 19, 12, 9, 6, '#22c55e');
+        m.ellipsoid(42, 13, 18, 11, 8, 5, '#15803d');
+        m.ellipsoid(50, 13, 17, 7, 7, 4, '#14532d');
+        m.ellipsoid(21, 12, 21, 6, 5, 4, '#4ade80');
+        m.ellipsoid(36, 13, 21, 6, 5, 4, '#4ade80');
+        // Cheerful rooftop flowers
+        m.box(11, 11, 22, 3, 3, 2, '#fb7185');
+        m.box(20, 15, 23, 3, 3, 2, '#facc15');
+        m.box(28, 10, 24, 3, 3, 2, '#fef9ec');
+        m.box(36, 14, 23, 3, 3, 2, '#c084fc');
+        m.box(46, 11, 21, 3, 3, 2, '#fb7185');
+        return m;
+      });
+    case 'treadmill':
+      return getOrBake('furn:treadmill', () => {
+        const m = new VoxelModel(28, 60, 34);
+        // Heavy matte chassis deck base
+        m.box(2, 2, 0, 24, 56, 4, '#1e293b');
+        m.box(3, 3, 4, 22, 54, 1, '#334155');
+        // Brushed silver side foot rails
+        m.box(2, 14, 4, 4, 44, 2, '#94a3b8');
+        m.box(22, 14, 4, 4, 44, 2, '#94a3b8');
+        m.box(3, 15, 6, 2, 42, 1, '#cbd5e1');
+        m.box(23, 15, 6, 2, 42, 1, '#cbd5e1');
+        // Dark rubber running belt tread + groove stripes
+        m.box(6, 14, 4, 16, 43, 2, '#0f172a');
+        for (let ty = 17; ty <= 54; ty += 5) {
+          m.box(7, ty, 6, 14, 1, 1, '#1e293b');
+        }
+        // Front motor shroud
+        m.box(2, 2, 4, 24, 12, 5, '#1e293b');
+        m.box(4, 3, 9, 20, 9, 1, '#334155');
+        // Angled dual uprights rising toward console
+        for (let iz = 6; iz < 26; iz++) {
+          const yOff = 10 - Math.floor((iz - 6) * 0.25);
+          m.box(2, yOff, iz, 3, 3, 1, '#334155');
+          m.box(23, yOff, iz, 3, 3, 1, '#334155');
+        }
+        // Side handrails
+        m.box(2, 8, 22, 2, 18, 2, '#64748b');
+        m.box(24, 8, 22, 2, 18, 2, '#64748b');
+        m.box(2, 18, 23, 2, 7, 1, '#94a3b8');
+        m.box(24, 18, 23, 2, 7, 1, '#94a3b8');
+        // Angled upper console hood
+        m.box(1, 2, 25, 26, 11, 7, '#0f172a');
+        m.box(2, 3, 26, 24, 10, 6, '#1e293b');
+        m.box(3, 4, 32, 22, 7, 2, '#334155');
+        // Glowing LED telemetry display facing the runner (+y)
+        m.box(5, 11, 27, 18, 2, 4, '#04121f');
+        m.box(6, 12, 29, 7, 1, 1, '#38bdf8');
+        m.box(6, 12, 27, 5, 1, 1, '#38bdf8');
+        m.box(15, 12, 29, 4, 1, 1, '#4ade80');
+        m.box(20, 12, 27, 2, 1, 3, '#4ade80');
+        // Red emergency stop clip
+        m.box(12, 12, 26, 4, 2, 1, '#ef4444');
+        return m;
+      });
+    case 'bench_press':
+      return getOrBake('furn:bench_press', () => {
+        const m = new VoxelModel(60, 28, 34);
+        // Heavy floor base frame + rear stabilizer
+        m.box(12, 2, 0, 36, 4, 2, '#0f172a');
+        m.box(14, 2, 0, 4, 14, 2, '#1e293b');
+        m.box(42, 2, 0, 4, 14, 2, '#1e293b');
+        m.box(22, 23, 0, 16, 3, 2, '#1e293b');
+        // Bench pedestal legs
+        m.box(27, 10, 2, 6, 4, 10, '#334155');
+        m.box(27, 22, 2, 6, 3, 10, '#334155');
+        // Tall steel barbell uprights
+        m.box(14, 3, 2, 4, 4, 26, '#1e293b');
+        m.box(42, 3, 2, 4, 4, 26, '#1e293b');
+        m.box(15, 4, 2, 1, 2, 25, '#475569');
+        m.box(43, 4, 2, 1, 2, 25, '#475569');
+        // J-hook cradles extending forward (+y)
+        m.box(14, 4, 20, 4, 6, 2, '#64748b');
+        m.box(42, 4, 20, 4, 6, 2, '#64748b');
+        m.box(14, 9, 20, 4, 1, 4, '#94a3b8');
+        m.box(42, 9, 20, 4, 1, 4, '#94a3b8');
+        // Padded dark leather bench running front-to-back (+y)
+        m.box(21, 5, 11, 18, 21, 3, '#0f172a');
+        m.box(22, 6, 14, 16, 19, 2, '#1e293b');
+        // Crisp red racing stripe down center
+        m.box(29, 6, 15, 2, 19, 2, '#dc2626');
+        // Metallic barbell resting in J-hooks
+        m.box(2, 6, 22, 56, 2, 2, '#cbd5e1');
+        m.box(20, 6, 23, 20, 2, 1, '#94a3b8');
+        // Safety collars
+        m.box(10, 5, 21, 2, 4, 4, '#334155');
+        m.box(48, 5, 21, 2, 4, 4, '#334155');
+        // Symmetrical Olympic weight plates (red inner, blue outer)
+        const drawPlate = (x0: number, thick: number, r: number, color: string) => {
+          const cy = 7;
+          const cz = 23;
+          const r2 = r * r;
+          for (let iz = Math.floor(cz - r); iz <= Math.ceil(cz + r); iz++) {
+            for (let iy = Math.floor(cy - r); iy <= Math.ceil(cy + r); iy++) {
+              const d2 = (iy + 0.5 - cy) ** 2 + (iz + 0.5 - cz) ** 2;
+              if (d2 <= r2) {
+                for (let ix = x0; ix < x0 + thick; ix++) {
+                  m.set(ix, iy, iz, d2 < 2.2 ? '#475569' : color);
+                }
+              }
+            }
+          }
+        };
+        drawPlate(6, 4, 7.2, '#dc2626');
+        drawPlate(3, 3, 5.8, '#2563eb');
+        drawPlate(50, 4, 7.2, '#dc2626');
+        drawPlate(54, 3, 5.8, '#2563eb');
+        return m;
+      });
+    case 'dumbbell_rack':
+      return getOrBake('furn:dumbbell_rack', () => {
+        const m = new VoxelModel(60, 26, 26);
+        // Wide bolted foot rails
+        m.box(2, 2, 0, 6, 22, 2, '#0f172a');
+        m.box(52, 2, 0, 6, 22, 2, '#0f172a');
+        // A-frame matte steel uprights
+        m.box(3, 4, 2, 4, 16, 10, '#1e293b');
+        m.box(53, 4, 2, 4, 16, 10, '#1e293b');
+        m.box(3, 4, 12, 4, 11, 10, '#1e293b');
+        m.box(53, 4, 12, 4, 11, 10, '#1e293b');
+        // Two shelf tray beams
+        m.box(6, 12, 7, 48, 8, 2, '#334155');
+        m.box(6, 19, 7, 48, 1, 3, '#475569');
+        m.box(6, 6, 17, 48, 8, 2, '#334155');
+        m.box(6, 13, 17, 48, 1, 3, '#475569');
+        // Graduated dumbbells on lower and upper tiers
+        const drawVoxelDumbbell = (
+          cx: number,
+          cy: number,
+          z: number,
+          headW: number,
+          headD: number,
+          headH: number,
+          accent: string
+        ) => {
+          m.box(cx - Math.floor(headW / 2), cy - 4, z, headW, headD, headH, '#0f172a');
+          m.box(cx - Math.floor(headW / 2), cy + 1, z, headW, headD, headH, '#0f172a');
+          m.box(cx - Math.floor(headW / 2), cy - 1, z + 1, headW, 1, Math.max(1, headH - 2), accent);
+          m.box(cx - Math.floor(headW / 2), cy + 1, z + 1, headW, 1, Math.max(1, headH - 2), accent);
+          m.box(cx - 1, cy - 2, z + Math.floor(headH / 2), 2, 4, 2, '#cbd5e1');
+        };
+        const xs = [12, 21, 30, 39, 48];
+        xs.forEach((x, idx) => {
+          // Lower tier (heavier)
+          drawVoxelDumbbell(x, 16, 9, 5 + (idx >= 2 ? 1 : 0), 3, 4 + (idx >= 3 ? 1 : 0), idx >= 3 ? '#ef4444' : '#f59e0b');
+          // Upper tier (lighter chrome/cyan)
+          drawVoxelDumbbell(x, 10, 19, 4 + (idx >= 3 ? 1 : 0), 3, 3 + (idx >= 2 ? 1 : 0), '#38bdf8');
+        });
+        return m;
+      });
+    case 'yoga_mat': {
+      const isLav = item.meta?.variant === 'lavender';
+      return getOrBake(`furn:yoga_mat:${isLav ? 'lav' : 'teal'}`, () => {
+        const base = isLav ? '#8b5cf6' : '#14b8a6';
+        const dark = isLav ? '#5b21b6' : '#0f766e';
+        const rollHi = isLav ? '#c4b5fd' : '#5eead4';
+        const m = new VoxelModel(28, 58, 8);
+        // Flat woven mat body
+        m.box(2, 6, 0, 24, 50, 1, dark);
+        m.box(3, 7, 1, 22, 48, 1, base);
+        // Alignment center stripe & lotus diamond
+        m.box(13, 14, 1, 2, 34, 1, '#e2e8f0');
+        m.box(11, 30, 1, 6, 2, 1, '#e2e8f0');
+        // Rolled top edge cylinder along x axis
+        for (let iz = 0; iz < 7; iz++) {
+          for (let iy = 1; iy < 9; iy++) {
+            const dy = iy + 0.5 - 5;
+            const dz = iz + 0.5 - 3.5;
+            const d2 = dy * dy + dz * dz;
+            if (d2 <= 12.5) {
+              const col = d2 < 2.2 ? '#0f172a' : iz >= 5 ? rollHi : dz < 0 ? dark : base;
+              m.box(2, iy, iz, 24, 1, 1, col);
+            }
+          }
+        }
+        return m;
+      });
+    }
+    case 'punching_bag':
+      return getOrBake('furn:punching_bag', () => {
+        const m = new VoxelModel(26, 26, 44);
+        // Heavy dark steel cross base stand
+        m.cyl(13, 13, 0, 9, 2, '#0f172a');
+        m.cyl(13, 13, 2, 6, 2, '#334155');
+        // Rear curved steel support mast & overhead hanger arm
+        m.box(19, 11, 2, 4, 4, 38, '#1e293b');
+        m.box(20, 12, 2, 1, 2, 37, '#475569');
+        m.box(10, 11, 38, 13, 4, 3, '#1e293b');
+        m.box(11, 12, 41, 10, 2, 1, '#475569');
+        // Hanging metallic link chain
+        m.box(11, 12, 33, 2, 2, 5, '#cbd5e1');
+        // Thick crimson leather heavy bag cylinder
+        m.cyl(12, 13, 10, 5.2, 23, '#b91c1c');
+        // Subtle leather highlight band & black stitched collars
+        m.box(7, 13, 12, 2, 3, 18, '#ef4444');
+        m.cyl(12, 13, 30, 5.4, 2, '#0f172a');
+        m.cyl(12, 13, 11, 5.4, 2, '#0f172a');
+        m.box(9, 17, 20, 6, 2, 2, '#f8fafc');
+        return m;
+      });
+    case 'pullup_rig':
+      return getOrBake('furn:pullup_rig', () => {
+        const m = new VoxelModel(60, 26, 46);
+        // Bolted matte-black floor plates
+        m.box(3, 6, 0, 12, 14, 2, '#0f172a');
+        m.box(45, 6, 0, 12, 14, 2, '#0f172a');
+        m.box(4, 7, 2, 10, 12, 1, '#334155');
+        m.box(46, 7, 2, 10, 12, 1, '#334155');
+        // Anchor bolt dots
+        m.set(5, 8, 3, '#94a3b8');
+        m.set(12, 8, 3, '#94a3b8');
+        m.set(5, 17, 3, '#94a3b8');
+        m.set(12, 17, 3, '#94a3b8');
+        m.set(47, 8, 3, '#94a3b8');
+        m.set(54, 8, 3, '#94a3b8');
+        m.set(47, 17, 3, '#94a3b8');
+        m.set(54, 17, 3, '#94a3b8');
+        // Twin heavy matte-black steel upright columns
+        m.box(7, 11, 2, 4, 4, 42, '#0f172a');
+        m.box(49, 11, 2, 4, 4, 42, '#0f172a');
+        m.box(8, 12, 3, 2, 2, 40, '#1e293b');
+        m.box(50, 12, 3, 2, 2, 40, '#1e293b');
+        // Upper structural beam & corner gussets
+        m.box(6, 10, 42, 48, 6, 3, '#1e293b');
+        m.box(7, 11, 45, 46, 4, 1, '#334155');
+        m.box(11, 11, 36, 4, 4, 6, '#334155');
+        m.box(45, 11, 36, 4, 4, 6, '#334155');
+        // Main knurled steel pull-up crossbar
+        m.box(11, 12, 38, 38, 2, 2, '#94a3b8');
+        m.box(11, 12, 40, 38, 2, 1, '#cbd5e1');
+        // Bright yellow outer grip sleeves
+        m.box(15, 11, 37, 8, 4, 4, '#eab308');
+        m.box(37, 11, 37, 8, 4, 4, '#eab308');
+        m.box(16, 11, 41, 6, 4, 1, '#fef08a');
+        m.box(38, 11, 41, 6, 4, 1, '#fef08a');
+        // Bright cyan inner neutral grip handles & sleeves
+        m.box(26, 11, 37, 3, 4, 4, '#0891b2');
+        m.box(31, 11, 37, 3, 4, 4, '#0891b2');
+        m.box(26, 8, 38, 3, 9, 2, '#22d3ee');
+        m.box(31, 8, 38, 3, 9, 2, '#22d3ee');
+        return m;
+      });
     default:
       return null;
   }
@@ -1218,7 +1716,8 @@ export function getAvatarStack(
   held: HeldItem
 ): SpriteStack {
   const skin = cfg.skin ?? 'none';
-  const key = `av:round2:${skin}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const charClass = cfg.characterClass ?? 'office';
+  const key = `av:round2:${charClass}:${skin}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
     const m = new VoxelModel(20, 20, 34);
     const lOff = pose === 'walk1' ? -1 : pose === 'walk2' ? 1 : 0;
@@ -1355,7 +1854,8 @@ export function getSeatedAvatarInChairStack(
   held: HeldItem
 ): SpriteStack {
   const skin = cfg.skin ?? 'none';
-  const key = `sit:round2:${skin}:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
+  const charClass = cfg.characterClass ?? 'office';
+  const key = `sit:round2:${charClass}:${skin}:${chairColor}:${cfg.skinColor}:${cfg.hairStyle}:${cfg.hairColor}:${cfg.outfitStyle}:${cfg.outfitColor}:${cfg.pantsColor}:${cfg.accessory}:${pose}:${held}`;
   return getOrBake(key, () => {
     const m = new VoxelModel(26, 26, 37);
 
@@ -1474,6 +1974,19 @@ export function drawSpriteStack(
     options?.maxZ ?? stack.slices.length
   );
 
+  // Viewport culling with generous padding so tall objects never pop at screen edges
+  const horizPad = (Math.max(stack.w, stack.d) * 0.85 + 48) * scale;
+  const topPad = (maxSlice + Math.max(stack.w, stack.d) * 0.85 + 48) * scale;
+  const bottomPad = (Math.max(stack.w, stack.d) * 0.85 + 48) * scale;
+  if (
+    pos.sx + horizPad < 0 ||
+    pos.sx - horizPad > viewW ||
+    pos.sy + bottomPad < 0 ||
+    pos.sy - topPad > viewH
+  ) {
+    return;
+  }
+
   // Soft grounded shadow ellipse
   if (options?.shadow !== false) {
     ctx.save();
@@ -1502,13 +2015,22 @@ export function drawSpriteStack(
   const hw = stack.w / 2;
   const hd = stack.d / 2;
 
-  for (let iz = 0; iz < maxSlice; iz++) {
-    const liftPx = Math.round(iz * cam.spacing * scale);
+  if (maxSlice > 0 && scale > 0 && cam.squash > 0) {
+    const invDenom = 1 / (scale * cam.squash);
+    const unitX = -Math.sin(angle) * invDenom;
+    const unitY = -Math.cos(angle) * invDenom;
     ctx.save();
-    ctx.translate(Math.round(pos.sx), Math.round(pos.sy - liftPx));
+    ctx.translate(Math.round(pos.sx), Math.round(pos.sy));
     ctx.scale(scale, scale * cam.squash);
     ctx.rotate(angle);
-    ctx.drawImage(stack.slices[iz] as CanvasImageSource, -hw, -hd);
+    for (let iz = 0; iz < maxSlice; iz++) {
+      const liftPx = Math.round(iz * cam.spacing * scale);
+      ctx.drawImage(
+        stack.slices[iz] as CanvasImageSource,
+        -hw + unitX * liftPx,
+        -hd + unitY * liftPx
+      );
+    }
     ctx.restore();
   }
 

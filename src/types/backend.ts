@@ -87,6 +87,7 @@ export interface OfficeEventHandlers {
   onLayoutUpdated?: (layout: OfficeLayout) => void;
   onDeskAssignmentsUpdated?: (assignments: DeskAssignment[]) => void;
   onDeskCustomizationUpdated?: (customization: DeskCustomization) => void;
+  onDeskCustomizationDeleted?: (deskId: string) => void;
   onChatMessage?: (message: ChatMessage) => void;
   onChatHistorySync?: (messages: ChatMessage[]) => void;
   onChatMessageDeleted?: (messageId: string) => void;

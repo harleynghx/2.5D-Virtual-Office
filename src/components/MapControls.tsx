@@ -150,9 +150,17 @@ export const MapControls: React.FC<MapControlsProps> = ({
           disabled={adminEditMode}
           aria-label="Rotate office left"
           title={adminEditMode ? 'Exit Edit Mode to rotate view' : 'Rotate office left (Q)'}
-          className="hud-focus-ring w-9 h-9 rounded-xl hover:bg-white/[0.11] disabled:opacity-35 text-slate-100 flex items-center justify-center cursor-pointer transition"
+          className="relative hud-focus-ring w-9 h-9 rounded-xl hover:bg-white/[0.11] disabled:opacity-35 text-slate-100 flex items-center justify-center cursor-pointer transition"
         >
           <IconTurnLeft className="w-4 h-4" />
+          {!adminEditMode && (
+            <span
+              className="pointer-events-none absolute bottom-0.5 right-0.5 px-1 rounded bg-[#090d16]/90 border border-white/15 font-mono text-[8px] leading-tight text-slate-300"
+              aria-hidden="true"
+            >
+              Q
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -160,9 +168,17 @@ export const MapControls: React.FC<MapControlsProps> = ({
           disabled={adminEditMode}
           aria-label="Rotate office right"
           title={adminEditMode ? 'Exit Edit Mode to rotate view' : 'Rotate office right (R)'}
-          className="hud-focus-ring w-9 h-9 rounded-xl hover:bg-white/[0.11] disabled:opacity-35 text-slate-100 flex items-center justify-center cursor-pointer transition"
+          className="relative hud-focus-ring w-9 h-9 rounded-xl hover:bg-white/[0.11] disabled:opacity-35 text-slate-100 flex items-center justify-center cursor-pointer transition"
         >
           <IconTurnRight className="w-4 h-4" />
+          {!adminEditMode && (
+            <span
+              className="pointer-events-none absolute bottom-0.5 right-0.5 px-1 rounded bg-[#090d16]/90 border border-white/15 font-mono text-[8px] leading-tight text-slate-300"
+              aria-hidden="true"
+            >
+              R
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -185,6 +201,18 @@ export const MapControls: React.FC<MapControlsProps> = ({
         >
           <IconCube className="w-3.5 h-3.5" />
           <span>{is25D ? '2.5D' : '2D'}</span>
+          {!adminEditMode && (
+            <span
+              className={`font-mono text-[8px] leading-none px-1 py-0.5 rounded border opacity-75 ${
+                is25D
+                  ? 'bg-black/15 border-black/25 text-[var(--hud-accent-ink)]'
+                  : 'bg-white/[0.08] border-white/15 text-slate-300'
+              }`}
+              aria-hidden="true"
+            >
+              V
+            </span>
+          )}
         </button>
       </div>
     </div>

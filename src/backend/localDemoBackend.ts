@@ -570,12 +570,37 @@ export class LocalDemoBackend implements OfficeBackend {
         }
         break;
       }
-      case 'walk_target':
+      case 'walk_target': {
+        const peer = this.peers.get(msg.payload.userId);
+        if (peer && msg.payload.floorId && msg.payload.floorId !== peer.floorId) {
+          this.peers.set(msg.payload.userId, {
+            ...peer,
+            floorId: msg.payload.floorId,
+            lastSeen: Date.now(),
+          });
+          this.emitPresence();
+        }
         this.handlers.onWalkTarget?.(msg.payload);
         break;
-      case 'vel_update':
+      }
+      case 'vel_update': {
+        const peer = this.peers.get(msg.payload.userId);
+        if (peer && !msg.payload.duelId && msg.payload.floorId && msg.payload.floorId !== peer.floorId) {
+          this.peers.set(msg.payload.userId, {
+            ...peer,
+            x: msg.payload.x,
+            y: msg.payload.y,
+            dir: msg.payload.dir,
+            floor: msg.payload.floor ?? peer.floor,
+            floorId: msg.payload.floorId,
+            sittingChairId: msg.payload.sittingChairId,
+            lastSeen: Date.now(),
+          });
+          this.emitPresence();
+        }
         this.handlers.onVelocityUpdate?.(msg.payload);
         break;
+      }
       case 'emote':
         this.handlers.onEmote?.(msg.payload);
         break;
@@ -738,6 +763,7 @@ export class LocalDemoBackend implements OfficeBackend {
       this.localPresence.x = payload.x;
       this.localPresence.y = payload.y;
       this.localPresence.dir = payload.dir;
+      if (payload.floorId) this.localPresence.floorId = payload.floorId;
       this.localPresence.sittingChairId = payload.sittingChairId;
     }
     this.post({ kind: 'vel_update', senderId: this.profile.id, payload });

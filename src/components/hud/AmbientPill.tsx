@@ -104,9 +104,15 @@ export const AmbientPill: React.FC<AmbientPillProps> = ({
               type="button"
               onClick={onEnterZenMode}
               aria-label="Hide HUD (Zen mode)"
-              className="hud-focus-ring w-9 h-9 rounded-lg hidden sm:flex items-center justify-center text-slate-200 hover:bg-white/[0.1] hover:text-white cursor-pointer transition"
+              className="relative hud-focus-ring w-9 h-9 rounded-lg hidden sm:flex items-center justify-center text-slate-200 hover:bg-white/[0.1] hover:text-white cursor-pointer transition"
             >
               <IconEyeOff className="w-[18px] h-[18px]" />
+              <span
+                className="pointer-events-none absolute -bottom-0.5 -right-0.5 px-1 rounded bg-[#090d16]/90 border border-white/15 font-mono text-[8px] leading-tight text-slate-300"
+                aria-hidden="true"
+              >
+                H
+              </span>
             </button>
           </Tooltip.Trigger>
           <Tooltip.Portal>

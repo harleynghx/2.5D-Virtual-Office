@@ -34,7 +34,11 @@ export type SfxName =
   | 'golfChaos'
   | 'golfSwing'
   | 'golfCartHorn'
-  | 'doomBolt';
+  | 'doomBolt'
+  | 'gymBell'
+  | 'gymThud'
+  | 'arcadeBlip'
+  | 'arcadeOver';
 
 export interface JukeboxTrack {
   id: number;
@@ -128,6 +132,10 @@ class SoundEngine {
     return this.ctx;
   }
 
+  getContext(): AudioContext | null {
+    return this.ensureContext();
+  }
+
   isMuted(): boolean {
     return this.muted;
   }
@@ -173,6 +181,25 @@ class SoundEngine {
         for (let i = 0; i < 4; i++) {
           this.tone(ctx, now + i * 0.07, 420 + i * 90, 480 + i * 90, 0.06, 'sine', 0.05);
         }
+        break;
+      }
+      case 'gymBell': {
+        this.tone(ctx, now, 880, 1320, 0.14, 'triangle', 0.08);
+        this.tone(ctx, now + 0.06, 1760, 1320, 0.16, 'sine', 0.05);
+        break;
+      }
+      case 'gymThud': {
+        this.tone(ctx, now, 120, 48, 0.12, 'triangle', 0.11);
+        this.tone(ctx, now + 0.015, 540, 420, 0.05, 'sine', 0.05);
+        break;
+      }
+      case 'arcadeBlip': {
+        this.tone(ctx, now, 660, 880, 0.05, 'square', 0.04);
+        break;
+      }
+      case 'arcadeOver': {
+        this.tone(ctx, now, 320, 240, 0.12, 'sawtooth', 0.06);
+        this.tone(ctx, now + 0.1, 220, 120, 0.22, 'sawtooth', 0.06);
         break;
       }
       case 'emoteChime': {

@@ -70,7 +70,7 @@ function drawSleeveAndGlove(
   ctx.strokeStyle = 'rgba(15,23,42,0.75)';
   ctx.lineWidth = Math.max(2, 2.5 * scale);
   ctx.beginPath();
-  ctx.roundRect(-22 * scale, -18 * scale, 44 * scale, 62 * scale, 10 * scale);
+  ctx.roundRect(-22 * scale, -18 * scale, 44 * scale, 110 * scale, 10 * scale);
   ctx.fill();
   ctx.stroke();
 
@@ -273,8 +273,8 @@ export function drawFirstPersonGolfHands(
       ? skinColor
       : avatar.outfitColor || '#1e40af';
 
-  const pivotX = w * (isCasualCarry ? 0.72 : 0.62) + moveSwayX;
-  const pivotY = h * 0.87 + idleSway + moveBob;
+  const pivotX = w * (isCasualCarry ? 0.84 : 0.78) + moveSwayX;
+  const pivotY = h * 0.83 + idleSway + moveBob;
 
   ctx.save();
   ctx.translate(pivotX, pivotY + followLiftY);
@@ -289,7 +289,7 @@ export function drawFirstPersonGolfHands(
   // Club shaft (graphite for woods, brushed steel for irons/wedges/putter)
   const shaftLength = isPutter ? 195 * scale : club.kind === 'wood' ? 245 * scale : 225 * scale;
   ctx.save();
-  ctx.rotate(-0.34 + wristCock);
+  ctx.rotate(-0.52 + wristCock);
 
   // Grip
   ctx.fillStyle = '#0f172a';

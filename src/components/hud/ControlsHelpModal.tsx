@@ -31,11 +31,10 @@ const GROUPS = [
   {
     title: 'Social, Emotes & Meme Soundboard',
     items: [
-      { keys: ['Enter'], desc: 'Quick-chat (speech bubble)' },
+      { keys: ['Enter'], desc: 'Open chat & history (speech bubble)' },
       { keys: ['Tab', '1-7'], desc: 'Emotes & Live Meme Soundboard' },
-      { keys: ['⌘K / Ctrl+K'], desc: 'Open Command Palette (includes Meme SFX)' },
+      { keys: ['/'], desc: 'Open Quick Actions / Command Palette' },
       { keys: ['T', 'C'], desc: 'Toggle Team / Chat drawer' },
-      { keys: ['/'], desc: 'Search teammates' },
       { keys: ['H'], desc: 'Toggle Zen Mode (hide HUD)' },
       { keys: ['?'], desc: 'Open this shortcuts sheet' },
     ],

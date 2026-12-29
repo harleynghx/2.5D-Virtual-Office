@@ -70,13 +70,19 @@ export const PresenceCluster: React.FC<PresenceClusterProps> = ({
             onClick={onToggleHelp}
             aria-label="Controls and shortcuts"
             aria-pressed={helpOpen}
-            className={`hud-glass hud-focus-ring w-12 h-12 rounded-xl flex items-center justify-center cursor-pointer transition ${
+            className={`relative hud-glass hud-focus-ring w-12 h-12 rounded-xl flex items-center justify-center cursor-pointer transition ${
               helpOpen
                 ? 'border-[var(--hud-accent)] text-[var(--hud-accent)] bg-[var(--hud-accent-soft)]'
                 : 'text-slate-100 hover:text-white hover:border-[var(--hud-border-strong)]'
             }`}
           >
             <IconHelp className="w-[18px] h-[18px]" />
+            <span
+              className="pointer-events-none absolute bottom-1 right-1 px-1 rounded bg-[#090d16]/90 border border-white/15 font-mono text-[8px] leading-tight text-slate-300"
+              aria-hidden="true"
+            >
+              ?
+            </span>
           </button>
         </Tooltip.Trigger>
         <Tooltip.Portal>
@@ -122,6 +128,12 @@ export const PresenceCluster: React.FC<PresenceClusterProps> = ({
               <span className={`w-2.5 h-2.5 rounded-full ${dotColor}`} aria-hidden="true" />
               <span className="font-pixel text-[11px] text-white whitespace-nowrap">
                 {peers.length} <span className="hidden sm:inline text-slate-300">ONLINE</span>
+              </span>
+              <span
+                className="hidden lg:inline hud-kbd !h-4 !min-w-0 !px-1 !text-[8px] opacity-80"
+                aria-hidden="true"
+              >
+                T
               </span>
             </div>
 

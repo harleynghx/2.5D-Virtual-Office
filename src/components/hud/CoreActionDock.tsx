@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { AnimatePresence, m } from 'motion/react';
 import { isAdminRole, type UserRole } from '../../types/backend';
+import type { ChatMessage } from '../../types/realtime';
 import { KrustyKashIcon } from '../KrustyKashIcon';
 import {
   IconAvatar,
@@ -23,6 +24,8 @@ interface CoreActionDockProps {
   onSendChat: (text: string) => void;
   onOpenChatHistory: () => void;
   unreadChat: number;
+  chatMessages: ChatMessage[];
+  localUserId: string;
   emoteWheelOpen: boolean;
   onToggleEmoteWheel: () => void;
   onOpenCommand: () => void;
@@ -39,6 +42,12 @@ interface CoreActionDockProps {
   onOpenKrustyKashConfig: () => void;
 }
 
+function formatChatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export const CoreActionDock: React.FC<CoreActionDockProps> = ({
   quickChatOpen,
   onToggleQuickChat,
@@ -46,6 +55,8 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
   onSendChat,
   onOpenChatHistory,
   unreadChat,
+  chatMessages,
+  localUserId,
   emoteWheelOpen,
   onToggleEmoteWheel,
   onOpenCommand,
@@ -63,6 +74,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
 }) => {
   const [quickDraft, setQuickDraft] = useState('');
   const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const historyEndRef = useRef<HTMLDivElement | null>(null);
   const isAdmin = isAdminRole(userRole);
 
   useEffect(() => {
@@ -72,6 +84,11 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
     }
     return undefined;
   }, [quickChatOpen]);
+
+  useEffect(() => {
+    if (!quickChatOpen) return;
+    historyEndRef.current?.scrollIntoView({ behavior: 'auto' });
+  }, [quickChatOpen, chatMessages.length]);
 
   const submitQuickChat = (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,65 +104,124 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
 
   return (
     <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2.5">
-      {/* Inline Quick-Chat input ("Press Enter to Speak") */}
+      {/* Classic FPS-style Chat Console with Scrollable History ("Enter") */}
       <AnimatePresence>
         {quickChatOpen && (
-          <m.form
+          <m.div
             key="quick-chat"
-            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.96 }}
+            exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-            onSubmit={submitQuickChat}
-            className="hud-glass-strong h-12 rounded-xl pl-4 pr-1.5 flex items-center gap-2.5 w-[min(30rem,calc(100vw-2rem))]"
+            className="w-[min(32rem,calc(100vw-2rem))] bg-[#060911]/45 backdrop-blur-sm border border-white/10 rounded-xl shadow-xl overflow-hidden flex flex-col"
           >
-            <IconChat className="w-4 h-4 text-[var(--hud-accent)] shrink-0" />
-            <input
-              ref={quickInputRef}
-              type="text"
-              maxLength={400}
-              value={quickDraft}
-              onChange={(e) => setQuickDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onCloseQuickChat();
-                }
-              }}
-              placeholder="Speak... (/dance, /coffee, /status)"
-              aria-label="Quick chat message"
-              className="flex-1 bg-transparent text-sm text-white placeholder-slate-400 focus:outline-none min-w-0"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                onCloseQuickChat();
-                onOpenChatHistory();
-              }}
-              className="text-[10px] font-pixel px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-slate-200 cursor-pointer shrink-0"
-              title="Open full chat history"
+            {/* Header */}
+            <div className="px-3 py-1 border-b border-white/10 bg-white/[0.02] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <IconChat className="w-3.5 h-3.5 text-[var(--hud-accent)] shrink-0" />
+                <span className="font-pixel text-[9px] text-[var(--hud-accent)] tracking-wider drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                  ALL CHAT
+                </span>
+                <span className="font-mono text-[10px] text-slate-300/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                  {chatMessages.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseQuickChat();
+                    onOpenChatHistory();
+                  }}
+                  className="text-[9px] font-pixel px-2 py-1 rounded-md bg-white/[0.08] hover:bg-white/[0.16] text-slate-100 cursor-pointer shrink-0 transition"
+                  title="Open full chat drawer"
+                >
+                  LOG
+                </button>
+                <span className="hud-kbd text-[9px]">ESC</span>
+              </div>
+            </div>
+
+            {/* Scrollable History Feed */}
+            <div className="max-h-[210px] overflow-y-auto px-3 py-2 space-y-1 font-mono text-[12px] leading-snug">
+              {chatMessages.length === 0 ? (
+                <p className="text-slate-200/80 text-[11px] py-3 text-center drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                  No messages yet — say hi to the office!
+                </p>
+              ) : (
+                chatMessages.slice(-50).map((msg) => {
+                  const time = formatChatTime(msg.createdAt);
+                  const isMe = msg.userId === localUserId;
+                  return (
+                    <div
+                      key={msg.id}
+                      className="break-words drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
+                    >
+                      {time && (
+                        <span className="text-[10px] text-slate-300/75 mr-1.5 select-none">
+                          [{time}]
+                        </span>
+                      )}
+                      <span
+                        className="font-semibold"
+                        style={{ color: msg.authorColor || '#f5c84c' }}
+                      >
+                        {msg.authorName}
+                        {isMe ? ' (you)' : ''}
+                      </span>
+                      <span className="text-slate-300/80">: </span>
+                      <span className="text-white">{msg.text}</span>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={historyEndRef} />
+            </div>
+
+            {/* FPS Input Row */}
+            <form
+              onSubmit={submitQuickChat}
+              className="border-t border-white/10 bg-black/25 px-2.5 py-2 flex items-center gap-2"
             >
-              LOG
-            </button>
-            <button
-              type="submit"
-              aria-label="Send message"
-              className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer shrink-0 transition"
-              style={{
-                backgroundColor: 'var(--hud-accent)',
-                color: 'var(--hud-accent-ink)',
-              }}
-            >
-              <IconSend className="w-4 h-4" />
-            </button>
-          </m.form>
+              <span className="font-pixel text-[9px] text-[var(--hud-accent)] bg-[var(--hud-accent-soft)] border border-[var(--hud-border-strong)] px-1.5 py-1 rounded shrink-0">
+                [ALL]
+              </span>
+              <input
+                ref={quickInputRef}
+                type="text"
+                maxLength={400}
+                value={quickDraft}
+                onChange={(e) => setQuickDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onCloseQuickChat();
+                  }
+                }}
+                placeholder="Type message... (/dance, /coffee, /status)"
+                aria-label="Chat message"
+                className="flex-1 bg-transparent font-mono text-[12px] text-white placeholder-slate-200/70 focus:outline-none min-w-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+              />
+              <button
+                type="submit"
+                aria-label="Send message"
+                className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer shrink-0 transition"
+                style={{
+                  backgroundColor: 'var(--hud-accent)',
+                  color: 'var(--hud-accent-ink)',
+                }}
+              >
+                <IconSend className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </m.div>
         )}
       </AnimatePresence>
 
       {/* Expanded primary floating dock — high-value controls surfaced directly outside */}
       <nav
-        className="hud-glass h-14 rounded-xl px-2 flex items-center gap-1 max-w-[calc(100vw-1rem)] overflow-x-auto"
+        className="hud-glass h-14 rounded-xl px-1.5 flex items-center gap-0.5 max-w-[calc(100vw-1rem)] overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
         aria-label="Primary actions"
       >
         {/* 1. Quick-Chat */}
@@ -157,9 +233,9 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
                 if (e.shiftKey) onOpenChatHistory();
                 else onToggleQuickChat();
               }}
-              aria-label="Quick chat (Enter)"
+              aria-label="Chat (Enter)"
               aria-pressed={quickChatOpen}
-              className={`relative hud-focus-ring h-10 px-3.5 rounded-lg flex items-center gap-2 text-[13px] font-semibold cursor-pointer transition shrink-0 ${
+              className={`relative hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-semibold cursor-pointer transition shrink-0 ${
                 quickChatOpen
                   ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)]'
                   : 'text-white hover:bg-white/[0.11]'
@@ -167,6 +243,16 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
             >
               <IconChat className="w-[18px] h-[18px] shrink-0" />
               <span className="hidden sm:inline">Chat</span>
+              <span
+                className={`hidden lg:inline font-mono text-[8px] leading-none px-1 py-0.5 rounded border ${
+                  quickChatOpen
+                    ? 'bg-black/15 border-black/25 text-[var(--hud-accent-ink)]'
+                    : 'bg-white/[0.08] border-white/15 text-slate-300'
+                }`}
+                aria-hidden="true"
+              >
+                Enter
+              </span>
               {unreadChat > 0 && !quickChatOpen && (
                 <span
                   className="font-pixel text-[9px] font-bold px-1.5 py-0.5 rounded-md leading-none"
@@ -186,7 +272,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
               sideOffset={10}
               className="hud-glass-strong z-50 rounded-lg px-2.5 py-1 text-xs text-slate-100 flex items-center gap-1.5"
             >
-              <span>Quick Chat</span>
+              <span>Chat</span>
               <span className="hud-kbd">Enter</span>
             </Tooltip.Content>
           </Tooltip.Portal>
@@ -200,7 +286,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
               onClick={onToggleEmoteWheel}
               aria-label="Toggle emotes and meme soundboard (Tab)"
               aria-pressed={emoteWheelOpen}
-              className={`hud-focus-ring h-10 px-3.5 rounded-lg flex items-center gap-2 text-[13px] font-semibold cursor-pointer transition shrink-0 ${
+              className={`hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-semibold cursor-pointer transition shrink-0 ${
                 emoteWheelOpen
                   ? 'bg-[var(--hud-accent-soft)] text-[var(--hud-accent)] ring-1 ring-[var(--hud-accent)]'
                   : 'text-white hover:bg-white/[0.11]'
@@ -208,6 +294,12 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
             >
               <IconSmile className="w-[18px] h-[18px] shrink-0 text-[var(--hud-accent)]" />
               <span className="hidden sm:inline">Emotes</span>
+              <span
+                className="hidden lg:inline hud-kbd !h-4 !min-w-0 !px-1 !text-[8px] opacity-80"
+                aria-hidden="true"
+              >
+                Tab
+              </span>
             </button>
           </Tooltip.Trigger>
           <Tooltip.Portal>
@@ -231,7 +323,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
               type="button"
               onClick={onOpenAvatarEditor}
               aria-label="Open Avatar Studio"
-              className="hud-focus-ring h-10 px-3 rounded-lg flex items-center gap-2 text-[13px] font-medium text-slate-100 hover:text-white hover:bg-white/[0.11] cursor-pointer transition shrink-0"
+              className="hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium text-slate-100 hover:text-white hover:bg-white/[0.11] cursor-pointer transition shrink-0"
             >
               <IconAvatar className="w-[18px] h-[18px] text-sky-300 shrink-0" />
               <span className="hidden md:inline">Avatar</span>
@@ -256,7 +348,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
                 type="button"
                 onClick={onOpenDeskEditor}
                 aria-label="Customize my desk"
-                className="hud-focus-ring h-10 px-3 rounded-lg flex items-center gap-2 text-[13px] font-medium text-[var(--hud-accent)] bg-[var(--hud-accent-soft)] hover:bg-white/[0.16] border border-[var(--hud-border-strong)] cursor-pointer transition shrink-0"
+                className="hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium text-[var(--hud-accent)] bg-[var(--hud-accent-soft)] hover:bg-white/[0.16] border border-[var(--hud-border-strong)] cursor-pointer transition shrink-0"
               >
                 <IconDesk className="w-[18px] h-[18px] shrink-0" />
                 <span className="hidden lg:inline">My Desk</span>
@@ -284,7 +376,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
                   onClick={onToggleAdminEditor}
                   aria-label="Toggle Map Editor"
                   aria-pressed={adminEditMode}
-                  className={`hud-focus-ring h-10 px-3 rounded-lg flex items-center gap-2 text-[13px] font-medium cursor-pointer transition shrink-0 ${
+                  className={`hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium cursor-pointer transition shrink-0 ${
                     adminEditMode
                       ? 'bg-[var(--hud-accent)] text-[var(--hud-accent-ink)] font-bold'
                       : 'text-slate-100 hover:text-white hover:bg-white/[0.11]'
@@ -311,7 +403,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
                   type="button"
                   onClick={onOpenRoleManager}
                   aria-label="Open Roles and Access Control"
-                  className="hud-focus-ring h-10 px-3 rounded-lg flex items-center gap-2 text-[13px] font-medium text-slate-100 hover:text-white hover:bg-white/[0.11] cursor-pointer transition shrink-0"
+                  className="hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium text-slate-100 hover:text-white hover:bg-white/[0.11] cursor-pointer transition shrink-0"
                 >
                   <IconShield className="w-[18px] h-[18px] text-amber-300 shrink-0" />
                   <span className="hidden lg:inline">Roles</span>
@@ -334,7 +426,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
                   type="button"
                   onClick={onOpenKrustyKashConfig}
                   aria-label="Open Krusty Kash Config"
-                  className="hud-focus-ring h-10 px-3 rounded-lg flex items-center gap-2 text-[13px] font-medium text-emerald-100 hover:text-white hover:bg-emerald-500/15 cursor-pointer transition shrink-0"
+                  className="hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium text-emerald-100 hover:text-white hover:bg-emerald-500/15 cursor-pointer transition shrink-0"
                 >
                   <KrustyKashIcon className="w-5 h-4 shrink-0" />
                   <span className="hidden lg:inline">Kash</span>
@@ -360,7 +452,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
               type="button"
               onClick={onOpenGolf}
               aria-label="Open Sunny Links 3D Mini-Golf"
-              className="relative hud-focus-ring h-10 px-3 rounded-lg flex items-center gap-2 text-[13px] font-medium text-emerald-100 hover:text-white hover:bg-emerald-500/15 cursor-pointer transition shrink-0"
+              className="relative hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium text-emerald-100 hover:text-white hover:bg-emerald-500/15 cursor-pointer transition shrink-0"
             >
               <IconGolf className="w-[18px] h-[18px] shrink-0" />
               <span className="hidden md:inline">Golf</span>
@@ -390,7 +482,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
               type="button"
               onClick={onRespawn}
               aria-label="Respawn at office spawn point"
-              className="hud-focus-ring h-10 px-3 rounded-lg flex items-center gap-2 text-[13px] font-medium text-slate-100 hover:text-white hover:bg-white/[0.11] cursor-pointer transition shrink-0"
+              className="hud-focus-ring h-10 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium text-slate-100 hover:text-white hover:bg-white/[0.11] cursor-pointer transition shrink-0"
             >
               <IconRespawn className="w-[18px] h-[18px] text-emerald-300 shrink-0" />
               <span className="hidden xl:inline">Respawn</span>
@@ -415,11 +507,11 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
             <button
               type="button"
               onClick={onOpenCommand}
-              aria-label="Open command palette (Cmd+K)"
+              aria-label="Open Quick Actions (/)"
               className="hud-focus-ring h-10 px-3 rounded-lg flex items-center gap-1.5 text-[13px] font-medium text-slate-200 hover:text-white hover:bg-white/[0.11] cursor-pointer transition shrink-0"
             >
               <IconCommand className="w-4 h-4 text-[var(--hud-accent)] shrink-0" />
-              <span className="hidden md:inline hud-kbd">⌘K</span>
+              <span className="hidden md:inline hud-kbd">/</span>
             </button>
           </Tooltip.Trigger>
           <Tooltip.Portal>
@@ -429,7 +521,7 @@ export const CoreActionDock: React.FC<CoreActionDockProps> = ({
               className="hud-glass-strong z-50 rounded-lg px-2.5 py-1 text-xs text-slate-100 flex items-center gap-1.5"
             >
               <span>Quick Actions</span>
-              <span className="hud-kbd">⌘K</span>
+              <span className="hud-kbd">/</span>
             </Tooltip.Content>
           </Tooltip.Portal>
         </Tooltip.Root>

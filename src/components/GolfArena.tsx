@@ -2,7 +2,6 @@ import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from
 import * as THREE from 'three';
 import { soundEngine } from '../audio/soundEngine';
 import {
-  drawFirstPersonGolfCartOverlay,
   drawFirstPersonGolfHands,
 } from '../engine/golf1pHands';
 import {
@@ -14,6 +13,7 @@ import {
 import {
   buildGolfCartMesh,
   CART_ENTER_DIST,
+  createGolfCartState,
   disposeGolfCartVisual,
   findSafeCartSpotNear,
   getCartExitWorldPos,
@@ -927,13 +927,19 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     distYards: holes[0]?.yards ?? 345,
     lie: 'tee' as GolfSurface,
     chargePct: 0,
+    previewPowerPct: 0.78,
     predictedCarryYards: 215,
+    predictedTotalYards: 230,
+    landingSurface: 'fairway' as GolfSurface,
     inReach: true,
     crouching: false,
     inCart: false,
     cartSeat: null as 'driver' | 'passenger' | null,
     cartMph: 0,
-    cartCam: 'first' as 'first' | 'third',
+    cartCam: 'third' as 'first' | 'third',
+    cartDrifting: false,
+    cartDriftTier: 0 as 0 | 1 | 2,
+    cartBoostActive: false,
     nearCartSeat: null as 'driver' | 'passenger' | null,
     distFromBallYards: 0,
     underfootSurface: 'tee' as GolfSurface,
@@ -1007,6 +1013,12 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const courseGroupRef = useRef<THREE.Group | null>(null);
   const particlesRef = useRef<ParticleBurst[]>([]);
+  const particleGeoRef = useRef<THREE.SphereGeometry | null>(null);
+  const landingLabelRef = useRef<HTMLDivElement | null>(null);
+  const intermissionTimerRef = useRef<number | null>(null);
+  const lmbDownAtRef = useRef<number>(0);
+  const rmbDraggingRef = useRef<boolean>(false);
+  const mouseChargeStartedRef = useRef<boolean>(false);
   const holeRebuildFnRef = useRef<((idx: number) => void) | null>(null);
   const lastMinimapDrawRef = useRef(0);
 
@@ -1015,12 +1027,16 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
   const cartVisualsRef = useRef<Map<string, GolfCartVisual>>(new Map());
   const localCartIdRef = useRef<string | null>(null);
   const localCartSeatRef = useRef<'driver' | 'passenger' | null>(null);
-  const cartCamModeRef = useRef<'first' | 'third'>('first');
+  const cartCamModeRef = useRef<'first' | 'third'>('third');
   const hornSeqRef = useRef(0);
   const warnedGreenCartRef = useRef(false);
   const nearCartSeatRef = useRef<'driver' | 'passenger' | null>(null);
   const cartRebuildFnRef = useRef<((hole: GolfHoleDef) => void) | null>(null);
   const localCartAvatarRigRef = useRef<RemoteGolferRig | null>(null);
+  const lastDriftSparkRef = useRef(0);
+  const driftTierHudRef = useRef<0 | 1 | 2>(0);
+  const cartDriftingHudRef = useRef(false);
+  const cartBoostHudRef = useRef(false);
 
   const showBanner = (text: string, color = '#4ade80', durationMs = 2600) => {
     bannerTextRef.current = text;
@@ -1133,6 +1149,12 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         const exitPos = getCartExitWorldPos(cart, seat, hole);
         playerPosRef.current = { x: exitPos.x, y: getTerrainHeight(hole, exitPos.x, exitPos.z), z: exitPos.z };
         cart.speed *= 0.35;
+        const bNow = ballRef.current;
+        const distToBallYds = Math.hypot(bNow.x - exitPos.x, bNow.z - exitPos.z) * YARDS_PER_UNIT;
+        if (distToBallYds <= 12) {
+          yawRef.current = Math.atan2(bNow.x - exitPos.x, bNow.z - exitPos.z);
+          pitchRef.current = clubIdRef.current === 'putter' ? -0.22 : -0.09;
+        }
       }
       playerVelYRef.current = 0;
       playerJumpOffsetRef.current = 0;
@@ -1193,7 +1215,22 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
       return !driverId && !passengerId;
     });
     if (!freeCart) {
-      showBanner('ALL CARTS ARE IN USE', '#fbbf24', 1800);
+      if (cartsRef.current.length < 8 && sceneRef.current) {
+        const spot = findSafeCartSpotNear(hole, playerPosRef.current.x, playerPosRef.current.z, yawRef.current);
+        const id = `cart-${cartsRef.current.length}`;
+        const spawned = createGolfCartState(id, hole, spot.x, spot.z, yawRef.current);
+        cartsRef.current.push(spawned);
+        const accents = [0x10b981, 0x0284c7, 0xd97706, 0x7c3aed, 0xf43f5e, 0x06b6d4];
+        const visual = buildGolfCartMesh(accents[cartsRef.current.length % accents.length]);
+        syncGolfCartVisual(visual, spawned);
+        sceneRef.current.add(visual.group);
+        cartVisualsRef.current.set(id, visual);
+        soundEngine.playSfx('uiClick');
+        showBanner('SPAWNED NEW GO-KART! · PRESS G TO DRIVE', '#38bdf8', 2000);
+        broadcastNow(true);
+        return;
+      }
+      showBanner('ALL 8 GO-KARTS ARE IN USE', '#fbbf24', 1800);
       return;
     }
     const spot = findSafeCartSpotNear(hole, playerPosRef.current.x, playerPosRef.current.z, yawRef.current);
@@ -1344,7 +1381,11 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         par: hole.par,
       });
       intermissionRef.current = true;
-      window.setTimeout(() => {
+      if (intermissionTimerRef.current !== null) {
+        window.clearTimeout(intermissionTimerRef.current);
+      }
+      intermissionTimerRef.current = window.setTimeout(() => {
+        intermissionTimerRef.current = null;
         if (hasMore) {
           onBroadcastHoleAdvance({
             roomId,
@@ -1436,7 +1477,8 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
             const hole = holes[holeIndexRef.current];
             const surf = sampleSurface(hole, r.bx, r.bz).surface;
             const col = surf === 'sand' ? 0xe7d5a8 : 0x65a30d;
-            const geo = new THREE.SphereGeometry(0.08, 6, 6);
+            const geo = particleGeoRef.current ?? new THREE.SphereGeometry(0.08, 6, 6);
+            if (!particleGeoRef.current) particleGeoRef.current = geo;
             for (let i = 0; i < 8; i++) {
               const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col }));
               m.position.set(r.bx, r.by + 0.08, r.bz);
@@ -1516,6 +1558,12 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+
+    // Clear focus left over from lobby modal buttons so Enter/Space never re-triggers them
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const mountBlurRaf = requestAnimationFrame(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -1605,7 +1653,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
 
     // Golf cart spawner & 3D meshes
     const cartVisualsMap = cartVisualsRef.current;
-    const CART_ACCENTS = [0x10b981, 0x0284c7, 0xd97706, 0x7c3aed];
+    const CART_ACCENTS = [0x10b981, 0x0284c7, 0xd97706, 0x7c3aed, 0xf43f5e, 0x06b6d4];
     const rebuildCartsForHole = (hole: GolfHoleDef) => {
       cartVisualsMap.forEach((v) => {
         scene.remove(v.group);
@@ -1686,7 +1734,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     ballBeacon.visible = false;
     scene.add(ballBeacon);
 
-    // 3D Ballistic Aim Arc + Landing Zone Ring
+    // 3D Ballistic Aim Arc (airborne carry + separate ground roll) & Landing Bullseye
     const arcMaxPts = 180;
     const arcPositions = new Float32Array(arcMaxPts * 3);
     const arcGeo = new THREE.BufferGeometry();
@@ -1701,18 +1749,93 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     const arcLine = new THREE.Line(arcGeo, arcMat);
     scene.add(arcLine);
 
-    const landingRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.55, 0.92, 32),
+    const rollMaxPts = 40;
+    const rollPositions = new Float32Array(rollMaxPts * 3);
+    const rollGeo = new THREE.BufferGeometry();
+    rollGeo.setAttribute('position', new THREE.BufferAttribute(rollPositions, 3));
+    const rollMat = new THREE.LineDashedMaterial({
+      color: 0xffffff,
+      dashSize: 0.55,
+      gapSize: 0.45,
+      transparent: true,
+      opacity: 0.5,
+    });
+    const rollLine = new THREE.Line(rollGeo, rollMat);
+    rollLine.visible = false;
+    scene.add(rollLine);
+
+    const landingCenterDot = new THREE.Mesh(
+      new THREE.CircleGeometry(0.32, 24),
       new THREE.MeshBasicMaterial({
         color: 0x4ade80,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    landingCenterDot.rotation.x = -Math.PI / 2;
+    landingCenterDot.visible = false;
+    scene.add(landingCenterDot);
+
+    const landingRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.75, 1.08, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x4ade80,
+        transparent: true,
+        opacity: 0.9,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
     landingRing.rotation.x = -Math.PI / 2;
     scene.add(landingRing);
+
+    const landingOuterRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.45, 1.72, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x4ade80,
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    landingOuterRing.rotation.x = -Math.PI / 2;
+    scene.add(landingOuterRing);
+
+    const landingBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.14, 1.8, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x4ade80,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    landingBeam.visible = false;
+    scene.add(landingBeam);
+
+    // 12 crisp animated 3D trajectory beads along the airborne shot arc
+    const beadCount = 12;
+    const arcBeads: THREE.Mesh[] = [];
+    const beadGeo = new THREE.SphereGeometry(0.075, 10, 10);
+    for (let bi = 0; bi < beadCount; bi++) {
+      const bMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const bead = new THREE.Mesh(beadGeo, bMat);
+      bead.visible = false;
+      scene.add(bead);
+      arcBeads.push(bead);
+    }
+
+    // Shared particle geometry (avoids disposing geometry still used by sibling bursts)
+    const particleGeo = new THREE.SphereGeometry(0.08, 6, 6);
+    particleGeoRef.current = particleGeo;
 
     // 3D Shot Flight Tracer Ribbon
     const tracerMaxPts = 260;
@@ -1840,10 +1963,9 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     });
 
     const spawnBurst = (wx: number, wy: number, wz: number, color: number, count: number, speed = 4.5) => {
-      const geo = new THREE.SphereGeometry(0.08, 6, 6);
-      const mat = new THREE.MeshBasicMaterial({ color });
+      const geo = particleGeoRef.current ?? particleGeo;
       for (let i = 0; i < count; i++) {
-        const m = new THREE.Mesh(geo, mat.clone());
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
         m.position.set(wx, wy, wz);
         const a = Math.random() * Math.PI * 2;
         const sp = speed * (0.4 + Math.random() * 0.7);
@@ -1881,10 +2003,18 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
 
       swingSeqRef.current += 1;
       lastSwingPowerRef.current = clampedPower;
-      launchGolfShot(b, hole, yawRef.current, clampedPower, activeClub);
+      const isPutter = GOLF_CLUBS[activeClub].kind === 'putter';
+      let shotYaw = yawRef.current;
+      let effectivePower = clampedPower;
+      if (!isPutter && clampedPower > 0.95) {
+        const excess = (clampedPower - 0.95) / 0.05;
+        shotYaw += (Math.random() - 0.5) * 2 * excess * 0.095;
+        effectivePower = Math.min(1.05, clampedPower * (1 + excess * 0.05));
+        showBanner('OVERPOWERED! SLIGHT SCATTER', '#fb923c', 1600);
+      }
+      launchGolfShot(b, hole, shotYaw, effectivePower, activeClub);
       swingAtRef.current = performance.now();
       playerMovingRef.current = false;
-      const isPutter = GOLF_CLUBS[activeClub].kind === 'putter';
       soundEngine.playSfx(isPutter ? 'golfPutt' : 'golfSwing');
 
       const turfColor =
@@ -1969,14 +2099,16 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         if (GOLF_CLUB_ORDER[idx]) selectClub(GOLF_CLUB_ORDER[idx]);
         return;
       }
-      if (e.code === 'Enter' && !e.repeat) {
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
-        startChargeIfReady();
+        e.stopPropagation();
+        if (!e.repeat) startChargeIfReady();
         return;
       }
-      if (e.code === 'Space' && !e.repeat) {
+      if (e.code === 'Space') {
         e.preventDefault();
-        if (!localCartIdRef.current && playerJumpOffsetRef.current <= 0.01) {
+        e.stopPropagation();
+        if (!e.repeat && !chargingRef.current && !localCartIdRef.current && playerJumpOffsetRef.current <= 0.01) {
           playerVelYRef.current = SCOUT_JUMP_VEL;
         }
       }
@@ -1989,10 +2121,30 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         setScorecardOpen(false);
         return;
       }
-      if (e.code === 'Enter' && chargingRef.current) {
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (chargingRef.current) {
+          chargingRef.current = false;
+          executeShot(chargePowerRef.current);
+          chargePowerRef.current = 0;
+        }
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    const onBlur = () => {
+      keysRef.current = {};
+      rmbDraggingRef.current = false;
+      mouseChargeStartedRef.current = false;
+      if (chargingRef.current) {
         chargingRef.current = false;
-        executeShot(chargePowerRef.current);
         chargePowerRef.current = 0;
+        broadcastNow(true);
       }
     };
 
@@ -2003,11 +2155,22 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         if (chargingRef.current) {
           chargingRef.current = false;
           chargePowerRef.current = 0;
+          mouseChargeStartedRef.current = false;
           broadcastNow(true);
+        } else {
+          rmbDraggingRef.current = true;
         }
         return;
       }
       if (e.button === 0) {
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        if (inReachRef.current) {
+          if (startChargeIfReady()) {
+            lmbDownAtRef.current = performance.now();
+            mouseChargeStartedRef.current = true;
+          }
+          return;
+        }
         const wasLocked = document.pointerLockElement === renderer.domElement;
         if (!wasLocked && renderer.domElement.requestPointerLock) {
           try {
@@ -2015,23 +2178,46 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
           } catch {
             /* ignore */
           }
-          // First click acquires pointer lock cleanly without accidental 6% duff shot
-          return;
         }
-        startChargeIfReady();
       }
     };
 
     const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 2) {
+        rmbDraggingRef.current = false;
+        return;
+      }
       if (e.button === 0 && chargingRef.current) {
+        const heldMs = performance.now() - lmbDownAtRef.current;
+        const wasMouseUnlockedTap =
+          mouseChargeStartedRef.current &&
+          document.pointerLockElement !== renderer.domElement &&
+          heldMs < 130;
+        mouseChargeStartedRef.current = false;
         chargingRef.current = false;
+        if (wasMouseUnlockedTap) {
+          chargePowerRef.current = 0;
+          broadcastNow(true);
+          if (renderer.domElement.requestPointerLock) {
+            try {
+              renderer.domElement.requestPointerLock();
+            } catch {
+              /* ignore */
+            }
+          }
+          return;
+        }
         executeShot(chargePowerRef.current);
         chargePowerRef.current = 0;
       }
     };
 
     const onMouseMove = (e: MouseEvent) => {
-      if (document.pointerLockElement !== renderer.domElement && e.buttons !== 1) return;
+      if (chargingRef.current) return;
+      const isLocked = document.pointerLockElement === renderer.domElement;
+      const canDragLook =
+        rmbDraggingRef.current || (e.buttons === 1 && !inReachRef.current);
+      if (!isLocked && !canDragLook) return;
       const sens = 0.0024;
       yawRef.current -= e.movementX * sens;
       pitchRef.current = Math.max(-0.85, Math.min(0.55, pitchRef.current - e.movementY * sens));
@@ -2060,8 +2246,9 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
       renderer.setSize(w, h);
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onBlur);
     window.addEventListener('resize', onResize);
     window.addEventListener('mouseup', onMouseUp);
     window.addEventListener('mousemove', onMouseMove);
@@ -2124,11 +2311,14 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         : WALK_EYE_HEIGHT;
       eyeHeightRef.current += (targetEye - eyeHeightRef.current) * (1 - Math.exp(-12 * dt));
 
-      // Power charging oscillation + live ~10 Hz broadcast so friends see backswing!
+      // Smooth predictable linear triangle power ramp (slower for putter precision)
       if (chargingRef.current) {
+        const isPutter = GOLF_CLUBS[clubIdRef.current].kind === 'putter';
+        const rampRate = isPutter ? 0.62 : 0.85;
         const elapsed = (nowMs - chargeStartMsRef.current) / 1000;
-        const wave = 0.5 - 0.5 * Math.cos(Math.min(elapsed * 1.45, Math.PI * 4));
-        chargePowerRef.current = Math.max(0.06, Math.min(1, wave));
+        const cycle = (elapsed * rampRate) % 2;
+        const tri = cycle <= 1 ? cycle : 2 - cycle;
+        chargePowerRef.current = Math.max(0.08, Math.min(1, 0.08 + tri * 0.92));
         if (Math.abs(chargePowerRef.current - lastBroadcastChargeRef.current) >= 0.025) {
           broadcastNow(false);
         }
@@ -2240,34 +2430,110 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         tracerLine.visible = false;
       }
 
-      // Update 3D Aim Arc & Landing Ring when on foot inside SWING_REACH
+      // Update 3D Aim Arc (airborne + roll) & Landing Bullseye when on foot inside SWING_REACH
       let previewLanding: { x: number; z: number; surface: GolfSurface } | null = null;
       let predictedCarry = 0;
+      let predictedTotal = 0;
+      let predictedLandingSurface: GolfSurface = 'fairway';
+      const distToPinYardsNow = Math.hypot(hole.cup.x - b.x, hole.cup.z - b.z) * YARDS_PER_UNIT;
+      const idealPinPower = Math.max(
+        0.22,
+        Math.min(
+          0.92,
+          distToPinYardsNow / Math.max(1, GOLF_CLUBS[clubIdRef.current].maxYards)
+        )
+      );
+      const idlePreviewPower = distToPinYardsNow > GOLF_CLUBS[clubIdRef.current].maxYards ? 0.85 : idealPinPower;
+
       if (inReach && !matchDoneRef.current) {
+        // Teedle-style [ / ] fine-tune aim nudge (preserves Q/E club switching & C crouch)
+        if (keysRef.current['[']) yawRef.current += 0.85 * dt;
+        if (keysRef.current[']']) yawRef.current -= 0.85 * dt;
+
         aimYawRef.current = yawRef.current;
-        const previewPower = chargingRef.current ? chargePowerRef.current : 0.78;
+        const previewPower = chargingRef.current ? chargePowerRef.current : idlePreviewPower;
         const preview = computeTrajectoryPreview(b, hole, yawRef.current, previewPower, clubIdRef.current);
         predictedCarry = preview.carryYards;
-        const count = Math.min(arcMaxPts, preview.points.length);
+        predictedTotal = preview.totalYards;
+
+        const totalPts = preview.points.length;
+        const flightEndIdx = Math.max(0, Math.min(totalPts - 1, preview.flightEndIndex));
+        const arcCount = Math.min(arcMaxPts, flightEndIdx + 1);
         const pAttr = arcGeo.attributes.position as THREE.BufferAttribute;
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < arcCount; i++) {
           const pt = preview.points[i];
           pAttr.setXYZ(i, pt.x, pt.y, pt.z);
         }
-        arcGeo.setDrawRange(0, count);
+        arcGeo.setDrawRange(0, arcCount);
         pAttr.needsUpdate = true;
         arcLine.computeLineDistances();
-        arcLine.visible = count >= 2;
-        arcMat.color.set(chargingRef.current ? 0xfde047 : GOLF_CLUBS[clubIdRef.current].color);
+        arcLine.visible = arcCount >= 2;
+        const arcColorHex = chargingRef.current
+          ? previewPower > 0.95
+            ? 0xef4444
+            : 0xfde047
+          : new THREE.Color(GOLF_CLUBS[clubIdRef.current].color).getHex();
+        arcMat.color.setHex(arcColorHex);
+
+        // Separate softer dashed roll line after landing
+        const rollPtsCount = Math.min(rollMaxPts, totalPts - flightEndIdx);
+        if (rollPtsCount >= 2 && GOLF_CLUBS[clubIdRef.current].kind !== 'putter') {
+          const rAttr = rollGeo.attributes.position as THREE.BufferAttribute;
+          for (let i = 0; i < rollPtsCount; i++) {
+            const pt = preview.points[flightEndIdx + i];
+            rAttr.setXYZ(i, pt.x, pt.y, pt.z);
+          }
+          rollGeo.setDrawRange(0, rollPtsCount);
+          rAttr.needsUpdate = true;
+          rollLine.computeLineDistances();
+          rollMat.color.setHex(chargingRef.current && previewPower > 0.95 ? 0xf87171 : 0xffffff);
+          rollLine.visible = true;
+        } else {
+          rollLine.visible = false;
+        }
+
+        // Animate crisp trajectory beads strictly along the airborne segment, skipping near camera
+        for (let bi = 0; bi < arcBeads.length; bi++) {
+          const bead = arcBeads[bi];
+          if (arcCount < 4) {
+            bead.visible = false;
+            continue;
+          }
+          const rawT = ((bi / arcBeads.length) + nowSec * 0.4) % 1;
+          const t = 0.12 + rawT * 0.84;
+          const ptIdx = Math.min(arcCount - 1, Math.floor(t * (arcCount - 1)));
+          const pt = preview.points[ptIdx];
+          bead.position.set(pt.x, pt.y + 0.06, pt.z);
+          const camDist = bead.position.distanceTo(camera.position);
+          if (camDist < 4.5) {
+            bead.visible = false;
+            continue;
+          }
+          const distScale = Math.max(0.55, Math.min(2.1, camDist * 0.016));
+          bead.scale.setScalar(distScale * (0.9 + Math.sin(nowSec * 5 + bi) * 0.12));
+          (bead.material as THREE.MeshBasicMaterial).color.setHex(
+            chargingRef.current && previewPower > 0.95 ? 0xf87171 : 0xffffff
+          );
+          bead.visible = true;
+        }
 
         if (preview.landing) {
+          predictedLandingSurface = preview.landing.surface;
           previewLanding = {
             x: preview.landing.x,
             z: preview.landing.z,
             surface: preview.landing.surface,
           };
+          landingCenterDot.visible = true;
           landingRing.visible = true;
-          landingRing.position.set(preview.landing.x, preview.landing.y + 0.04, preview.landing.z);
+          landingOuterRing.visible = true;
+          landingBeam.visible = true;
+          landingCenterDot.position.set(preview.landing.x, preview.landing.y + 0.06, preview.landing.z);
+          landingRing.position.set(preview.landing.x, preview.landing.y + 0.05, preview.landing.z);
+          landingOuterRing.position.set(preview.landing.x, preview.landing.y + 0.04, preview.landing.z);
+          const outerPulse = 1 + Math.sin(nowSec * 5) * 0.14;
+          landingOuterRing.scale.setScalar(outerPulse);
+          landingBeam.position.set(preview.landing.x, preview.landing.y + 0.9, preview.landing.z);
           const ringColor =
             preview.landing.surface === 'water'
               ? 0xef4444
@@ -2276,13 +2542,54 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
               : preview.landing.surface === 'green' || preview.landing.surface === 'fairway'
               ? 0x4ade80
               : 0xa3e635;
+          (landingCenterDot.material as THREE.MeshBasicMaterial).color.setHex(ringColor);
           (landingRing.material as THREE.MeshBasicMaterial).color.setHex(ringColor);
+          (landingOuterRing.material as THREE.MeshBasicMaterial).color.setHex(ringColor);
+          (landingBeam.material as THREE.MeshBasicMaterial).color.setHex(ringColor);
+
+          const llEl = landingLabelRef.current;
+          if (llEl) {
+            const lp = new THREE.Vector3(
+              preview.landing.x,
+              preview.landing.y + 2.25,
+              preview.landing.z
+            ).project(camera);
+            if (lp.z < 1 && lp.z > -1) {
+              const sMeta = surfaceLabel(preview.landing.surface);
+              const badgeColor =
+                preview.landing.surface === 'water'
+                  ? '#f87171'
+                  : preview.landing.surface === 'sand'
+                  ? '#fcd34d'
+                  : sMeta.color;
+              llEl.style.display = 'flex';
+              llEl.style.left = `${(lp.x * 0.5 + 0.5) * container.clientWidth}px`;
+              llEl.style.top = `${(-lp.y * 0.5 + 0.5) * container.clientHeight}px`;
+              llEl.style.color = badgeColor;
+              llEl.textContent =
+                preview.landing.surface === 'water'
+                  ? `${preview.carryYards} yd · WATER!`
+                  : `${preview.carryYards} yd · ${sMeta.text}`;
+            } else {
+              llEl.style.display = 'none';
+            }
+          }
         } else {
+          landingCenterDot.visible = false;
           landingRing.visible = false;
+          landingOuterRing.visible = false;
+          landingBeam.visible = false;
+          if (landingLabelRef.current) landingLabelRef.current.style.display = 'none';
         }
       } else {
         arcLine.visible = false;
+        rollLine.visible = false;
+        landingCenterDot.visible = false;
         landingRing.visible = false;
+        landingOuterRing.visible = false;
+        landingBeam.visible = false;
+        if (landingLabelRef.current) landingLabelRef.current.style.display = 'none';
+        for (const bead of arcBeads) bead.visible = false;
       }
 
       // ── Step Carts (Local Driver Physics + Remote Cart Interpolation) ─────
@@ -2316,6 +2623,26 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
             yawRef.current += cart.yaw - prevYaw;
           }
           if (ce.hitTree) soundEngine.playSfx('golfBounce');
+          cartDriftingHudRef.current = Boolean(ce.drifting);
+          driftTierHudRef.current = ce.driftTier ?? 0;
+          cartBoostHudRef.current = cart.driftBoostTimer > 0;
+          if (ce.drifting && nowMs - lastDriftSparkRef.current > 70) {
+            lastDriftSparkRef.current = nowMs;
+            const bX = cart.x - Math.sin(cart.yaw) * 0.95;
+            const bZ = cart.z - Math.cos(cart.yaw) * 0.95;
+            const sparkCol =
+              ce.driftTier === 2 ? 0xfde047 : ce.driftTier === 1 ? 0x38bdf8 : 0xe2e8f0;
+            spawnBurst(bX, cart.y + 0.2, bZ, sparkCol, 4, 2.5);
+          }
+          if (ce.driftBoostTriggered) {
+            soundEngine.playSfx('golfBoost');
+            spawnBurst(cart.x, cart.y + 0.4, cart.z, ce.driftBoostTriggered === 2 ? 0xfde047 : 0x38bdf8, 12, 4.2);
+            showBanner(
+              ce.driftBoostTriggered === 2 ? 'SUPER DRIFT BOOST!' : 'MINI-TURBO!',
+              ce.driftBoostTriggered === 2 ? '#fde047' : '#38bdf8',
+              1200
+            );
+          }
           if (ce.onGreen && !warnedGreenCartRef.current) {
             warnedGreenCartRef.current = true;
             showBanner('CAREFUL ON THE GREEN!', '#fbbf24', 1800);
@@ -2363,7 +2690,11 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
           }
         }
         const visual = cartVisualsMap.get(cart.id);
-        if (visual) syncGolfCartVisual(visual, cart);
+        if (visual) {
+          syncGolfCartVisual(visual, cart);
+          const isMy1pCart = cart.id === activeCartId && cartCamModeRef.current === 'first';
+          visual.steeringWheel.visible = !isMy1pCart;
+        }
       }
 
       // Detect nearest cart prompt when on foot
@@ -2401,12 +2732,12 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
           const backX = Math.sin(activeCart.yaw);
           const backZ = Math.cos(activeCart.yaw);
           const chasePos = new THREE.Vector3(
-            activeCart.x - backX * 5.6,
-            activeCart.y + 2.75,
-            activeCart.z - backZ * 5.6
+            activeCart.x - backX * 6.4,
+            activeCart.y + 3.25,
+            activeCart.z - backZ * 6.4
           );
-          camera.position.lerp(chasePos, 1 - Math.exp(-8.5 * dt));
-          camera.lookAt(activeCart.x + backX * 2.4, activeCart.y + 1.15, activeCart.z + backZ * 2.4);
+          camera.position.lerp(chasePos, 1 - Math.exp(-8 * dt));
+          camera.lookAt(activeCart.x + backX * 6.8, activeCart.y + 1.15, activeCart.z + backZ * 6.8);
           updateRemoteGolferRig(localCartAvatarRig, {
             px: seatPos.x,
             pz: seatPos.z,
@@ -2553,7 +2884,9 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         pt.life += dt;
         if (pt.life >= pt.maxLife) {
           scene.remove(pt.mesh);
-          disposeObject3D(pt.mesh);
+          const mat = pt.mesh.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat.dispose();
           particlesRef.current.splice(i, 1);
           continue;
         }
@@ -2672,16 +3005,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         if (hctx) {
           hctx.clearRect(0, 0, hc.width, hc.height);
           if (!matchDoneRef.current) {
-            if (activeCart && localCartSeatRef.current && cartCamModeRef.current === 'first') {
-              drawFirstPersonGolfCartOverlay(hctx, hc.width, hc.height, {
-                avatar: localPlayer.avatar,
-                seat: localCartSeatRef.current,
-                steer: activeCart.steer,
-                speedUnits: activeCart.speed,
-                boosting: localCartSeatRef.current === 'driver' && Boolean(keysRef.current['shift']) && Math.abs(activeCart.speed) > 2,
-                nowSec,
-              });
-            } else if (!activeCart && !b.sunk) {
+            if (!activeCart && !b.sunk) {
               drawFirstPersonGolfHands(hctx, hc.width, hc.height, {
                 avatar: localPlayer.avatar,
                 clubId: clubIdRef.current,
@@ -2739,13 +3063,19 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
           distYards,
           lie,
           chargePct: chargingRef.current ? chargePowerRef.current : 0,
+          previewPowerPct: idlePreviewPower,
           predictedCarryYards: predictedCarry,
+          predictedTotalYards: predictedTotal,
+          landingSurface: predictedLandingSurface,
           inReach,
           crouching: isCrouching,
           inCart: Boolean(activeCart),
           cartSeat: activeCart ? localCartSeatRef.current : null,
           cartMph: activeCart ? Math.round(Math.abs(activeCart.speed) * CART_MPH_FACTOR) : 0,
           cartCam: cartCamModeRef.current,
+          cartDrifting: Boolean(activeCart && cartDriftingHudRef.current),
+          cartDriftTier: activeCart ? driftTierHudRef.current : 0,
+          cartBoostActive: Boolean(activeCart && cartBoostHudRef.current),
           nearCartSeat: nearCartSeatRef.current,
           distFromBallYards,
           underfootSurface,
@@ -2760,9 +3090,15 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
     rafId = requestAnimationFrame(tick);
 
     return () => {
+      cancelAnimationFrame(mountBlurRaf);
       cancelAnimationFrame(rafId);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
+      if (intermissionTimerRef.current !== null) {
+        window.clearTimeout(intermissionTimerRef.current);
+        intermissionTimerRef.current = null;
+      }
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onBlur);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('mousemove', onMouseMove);
@@ -2788,6 +3124,8 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         disposeRemoteGolferRig(localCartAvatarRigRef.current);
         localCartAvatarRigRef.current = null;
       }
+      particleGeo.dispose();
+      particleGeoRef.current = null;
       Object.values(sharedTex).forEach((t) => t.dispose());
       disposeObject3D(scene);
       renderer.dispose();
@@ -2817,6 +3155,12 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
 
       {/* Remote nameplates layer */}
       <div ref={namePlatesLayerRef} className="fixed inset-0 pointer-events-none z-10" />
+
+      {/* 3D-projected floating landing badge */}
+      <div
+        ref={landingLabelRef}
+        className="fixed hidden pointer-events-none z-20 -translate-x-1/2 -translate-y-full items-center px-2 py-0.5 rounded-md bg-slate-950/80 border border-white/20 font-mono text-[10px] font-bold whitespace-nowrap shadow-lg"
+      />
 
       {/* 1st-Person Hands + Active Golf Club Canvas */}
       <canvas
@@ -2866,7 +3210,18 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
             <div>
               <div className="text-[9px] font-pixel text-slate-400">WIND</div>
               <div className="font-mono text-xs font-bold text-sky-200">
-                {currentHole.wind.mph} mph
+                {currentHole.wind.mph} mph{' '}
+                <span className="text-[9px] text-sky-300/80">
+                  {(() => {
+                    const aimX = Math.sin(aimYawRef.current);
+                    const aimZ = Math.cos(aimYawRef.current);
+                    const wLen = Math.hypot(currentHole.wind.x, currentHole.wind.z) || 1;
+                    const dot = (currentHole.wind.x * aimX + currentHole.wind.z * aimZ) / wLen;
+                    if (dot > 0.45) return 'TAIL';
+                    if (dot < -0.45) return 'HEAD';
+                    return 'CROSS';
+                  })()}
+                </span>
               </div>
             </div>
           </div>
@@ -2889,14 +3244,20 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
             )}
             <button
               type="button"
-              onClick={warpToBall}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                warpToBall();
+              }}
               className="font-pixel text-[9px] px-1.5 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/40 text-sky-200 border border-sky-400/35 cursor-pointer transition"
             >
               TO BALL (R)
             </button>
             <button
               type="button"
-              onClick={toggleCameraMode}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                toggleCameraMode();
+              }}
               className="font-pixel text-[9px] px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
             >
               {hud.inCart ? (hud.cartCam === 'first' ? '1P CART' : '3P CART') : cameraMode === 'stance' ? 'STANCE' : 'FOLLOW'}
@@ -2918,7 +3279,10 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setScorecardOpen((v) => !v)}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setScorecardOpen((v) => !v);
+            }}
             className="hud-glass rounded-lg px-2.5 py-1.5 text-[10px] font-pixel text-slate-100 border border-white/15 hover:bg-white/15 cursor-pointer"
           >
             SCORES
@@ -2949,7 +3313,7 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
       {!pointerLocked && !hud.sunk && !matchDone && (
         <div className="fixed top-5 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
           <div className="hud-glass rounded-lg border border-white/15 px-3 py-1 text-[10px] font-mono text-slate-200">
-            Click to look · WASD Walk · G Cart · Hold LMB/Enter to swing
+            Drag RMB or click to look · Hold LMB / Enter to swing · [ / ] Fine Aim
           </div>
         </div>
       )}
@@ -2989,7 +3353,10 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
               <button
                 key={id}
                 type="button"
-                onClick={() => selectClub(id)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  selectClub(id);
+                }}
                 className={`relative rounded-lg px-2.5 py-1.5 border text-center cursor-pointer transition min-w-[44px] ${
                   active
                     ? 'bg-emerald-400 text-emerald-950 border-emerald-200 font-bold shadow-md'
@@ -3012,72 +3379,162 @@ export const GolfArena: React.FC<GolfArenaProps> = ({
         </div>
       </div>
 
-      {/* Context Action Pill above Bottom-Center Swing Power Bar */}
-      {!hud.sunk && !matchDone && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
-          {hud.inCart ? (
-            <div className="hud-glass rounded-lg border border-emerald-400/40 px-3 py-1 font-pixel text-[10px] text-emerald-200">
+      {/* Bottom-Center Context Pill + Swing Power / Cart HUD (unified stack prevents overlap) */}
+      <div
+        data-golf-ui="true"
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 pointer-events-none"
+      >
+        {!hud.sunk && !matchDone && (
+          hud.inCart ? (
+            <div className="hud-glass rounded-lg border border-emerald-400/40 px-3 py-1 font-pixel text-[10px] text-emerald-200 whitespace-nowrap">
               {hud.cartSeat === 'driver'
-                ? 'WASD Drive · Shift Turbo · Space Brake · F Horn · G Exit · V Cam'
+                ? 'WASD Drive · Shift Turbo · Space Drift · F Horn · G Exit · V Cam'
                 : 'SHOTGUN · G Exit · V Cam'}
             </div>
           ) : hud.nearCartSeat ? (
-            <div className="hud-glass rounded-lg border border-emerald-400/45 px-3 py-1 font-pixel text-[10px] text-emerald-300">
+            <div className="hud-glass rounded-lg border border-emerald-400/45 px-3 py-1 font-pixel text-[10px] text-emerald-300 whitespace-nowrap">
               {hud.nearCartSeat === 'driver' ? 'PRESS G TO DRIVE CART' : 'PRESS G TO RIDE SHOTGUN'}
             </div>
           ) : hud.inReach ? (
-            <div className="hud-glass rounded-lg border border-amber-400/45 px-3 py-1 font-pixel text-[10px] text-amber-200">
-              {hud.chargePct > 0 ? 'RELEASE TO SWING · RMB CANCEL' : 'READY · HOLD LMB / ENTER TO SWING'}
+            <div className="hud-glass rounded-lg border border-amber-400/45 px-3 py-1 font-pixel text-[10px] text-amber-200 whitespace-nowrap">
+              {hud.chargePct > 0
+                ? 'RELEASE TO SWING · RMB CANCEL'
+                : 'READY · HOLD LMB OR ENTER TO SWING'}
             </div>
-          ) : null}
-        </div>
-      )}
+          ) : null
+        )}
 
-      {/* Bottom-Center Swing Power Bar */}
-      <div
-        data-golf-ui="true"
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-glass-strong rounded-xl border border-white/15 px-4 py-2.5 min-w-[230px] shadow-xl pointer-events-none"
-      >
-        <div className="flex items-center justify-between text-[10px] font-pixel mb-1.5">
-          <span className="text-slate-300">
-            {hud.chargePct > 0 ? `POWER ${Math.round(hud.chargePct * 100)}%` : 'SWING POWER'}
-          </span>
-          <span className="text-amber-300 font-mono">
-            {hud.inReach ? `~${hud.predictedCarryYards} yd` : `${hud.distFromBallYards} yd away`}
-          </span>
-        </div>
-        <div className="h-3 rounded-md bg-slate-950/80 border border-white/15 overflow-hidden">
-          <div
-            className="h-full transition-[width] duration-75"
-            style={{
-              width: `${Math.round((hud.chargePct > 0 ? hud.chargePct : 0) * 100)}%`,
-              backgroundColor:
-                hud.chargePct < 0.45
-                  ? '#4ade80'
-                  : hud.chargePct < 0.78
-                  ? '#facc15'
-                  : '#ef4444',
-            }}
-          />
-        </div>
+        {hud.inCart ? (
+          <div className="hud-glass-strong rounded-xl border border-emerald-400/35 px-4 py-2.5 min-w-[290px] shadow-xl">
+            <div className="flex items-center justify-between gap-4 text-[10px] font-pixel">
+              <div className="flex items-center gap-1.5">
+                <span className="text-emerald-300">
+                  {hud.cartSeat === 'driver' ? 'GO-KART' : 'SHOTGUN SEAT'}
+                </span>
+                {hud.cartBoostActive && (
+                  <span className="rounded px-1.5 py-0.5 text-[8px] bg-amber-400/25 border border-amber-300/60 text-amber-200">
+                    TURBO!
+                  </span>
+                )}
+                {hud.cartDrifting && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[8px] border ${
+                      hud.cartDriftTier === 2
+                        ? 'bg-amber-400/25 border-amber-300 text-amber-200'
+                        : hud.cartDriftTier === 1
+                        ? 'bg-sky-400/25 border-sky-300 text-sky-200'
+                        : 'bg-slate-400/20 border-slate-300/50 text-slate-200'
+                    }`}
+                  >
+                    {hud.cartDriftTier === 2 ? 'SUPER DRIFT' : hud.cartDriftTier === 1 ? 'DRIFT T1' : 'DRIFT'}
+                  </span>
+                )}
+              </div>
+              <span className="font-mono text-sm font-black text-white">
+                {hud.cartMph} <span className="text-[10px] text-slate-400">MPH</span>
+              </span>
+            </div>
+            <div className="mt-1.5 h-2 rounded-md bg-slate-950/80 border border-white/15 overflow-hidden">
+              <div
+                className={`h-full transition-[width] duration-75 ${
+                  hud.cartBoostActive
+                    ? 'bg-amber-300'
+                    : hud.cartDriftTier === 2
+                    ? 'bg-amber-400'
+                    : hud.cartDriftTier === 1
+                    ? 'bg-sky-400'
+                    : 'bg-emerald-400'
+                }`}
+                style={{ width: `${Math.min(100, Math.round((hud.cartMph / 32) * 100))}%` }}
+              />
+            </div>
+            <div className="mt-1.5 text-center text-[9px] font-mono text-slate-300">
+              Space+A/D: Drift · V: {hud.cartCam === 'third' ? '1P' : '3P'} Cam · F: Horn · H: Spawn Kart · G: Exit
+            </div>
+          </div>
+        ) : (
+          <div className="hud-glass-strong rounded-xl border border-white/15 px-4 py-2.5 min-w-[290px] shadow-xl">
+            <div className="flex items-center justify-between gap-2 text-[10px] font-pixel mb-1.5">
+              <span className="text-slate-300">
+                {hud.chargePct > 0
+                  ? hud.chargePct > 0.95
+                    ? `OVERPOWER ${Math.round(hud.chargePct * 100)}%`
+                    : `POWER ${Math.round(hud.chargePct * 100)}%`
+                  : `SWING POWER · ${Math.round(hud.previewPowerPct * 100)}%`}
+              </span>
+              {hud.inReach ? (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-amber-300 font-mono">
+                    {hud.predictedCarryYards}c · {hud.predictedTotalYards}t yd
+                  </span>
+                  <span
+                    className="rounded px-1 py-0.5 text-[8px] font-bold border border-white/15 bg-black/40"
+                    style={{ color: surfaceLabel(hud.landingSurface).color }}
+                  >
+                    {surfaceLabel(hud.landingSurface).text}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-amber-300 font-mono">{hud.distFromBallYards} yd away</span>
+              )}
+            </div>
+            <div className="relative h-3 rounded-md bg-slate-950/80 border border-white/15 overflow-hidden">
+              {/* Teedle-style 95-100% Red Overpower Scatter Zone */}
+              <div className="absolute right-0 top-0 bottom-0 w-[5%] bg-red-500/35 border-l border-red-400/60" />
+              {/* Idle preview ghost fill matching the 3D arc power 1:1 */}
+              {hud.inReach && hud.chargePct <= 0 && (
+                <div
+                  className="absolute left-0 top-0 bottom-0 bg-white/15 transition-[width] duration-100"
+                  style={{ width: `${Math.round(hud.previewPowerPct * 100)}%` }}
+                />
+              )}
+              <div
+                className="relative h-full transition-[width] duration-75"
+                style={{
+                  width: `${Math.round((hud.chargePct > 0 ? hud.chargePct : 0) * 100)}%`,
+                  backgroundColor:
+                    hud.chargePct > 0.95
+                      ? '#ef4444'
+                      : hud.chargePct < 0.45
+                      ? '#4ade80'
+                      : hud.chargePct < 0.8
+                      ? '#facc15'
+                      : '#fb923c',
+                }}
+              />
+              {hud.inReach && (
+                <div
+                  className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_6px_#38bdf8]"
+                  style={{
+                    left: `${Math.round(hud.previewPowerPct * 100)}%`,
+                  }}
+                  title="Previewed arc power"
+                />
+              )}
+            </div>
+            {hud.inReach && (
+              <div className="mt-1 text-center text-[9px] font-mono text-slate-400">
+                [ / ] Fine Aim · Hold LMB Swing · Stay &le;95% for pure accuracy
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bottom-Right Controls Legend */}
-      <div className="fixed bottom-4 right-4 z-30 pointer-events-none hidden xl:flex items-center gap-2 hud-glass rounded-xl px-3 py-2 text-[10px] font-mono text-slate-200 border border-white/15">
-        <span>Mouse Aim</span>
-        <span className="text-slate-500">·</span>
-        <span>WASD Walk/Drive</span>
-        <span className="text-slate-500">·</span>
-        <span>LMB Swing</span>
-        <span className="text-slate-500">·</span>
+      <div className="fixed bottom-4 right-4 z-30 pointer-events-none hidden xl:grid 2xl:flex grid-cols-2 items-center gap-x-2.5 gap-y-0.5 hud-glass rounded-xl px-3 py-2 text-[10px] font-mono text-slate-200 border border-white/15 whitespace-nowrap">
+        <span>RMB/Mouse Aim</span>
+        <span className="hidden 2xl:inline text-slate-500">·</span>
+        <span>WASD Move</span>
+        <span className="hidden 2xl:inline text-slate-500">·</span>
+        <span>Hold LMB/Enter Swing</span>
+        <span className="hidden 2xl:inline text-slate-500">·</span>
         <span>G Cart</span>
-        <span className="text-slate-500">·</span>
-        <span>H Call</span>
-        <span className="text-slate-500">·</span>
+        <span className="hidden 2xl:inline text-slate-500">·</span>
         <span>R Ball</span>
-        <span className="text-slate-500">·</span>
+        <span className="hidden 2xl:inline text-slate-500">·</span>
         <span>1–7 Club</span>
-        <span className="text-slate-500">·</span>
+        <span className="hidden 2xl:inline text-slate-500">·</span>
         <span>V Cam</span>
       </div>
 

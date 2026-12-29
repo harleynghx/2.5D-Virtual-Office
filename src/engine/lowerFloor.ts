@@ -116,10 +116,12 @@ function hasFurnitureAtTile(furniture: FurnitureItem[], tx: number, ty: number):
   return false;
 }
 
-function makeBaseLowerTiles(w: number, h: number): TileType[][] {
+function makeBaseLowerTiles(w: number, h: number, minX = 0): TileType[][] {
   return Array.from({ length: h }, (_, y) =>
     Array.from({ length: w }, (_, x): TileType => {
-      if (y === 0 || y === h - 1 || x === 0 || x === w - 1) return 'wall_top';
+      if (x < minX) return 'empty';
+      if (x === minX) return 'wall_top';
+      if (y === 0 || y === h - 1 || x === w - 1) return 'wall_top';
       if (y === 1) {
         if (x % 8 === 3 || x % 8 === 4) return 'window';
         return 'wall_front';
@@ -135,12 +137,13 @@ function paintRect(
   y0: number,
   x1: number,
   y1: number,
-  tile: TileType
+  tile: TileType,
+  minX = 0
 ): void {
   const h = tiles.length;
   const w = tiles[0]?.length ?? 0;
   for (let y = Math.max(2, y0); y <= Math.min(h - 2, y1); y++) {
-    for (let x = Math.max(1, x0); x <= Math.min(w - 2, x1); x++) {
+    for (let x = Math.max(minX + 1, x0); x <= Math.min(w - 2, x1); x++) {
       tiles[y][x] = tile;
     }
   }
@@ -207,18 +210,34 @@ export function ensureLowerFloor(layout: OfficeLayout): OfficeLayout {
       downDir: 'up',
     };
 
-    const tiles = makeBaseLowerTiles(w, h);
+    // Respect empty left-side columns on the upper floor so 1F never extends under void space
+    let minX = w;
+    for (let y = 0; y < layout.tiles.length; y++) {
+      const row = layout.tiles[y];
+      if (!row) continue;
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] !== 'empty' && x < minX) {
+          minX = x;
+          break;
+        }
+      }
+    }
+    if (minX >= w) minX = 0;
+
+    const tiles = makeBaseLowerTiles(w, h, minX);
     // Warm sunlit courtyard frame under the 2F atrium opening
-    paintRect(tiles, 27, 2, 38, 10, 'floor_lounge');
-    paintRect(tiles, 29, 2, 36, 7, 'floor_wood');
+    paintRect(tiles, 27, 2, 38, 10, 'floor_lounge', minX);
+    paintRect(tiles, 29, 2, 36, 7, 'floor_wood', minX);
     // Left 1F Café Bar
-    paintRect(tiles, 18, 3, 26, 12, 'floor_kitchen');
+    paintRect(tiles, 18, 3, 26, 12, 'floor_kitchen', minX);
     // Right 1F Chill & Arcade Lounge
-    paintRect(tiles, 39, 3, 51, 14, 'floor_carpet_blue');
-    // West 1F Quiet Study
-    paintRect(tiles, 2, 3, 15, 16, 'floor_carpet_amber');
+    paintRect(tiles, 39, 3, 51, 14, 'floor_carpet_blue', minX);
+    // West 1F Quiet Study (only when upper floor actually occupies the left wing)
+    if (minX <= 2) {
+      paintRect(tiles, 2, 3, 15, 16, 'floor_carpet_amber', minX);
+    }
     // South 1F Lobby walkway
-    paintRect(tiles, 28, 11, 38, 18, 'floor_wood');
+    paintRect(tiles, 28, 11, 38, 18, 'floor_wood', minX);
 
     const furniture: FurnitureItem[] = [
       // Open Atrium Courtyard (clearly visible looking straight down from 2F!)
@@ -265,14 +284,18 @@ export function ensureLowerFloor(layout: OfficeLayout): OfficeLayout {
       { id: 'f1-plant-lob-l', type: 'plant', x: 29, y: 13, w: 1, h: 1 },
       { id: 'f1-plant-lob-r', type: 'plant', x: 36, y: 13, w: 1, h: 1 },
 
-      // 1F West Gallery Lounge
-      { id: 'f1-whiteboard', type: 'whiteboard', x: 7, y: 3, w: 2, h: 1 },
-      { id: 'f1-conf-table', type: 'conf_table', x: 6, y: 7, w: 4, h: 2 },
-      { id: 'f1-mchair-1', type: 'chair', x: 6, y: 6, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
-      { id: 'f1-mchair-2', type: 'chair', x: 8, y: 6, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
-      { id: 'f1-mchair-3', type: 'chair', x: 6, y: 9, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
-      { id: 'f1-mchair-4', type: 'chair', x: 8, y: 9, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
-      { id: 'f1-bookshelf-w', type: 'bookshelf', x: 2, y: 3, w: 2, h: 1 },
+      // 1F West Gallery Lounge (only when upper floor covers x <= 2)
+      ...(minX <= 2
+        ? ([
+            { id: 'f1-whiteboard', type: 'whiteboard', x: 7, y: 3, w: 2, h: 1 },
+            { id: 'f1-conf-table', type: 'conf_table', x: 6, y: 7, w: 4, h: 2 },
+            { id: 'f1-mchair-1', type: 'chair', x: 6, y: 6, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
+            { id: 'f1-mchair-2', type: 'chair', x: 8, y: 6, w: 1, h: 1, dir: 'down', meta: { seatKind: 'meeting' } },
+            { id: 'f1-mchair-3', type: 'chair', x: 6, y: 9, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
+            { id: 'f1-mchair-4', type: 'chair', x: 8, y: 9, w: 1, h: 1, dir: 'up', meta: { seatKind: 'meeting' } },
+            { id: 'f1-bookshelf-w', type: 'bookshelf', x: 2, y: 3, w: 2, h: 1 },
+          ] as FurnitureItem[])
+        : []),
     ];
 
     const zones: ZoneLabel[] = [
@@ -280,7 +303,9 @@ export function ensureLowerFloor(layout: OfficeLayout): OfficeLayout {
       { id: 'f1-zone-cafe', label: '1F CAFÉ BAR', x: 21, y: 3, color: '#fb923c' },
       { id: 'f1-zone-arcade', label: '1F ARCADE & LOUNGE', x: 44, y: 3, color: '#38bdf8' },
       { id: 'f1-zone-lobby', label: '1F GRAND LOBBY', x: 32, y: 12, color: '#f472b6' },
-      { id: 'f1-zone-forum', label: '1F TOWN HALL', x: 7, y: 3, color: '#a78bfa' },
+      ...(minX <= 2
+        ? [{ id: 'f1-zone-forum', label: '1F TOWN HALL', x: 7, y: 3, color: '#a78bfa' }]
+        : []),
     ];
 
     lowerFloor = {

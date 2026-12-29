@@ -13,9 +13,16 @@ export type TileType =
   | 'floor_carpet_amber'
   | 'floor_kitchen'
   | 'floor_lounge'
+  | 'floor_rooftop_deck'
+  | 'floor_rooftop_turf'
+  | 'floor_rooftop_concrete'
+  | 'floor_arcade'
+  | 'floor_gym'
+  | 'floor_void'
   | 'wall_top'
   | 'wall_front'
   | 'wall_side'
+  | 'wall_arcade'
   | 'window'
   | 'window_side'
   | 'divider_blue'
@@ -23,7 +30,9 @@ export type TileType =
   | 'divider_amber'
   | 'divider_amber_v'
   | 'glass_wall'
-  | 'glass_wall_v';
+  | 'glass_wall_v'
+  | 'railing'
+  | 'railing_v';
 
 export type FurnitureType =
   | 'desk_slot'
@@ -49,7 +58,19 @@ export type FurnitureType =
   | 'cafe_table'
   | 'filing_cabinet'
   | 'floor_lamp'
-  | 'signboard';
+  | 'signboard'
+  | 'elevator'
+  | 'stairs_up'
+  | 'stairs_down'
+  | 'arcade_cabinet'
+  | 'patio_umbrella'
+  | 'planter_box'
+  | 'treadmill'
+  | 'bench_press'
+  | 'dumbbell_rack'
+  | 'yoga_mat'
+  | 'punching_bag'
+  | 'pullup_rig';
 
 export type SignboardFontFamily =
   | 'pixel'
@@ -211,6 +232,8 @@ export interface FurnitureItem {
     pairedDeskId?: string;
     variant?: string;
     signboard?: SignboardConfig;
+    targetFloorId?: string;
+    portalGroupId?: string;
   };
 }
 
@@ -241,6 +264,22 @@ export interface LowerFloorLayout {
   stairs: StairConnector[];
 }
 
+export type FloorTheme = 'office' | 'rooftop' | 'arcade' | 'custom';
+
+export interface OfficeFloor {
+  id: string;
+  name: string;
+  shortLabel: string;
+  level: number;
+  theme?: FloorTheme;
+  width: number;
+  height: number;
+  tiles: TileType[][];
+  furniture: FurnitureItem[];
+  zones: ZoneLabel[];
+  spawn: { x: number; y: number };
+}
+
 export interface OfficeLayout {
   width: number;
   height: number;
@@ -249,6 +288,9 @@ export interface OfficeLayout {
   zones: ZoneLabel[];
   spawn: { x: number; y: number };
   lowerFloor?: LowerFloorLayout;
+  schemaVersion?: 1 | 2;
+  defaultFloorId?: string;
+  floors?: OfficeFloor[];
 }
 
 export type MonitorStyle =

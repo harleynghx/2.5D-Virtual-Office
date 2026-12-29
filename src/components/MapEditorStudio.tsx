@@ -21,6 +21,12 @@ import {
 } from '../engine/camera';
 import { ensureLowerFloor } from '../engine/lowerFloor';
 import {
+  DEFAULT_FLOOR_ID,
+  getFloorAsLayout,
+  getLayoutFloors,
+  replaceFloorInLayout,
+} from '../engine/floorUtils';
+import {
   applyFloorEdit,
   applyTileList,
   applyTileRectFill,
@@ -63,7 +69,7 @@ import {
   getTileThumbUrl,
   TILE_CHOICES,
   type CatalogDragPayload,
-} from './AdminLayoutPanel';
+} from '../data/editorCatalog';
 import {
   IconChevronDown,
   IconClose,
@@ -96,6 +102,7 @@ type TileCategory = 'all' | 'floors' | 'walls' | 'dividers' | 'atrium';
 
 interface MapEditorStudioProps {
   initialLayout: OfficeLayout;
+  initialFloorId?: string;
   deskAssignments: DeskAssignment[];
   deskCustomizations: Record<string, DeskCustomization>;
   floorLampStates: Record<string, boolean>;
@@ -139,6 +146,18 @@ const FURNITURE_CATEGORY_MAP: Record<FurnitureType, Exclude<FurnitureCategory, '
   atrium_tree: 'decor',
   floor_lamp: 'decor',
   signboard: 'decor',
+  elevator: 'decor',
+  stairs_up: 'decor',
+  stairs_down: 'decor',
+  arcade_cabinet: 'lounge',
+  patio_umbrella: 'decor',
+  planter_box: 'decor',
+  treadmill: 'lounge',
+  bench_press: 'lounge',
+  dumbbell_rack: 'lounge',
+  yoga_mat: 'lounge',
+  punching_bag: 'lounge',
+  pullup_rig: 'lounge',
 };
 
 const TILE_CATEGORY_MAP: Record<TileType, Exclude<TileCategory, 'all'>> = {
@@ -161,6 +180,15 @@ const TILE_CATEGORY_MAP: Record<TileType, Exclude<TileCategory, 'all'>> = {
   divider_amber_v: 'dividers',
   void: 'atrium',
   empty: 'atrium',
+  floor_rooftop_deck: 'floors',
+  floor_rooftop_turf: 'floors',
+  floor_rooftop_concrete: 'floors',
+  floor_arcade: 'floors',
+  floor_gym: 'floors',
+  floor_void: 'atrium',
+  wall_arcade: 'walls',
+  railing: 'dividers',
+  railing_v: 'dividers',
 };
 
 const FURNITURE_CAT_TABS: ReadonlyArray<{ id: FurnitureCategory; label: string }> = [
@@ -269,6 +297,7 @@ function isTextInputTarget(target: EventTarget | null): boolean {
 
 export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   initialLayout,
+  initialFloorId,
   deskAssignments,
   deskCustomizations,
   floorLampStates,
@@ -278,8 +307,25 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   canResetDefault,
   onCancel,
 }) => {
+  const fullLayoutRef = useRef<OfficeLayout>(ensureLowerFloor(cloneLayout(initialLayout)));
+  const allFloors = useMemo(
+    () => getLayoutFloors(fullLayoutRef.current),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [initialLayout]
+  );
+  const resolvedInitialFloorId = useMemo(() => {
+    const list = getLayoutFloors(fullLayoutRef.current);
+    if (initialFloorId && list.some((f) => f.id === initialFloorId)) return initialFloorId;
+    return fullLayoutRef.current.defaultFloorId ?? list[0]?.id ?? DEFAULT_FLOOR_ID;
+  }, [initialFloorId]);
+  const [editingFloorId, setEditingFloorId] = useState<string>(resolvedInitialFloorId);
+  const editingFloorIdRef = useRef<string>(editingFloorId);
+  editingFloorIdRef.current = editingFloorId;
+  const primaryFloorId = fullLayoutRef.current.defaultFloorId ?? DEFAULT_FLOOR_ID;
+  const isEditingPrimaryFloor = editingFloorId === primaryFloorId;
+
   const [draft, setDraft] = useState<OfficeLayout>(() =>
-    ensureLowerFloor(cloneLayout(initialLayout))
+    cloneLayout(getFloorAsLayout(fullLayoutRef.current, resolvedInitialFloorId))
   );
   const [undoStack, setUndoStack] = useState<OfficeLayout[]>([]);
   const [redoStack, setRedoStack] = useState<OfficeLayout[]>([]);
@@ -303,8 +349,8 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   const [preview25D, setPreview25D] = useState(false);
   const [zoomIndex, setZoomIndex] = useState(0);
 
-  const [widthInput, setWidthInput] = useState(String(initialLayout.width));
-  const [heightInput, setHeightInput] = useState(String(initialLayout.height));
+  const [widthInput, setWidthInput] = useState(String(draft.width));
+  const [heightInput, setHeightInput] = useState(String(draft.height));
   const [zoneName, setZoneName] = useState('QUIET ZONE');
   const [zoneColor, setZoneColor] = useState('#38bdf8');
   const [catalogDrag, setCatalogDrag] = useState<CatalogDragPayload | null>(null);
@@ -547,6 +593,39 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     );
     setZoomIndex(idx);
   }, []);
+
+  const switchEditingFloor = useCallback(
+    (nextFloorId: string) => {
+      if (nextFloorId === editingFloorIdRef.current) return;
+      const list = getLayoutFloors(fullLayoutRef.current);
+      const targetMeta = list.find((f) => f.id === nextFloorId);
+      if (!targetMeta) return;
+      fullLayoutRef.current = replaceFloorInLayout(
+        fullLayoutRef.current,
+        editingFloorIdRef.current,
+        draftRef.current
+      );
+      const nextView = cloneLayout(getFloorAsLayout(fullLayoutRef.current, nextFloorId));
+      editingFloorIdRef.current = nextFloorId;
+      setEditingFloorId(nextFloorId);
+      activeFloorRef.current = 1;
+      setActiveFloor(1);
+      draftRef.current = nextView;
+      setDraft(nextView);
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelection([]);
+      marqueeRectRef.current = null;
+      rectPreviewRef.current = null;
+      dragStateRef.current = null;
+      setWidthInput(String(nextView.width));
+      setHeightInput(String(nextView.height));
+      fitView(nextView);
+      soundEngine.playSfx('uiClick');
+      flashStatus(`Editing ${targetMeta.shortLabel} — ${targetMeta.name}`);
+    },
+    [fitView, flashStatus, setSelection]
+  );
 
   useEffect(() => {
     cameraRef.current.viewMode = preview25D ? '2.5d' : '2d';
@@ -871,7 +950,10 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     flashStatus('Aligned to tile grid');
   }, [commitLayout, flashStatus]);
 
-  const isSideBySide = useMemo(() => hasOldOfficeOnLeft(draft), [draft]);
+  const isSideBySide = useMemo(
+    () => isEditingPrimaryFloor && hasOldOfficeOnLeft(draft),
+    [draft, isEditingPrimaryFloor]
+  );
 
   const handleBuildSideBySide = useCallback(() => {
     if (!hasOldOfficeOnLeft(draftRef.current)) {
@@ -926,17 +1008,26 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
   const handleSave = useCallback(
     async (saveMode: 'auto' | 'override' = 'auto') => {
       if (saving) return;
-      const toSave =
-        saveMode === 'auto' && !hasOldOfficeOnLeft(draftRef.current)
+      const isPrimary =
+        editingFloorIdRef.current === (fullLayoutRef.current.defaultFloorId ?? DEFAULT_FLOOR_ID);
+      const floorToFold =
+        isPrimary && saveMode === 'auto' && !hasOldOfficeOnLeft(draftRef.current)
           ? ensureLowerFloor(mergeSideBySideLayout(createDefaultOfficeLayout(), draftRef.current))
           : cloneLayout(draftRef.current);
+      const mergedFull = replaceFloorInLayout(
+        fullLayoutRef.current,
+        editingFloorIdRef.current,
+        floorToFold
+      );
       setSaving(true);
       try {
-        await onSave(toSave);
-        draftRef.current = toSave;
-        setDraft(toSave);
-        setWidthInput(String(toSave.width));
-        setHeightInput(String(toSave.height));
+        await onSave(mergedFull);
+        fullLayoutRef.current = mergedFull;
+        const refreshed = cloneLayout(getFloorAsLayout(mergedFull, editingFloorIdRef.current));
+        draftRef.current = refreshed;
+        setDraft(refreshed);
+        setWidthInput(String(refreshed.width));
+        setHeightInput(String(refreshed.height));
         setDirty(false);
       } catch (e) {
         flashStatus(e instanceof Error ? e.message : 'Save failed');
@@ -1035,15 +1126,21 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
     setSaving(true);
     try {
       await onResetDefault(def);
-      draftRef.current = cloneLayout(def);
-      setDraft(cloneLayout(def));
+      fullLayoutRef.current = cloneLayout(def);
+      editingFloorIdRef.current = DEFAULT_FLOOR_ID;
+      setEditingFloorId(DEFAULT_FLOOR_ID);
+      activeFloorRef.current = 1;
+      setActiveFloor(1);
+      const primaryView = cloneLayout(getFloorAsLayout(def, DEFAULT_FLOOR_ID));
+      draftRef.current = primaryView;
+      setDraft(primaryView);
       setUndoStack([]);
       setRedoStack([]);
       setDirty(false);
       setSelection([]);
-      setWidthInput(String(def.width));
-      setHeightInput(String(def.height));
-      fitView(def);
+      setWidthInput(String(primaryView.width));
+      setHeightInput(String(primaryView.height));
+      fitView(primaryView);
       flashStatus('Reset to default office layout');
     } catch (e) {
       flashStatus(e instanceof Error ? e.message : 'Reset failed');
@@ -2050,31 +2147,54 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             </div>
           </div>
 
-          {/* 2F / 1F Floor Switcher */}
-          <div className="flex items-center bg-black/30 rounded-xl p-0.5 border border-white/10">
-            <button
-              type="button"
-              onClick={() => switchFloor(1)}
-              className={`h-9 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
-                activeFloor === 1
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              2F Main
-            </button>
-            <button
-              type="button"
-              onClick={() => switchFloor(0)}
-              className={`h-9 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
-                activeFloor === 0
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              1F Atrium
-            </button>
-          </div>
+          {/* Multi-floor Selector (1F–4F) */}
+          {allFloors.length > 1 && (
+            <div className="flex items-center bg-black/30 rounded-xl p-0.5 border border-white/10 gap-0.5">
+              {allFloors.map((fl) => (
+                <button
+                  key={fl.id}
+                  type="button"
+                  onClick={() => switchEditingFloor(fl.id)}
+                  title={`${fl.shortLabel} · ${fl.name}`}
+                  className={`h-9 px-2.5 rounded-lg text-[11px] font-pixel font-bold transition cursor-pointer ${
+                    editingFloorId === fl.id
+                      ? 'bg-[#f5c84c] text-[#1a1405] shadow-sm'
+                      : 'text-slate-300 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  {fl.shortLabel}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Stacked 2F Main / 1F Atrium Switcher (Main HQ only) */}
+          {Boolean(draft.lowerFloor) && (
+            <div className="flex items-center bg-black/30 rounded-xl p-0.5 border border-white/10">
+              <button
+                type="button"
+                onClick={() => switchFloor(1)}
+                className={`h-9 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                  activeFloor === 1
+                    ? 'bg-sky-400 text-slate-950 shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                Upper
+              </button>
+              <button
+                type="button"
+                onClick={() => switchFloor(0)}
+                className={`h-9 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                  activeFloor === 0
+                    ? 'bg-sky-400 text-slate-950 shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                Atrium
+              </button>
+            </div>
+          )}
 
           {/* Undo / Redo */}
           <div className="flex items-center gap-1 pl-1 border-l border-white/10">
@@ -2351,7 +2471,7 @@ export const MapEditorStudio: React.FC<MapEditorStudioProps> = ({
             Cancel
           </button>
 
-          {!isSideBySide && (
+          {isEditingPrimaryFloor && !isSideBySide && (
             <button
               type="button"
               onClick={() => void handleSave('auto')}

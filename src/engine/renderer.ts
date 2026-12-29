@@ -21,6 +21,8 @@ import type {
   ActiveSlashEffect,
   FloatingCombatText,
 } from './combat';
+import type { CompanionPetRenderItem } from './companionPet';
+import { getCompanionPetSpriteSet } from './companionPetSprites';
 import { getAvatarSpriteSet, type AvatarPose } from './avatarSprites';
 import {
   getZoomScale,
@@ -110,6 +112,7 @@ export interface RenderSceneInput {
   nearestPrompt: { item: FurnitureItem; label: string } | null;
   jukeboxPlaying: boolean;
   particles: Particle[];
+  companionPets?: CompanionPetRenderItem[];
   upperFloorAlpha?: number;
   showCombat?: boolean;
   slashes?: ActiveSlashEffect[];
@@ -388,6 +391,8 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
       return -16;
     case 'whiteboard':
       return -10;
+    case 'elevator':
+      return -18;
     case 'filing_cabinet':
       return -8;
     case 'floor_lamp':
@@ -414,28 +419,95 @@ function getFurnitureDrawAnchor(item: FurnitureItem): {
   return { dx: px, dy: py + getCanonicalTopOffset(item.type), sortY: footY };
 }
 
-let floorCacheKey = '';
-let floorCacheSurface: SpriteSurface | null = null;
-let lowerFloorCacheKey = '';
-let lowerFloorCacheSurface: SpriteSurface | null = null;
-let upperRimCacheKey = '';
-let upperRimCacheSurface: SpriteSurface | null = null;
-const slabCache = new Map<string, { key: string; surface: SpriteSurface }>();
+let floorCache: {
+  tilesRef: OfficeLayout['tiles'];
+  furnitureRef: OfficeLayout['furniture'];
+  customRef: Record<string, DeskCustomization>;
+  width: number;
+  height: number;
+  surface: SpriteSurface;
+} | null = null;
+
+let lowerFloorCache: {
+  lowerTilesRef: OfficeLayout['tiles'];
+  lowerFurnitureRef: OfficeLayout['furniture'];
+  upperTilesRef: OfficeLayout['tiles'];
+  width: number;
+  height: number;
+  surface: SpriteSurface;
+} | null = null;
+
+let upperRimCache: {
+  tilesRef: OfficeLayout['tiles'];
+  width: number;
+  height: number;
+  surface: SpriteSurface;
+} | null = null;
+
+const slabCache = new Map<
+  string,
+  { tilesRef: OfficeLayout['tiles']; width: number; height: number; surface: SpriteSurface }
+>();
+
+let lowerVisMaskCache: {
+  tilesRef: OfficeLayout['tiles'];
+  width: number;
+  height: number;
+  mask: Uint8Array;
+} | null = null;
+
+function getLowerVisibilityMask(layout: OfficeLayout): Uint8Array {
+  if (
+    lowerVisMaskCache &&
+    lowerVisMaskCache.tilesRef === layout.tiles &&
+    lowerVisMaskCache.width === layout.width &&
+    lowerVisMaskCache.height === layout.height
+  ) {
+    return lowerVisMaskCache.mask;
+  }
+  const w = layout.width;
+  const h = layout.height;
+  const mask = new Uint8Array(w * h);
+  const RADIUS = 3;
+  for (let ty = 0; ty < h; ty++) {
+    const row = layout.tiles[ty];
+    if (!row) continue;
+    for (let tx = 0; tx < w; tx++) {
+      if (tx === 0 || tx === w - 1 || ty === 0 || ty === h - 1) {
+        mask[ty * w + tx] = 1;
+      }
+      const tile = row[tx];
+      if (tile === 'void' || tile === 'empty') {
+        const y0 = Math.max(0, ty - RADIUS);
+        const y1 = Math.min(h - 1, ty + RADIUS);
+        const x0 = Math.max(0, tx - RADIUS);
+        const x1 = Math.min(w - 1, tx + RADIUS);
+        for (let ny = y0; ny <= y1; ny++) {
+          const base = ny * w;
+          for (let nx = x0; nx <= x1; nx++) {
+            mask[base + nx] = 1;
+          }
+        }
+      }
+    }
+  }
+  lowerVisMaskCache = { tilesRef: layout.tiles, width: w, height: h, mask };
+  return mask;
+}
 
 function getCachedFloorSurface(
   layout: OfficeLayout,
   deskCustomizations: Record<string, DeskCustomization>
 ): SpriteSurface {
-  const rugSig = layout.furniture
-    .filter((f) => f.type === 'desk_slot')
-    .map((f) => `${f.id}:${deskCustomizations[f.id]?.rugColor ?? ''}`)
-    .join('|');
-  const key = `${layout.width}x${layout.height}|${JSON.stringify(layout.tiles)}|${JSON.stringify(
-    layout.furniture.filter((f) => f.type === 'rug_lounge' || f.type === 'rug_entry')
-  )}|${rugSig}`;
-
-  if (floorCacheSurface && floorCacheKey === key) {
-    return floorCacheSurface;
+  if (
+    floorCache &&
+    floorCache.tilesRef === layout.tiles &&
+    floorCache.furnitureRef === layout.furniture &&
+    floorCache.customRef === deskCustomizations &&
+    floorCache.width === layout.width &&
+    floorCache.height === layout.height
+  ) {
+    return floorCache.surface;
   }
 
   const atlas = getOfficeSpriteAtlas();
@@ -502,19 +574,29 @@ function getCachedFloorSurface(
     }
   }
 
-  floorCacheKey = key;
-  floorCacheSurface = s;
+  floorCache = {
+    tilesRef: layout.tiles,
+    furnitureRef: layout.furniture,
+    customRef: deskCustomizations,
+    width: layout.width,
+    height: layout.height,
+    surface: s,
+  };
   return s;
 }
 
 function getCachedLowerFloorSurface(layout: OfficeLayout): SpriteSurface | null {
   const lower = layout.lowerFloor;
   if (!lower) return null;
-  const key = `${layout.width}x${layout.height}|${JSON.stringify(lower.tiles)}|${JSON.stringify(
-    lower.furniture.filter((f) => f.type === 'rug_lounge' || f.type === 'rug_entry')
-  )}`;
-  if (lowerFloorCacheSurface && lowerFloorCacheKey === key) {
-    return lowerFloorCacheSurface;
+  if (
+    lowerFloorCache &&
+    lowerFloorCache.lowerTilesRef === lower.tiles &&
+    lowerFloorCache.lowerFurnitureRef === lower.furniture &&
+    lowerFloorCache.upperTilesRef === layout.tiles &&
+    lowerFloorCache.width === layout.width &&
+    lowerFloorCache.height === layout.height
+  ) {
+    return lowerFloorCache.surface;
   }
 
   const atlas = getOfficeSpriteAtlas();
@@ -575,15 +657,25 @@ function getCachedLowerFloorSurface(layout: OfficeLayout): SpriteSurface | null 
     }
   }
 
-  lowerFloorCacheKey = key;
-  lowerFloorCacheSurface = s;
+  lowerFloorCache = {
+    lowerTilesRef: lower.tiles,
+    lowerFurnitureRef: lower.furniture,
+    upperTilesRef: layout.tiles,
+    width: layout.width,
+    height: layout.height,
+    surface: s,
+  };
   return s;
 }
 
 function getCachedUpperRimSurface(layout: OfficeLayout): SpriteSurface {
-  const key = `${layout.width}x${layout.height}|${JSON.stringify(layout.tiles)}`;
-  if (upperRimCacheSurface && upperRimCacheKey === key) {
-    return upperRimCacheSurface;
+  if (
+    upperRimCache &&
+    upperRimCache.tilesRef === layout.tiles &&
+    upperRimCache.width === layout.width &&
+    upperRimCache.height === layout.height
+  ) {
+    return upperRimCache.surface;
   }
 
   const s = createSurface(layout.width * TILE_SIZE, layout.height * TILE_SIZE);
@@ -598,16 +690,24 @@ function getCachedUpperRimSurface(layout: OfficeLayout): SpriteSurface {
       }
     }
   }
-  upperRimCacheKey = key;
-  upperRimCacheSurface = s;
+  upperRimCache = {
+    tilesRef: layout.tiles,
+    width: layout.width,
+    height: layout.height,
+    surface: s,
+  };
   return s;
 }
 
 function getCachedSlabSurface(layout: OfficeLayout, fillColor: string): SpriteSurface {
   const tiles = layout.lowerFloor ? layout.lowerFloor.tiles : layout.tiles;
-  const key = `${layout.width}x${layout.height}|${JSON.stringify(tiles)}`;
   const cached = slabCache.get(fillColor);
-  if (cached && cached.key === key) {
+  if (
+    cached &&
+    cached.tilesRef === tiles &&
+    cached.width === layout.width &&
+    cached.height === layout.height
+  ) {
     return cached.surface;
   }
 
@@ -624,7 +724,12 @@ function getCachedSlabSurface(layout: OfficeLayout, fillColor: string): SpriteSu
       }
     }
   }
-  slabCache.set(fillColor, { key, surface: s });
+  slabCache.set(fillColor, {
+    tilesRef: tiles,
+    width: layout.width,
+    height: layout.height,
+    surface: s,
+  });
   return s;
 }
 
@@ -1726,6 +1831,29 @@ function renderClassic2D(
     });
   }
 
+  if (input.companionPets && input.companionPets.length > 0) {
+    for (const pet of input.companionPets) {
+      const owner = players.find((pl) => pl.userId === pet.userId);
+      const sprite = getCompanionPetSpriteSet(pet.species, owner?.avatar.pet?.tint).frames[
+        `${pet.dir}_${pet.pose}`
+      ];
+      entities.push({
+        sortY: pet.y,
+        subLayer: 2,
+        draw: (c) => {
+          c.save();
+          c.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          c.beginPath();
+          c.ellipse(Math.round(pet.x), Math.round(pet.y - 1), 7, 3, 0, 0, Math.PI * 2);
+          c.fill();
+          c.imageSmoothingEnabled = false;
+          c.drawImage(sprite as CanvasImageSource, Math.round(pet.x - 10), Math.round(pet.y - 19 + pet.bob), 20, 20);
+          c.restore();
+        },
+      });
+    }
+  }
+
   entities.sort((a, b) => a.sortY - b.sortY || a.subLayer - b.subLayer);
   for (let i = 0; i < entities.length; i++) {
     entities[i].draw(ctx);
@@ -2174,8 +2302,7 @@ function renderDiorama25D(
   // ========================================================================
   // PASS 1: 1ST FLOOR GROUND LEVEL (wz = 0) — Visible beneath the 2F atrium!
   // ========================================================================
-  const slabDepth = 12;
-  for (let s = slabDepth; s >= 1; s -= 2) {
+  for (const s of [12, 7, 3]) {
     const p = projectWorld(worldW / 2, worldH / 2, -s, camera, width, height);
     ctx.save();
     ctx.translate(Math.round(p.sx), Math.round(p.sy));
@@ -2198,11 +2325,13 @@ function renderDiorama25D(
       ctx.restore();
     }
 
+    const visMask = upperAlpha >= 0.99 ? getLowerVisibilityMask(layout) : null;
     const lowerItems: StackedDrawItem[] = [];
     for (let ty = 0; ty < layout.height; ty++) {
       const row = lower.tiles[ty];
       if (!row) continue;
       for (let tx = 0; tx < layout.width; tx++) {
+        if (visMask && visMask[ty * layout.width + tx] === 0) continue;
         const tile = row[tx];
         if (tile === 'empty' || tile === 'void') continue;
         const st = getTileStack(tile);
@@ -2225,7 +2354,23 @@ function renderDiorama25D(
       }
     }
 
-    pushLayerFurniture(lowerItems, lower.furniture, 0, false);
+    const visibleLowerFurniture = visMask
+      ? lower.furniture.filter((f) => {
+          const x0 = Math.max(0, Math.floor(f.x));
+          const x1 = Math.min(layout.width - 1, Math.ceil(f.x + f.w) - 1);
+          const y0 = Math.max(0, Math.floor(f.y));
+          const y1 = Math.min(layout.height - 1, Math.ceil(f.y + f.h) - 1);
+          for (let y = y0; y <= y1; y++) {
+            const base = y * layout.width;
+            for (let x = x0; x <= x1; x++) {
+              if (visMask[base + x] === 1) return true;
+            }
+          }
+          return false;
+        })
+      : lower.furniture;
+
+    pushLayerFurniture(lowerItems, visibleLowerFurniture, 0, false);
     const f0Players = players.filter((p) => (p.z ?? getFloorElevation(layout, p.floor ?? 1)) < elev * 0.5);
     pushLayerPlayers(lowerItems, f0Players, lower.furniture, 0);
 
@@ -2321,7 +2466,7 @@ function renderDiorama25D(
   // Extruded 2F slab rim around the open atrium cutout so the mezzanine reads with real thickness!
   if (hasLower) {
     const rimSurface = getCachedUpperRimSurface(layout);
-    for (const offsetZ of [-6, -4, -2]) {
+    for (const offsetZ of [-6, -2]) {
       const rp = projectWorld(worldW / 2, worldH / 2, elev + offsetZ, camera, width, height);
       ctx.save();
       ctx.translate(Math.round(rp.sx), Math.round(rp.sy));
@@ -2476,6 +2621,35 @@ function renderDiorama25D(
     ? players.filter((p) => (p.z ?? getFloorElevation(layout, p.floor ?? 1)) >= elev * 0.5)
     : players;
   pushLayerPlayers(stackItems, f1Players, layout.furniture, 1);
+
+  if (input.companionPets && input.companionPets.length > 0) {
+    for (const pet of input.companionPets) {
+      const owner = players.find((pl) => pl.userId === pet.userId);
+      const screenDir = projectDirToScreen(pet.dir, camera.yaw);
+      const sprite = getCompanionPetSpriteSet(pet.species, owner?.avatar.pet?.tint).frames[
+        `${screenDir}_${pet.pose}`
+      ];
+      stackItems.push({
+        depth: floorDepth(pet.x, pet.y) + 0.5,
+        subLayer: 3,
+        draw: () => {
+          const pos = projectWorld(pet.x, pet.y, Math.max(0, -pet.bob), camera, width, height);
+          const sc = getZoomScale(camera) * 1.05;
+          const dw = Math.round(20 * sc);
+          const dh = Math.round(20 * sc);
+          ctx.save();
+          const gpos = projectWorld(pet.x, pet.y, 0, camera, width, height);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(gpos.sx, gpos.sy, 7 * sc, 3.2 * sc, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(sprite as CanvasImageSource, Math.round(pos.sx - dw / 2), Math.round(pos.sy - dh + 2 * sc), dw, dh);
+          ctx.restore();
+        },
+      });
+    }
+  }
 
   stackItems.sort((a, b) => a.depth - b.depth || a.subLayer - b.subLayer);
   for (let i = 0; i < stackItems.length; i++) {

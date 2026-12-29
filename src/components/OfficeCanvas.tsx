@@ -1,10 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { soundEngine } from '../audio/soundEngine';
+import type { GymActivityKey } from '../data/dailyRituals';
 import { FURNITURE_SPECS, getRotatedFootprint } from '../data/defaultOffice';
 import {
   computeFitScale,
   fitCameraToOffice,
   getCenteredCameraTarget,
+  projectWorld,
   rotateCamera,
   screenDeltaToWorld,
   stepCamera,
@@ -14,6 +16,12 @@ import {
   type CameraState,
   type ViewMode,
 } from '../engine/camera';
+import {
+  stepCompanionPets,
+  triggerPetReaction,
+  type CompanionPetRenderItem,
+  type CompanionPetSim,
+} from '../engine/companionPet';
 import {
   angleToDirection,
   getWeaponForSkin,
@@ -66,7 +74,7 @@ import type {
   WalkTargetPayload,
 } from '../types/realtime';
 import { MEME_SOUNDS, type MemeSoundId } from '../types/soundboard';
-import type { AdminToolMode, CatalogDragPayload } from './AdminLayoutPanel';
+import type { AdminToolMode, CatalogDragPayload } from '../data/editorCatalog';
 import { MapControls } from './MapControls';
 
 export interface OfficeCanvasHandle {
@@ -87,6 +95,7 @@ export interface OfficeCanvasHandle {
   standUpLocal: () => void;
   respawnLocal: () => void;
   goToFloor: (floor: FloorLevel) => void;
+  showWorkoutProgress: (kind: GymActivityKey, totalReps: number) => void;
 }
 
 interface OfficeCanvasProps {
@@ -129,6 +138,18 @@ interface OfficeCanvasProps {
 }
 
 const INACTIVITY_MS = 7 * 60 * 1000;
+
+const WORKOUT_BAR_PRESETS: Record<
+  GymActivityKey,
+  { durationMs: number; color: string; label: string }
+> = {
+  treadmill: { durationMs: 1800, color: '#22d3ee', label: 'CARDIO' },
+  bench_press: { durationMs: 1600, color: '#f87171', label: 'BENCH' },
+  dumbbell_rack: { durationMs: 1500, color: '#fb923c', label: 'CURLS' },
+  pullup_rig: { durationMs: 1700, color: '#eab308', label: 'PULL-UPS' },
+  punching_bag: { durationMs: 1300, color: '#fb7185', label: 'COMBO' },
+  yoga_mat: { durationMs: 1600, color: '#2dd4bf', label: 'BREATH' },
+};
 
 export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   layout,
@@ -273,6 +294,16 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   const cameraFollowRef = useRef(true);
   const upperAlphaRef = useRef(1);
   const lastReportedFloorRef = useRef<FloorLevel>(localPresence.floor ?? 1);
+  const lastFloorIdRef = useRef<string | undefined>(localPresence.floorId);
+  const companionPetsRef = useRef<Map<string, CompanionPetSim>>(new Map());
+  const companionPetRenderRef = useRef<CompanionPetRenderItem[]>([]);
+  const workoutBarRef = useRef<{
+    startedAt: number;
+    durationMs: number;
+    label: string;
+    color: string;
+    totalReps: number;
+  } | null>(null);
 
   const getPlayerCenterTarget = (cam: CameraState, p: SimPlayer) =>
     getCenteredCameraTarget(
@@ -436,6 +467,56 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
   }, [localPresence]);
 
   useEffect(() => {
+    if (localPresence.floorId === lastFloorIdRef.current) return;
+    lastFloorIdRef.current = localPresence.floorId;
+    const me = localSimRef.current;
+    const nextFloor: FloorLevel = localPresence.floor ?? 1;
+    me.x = localPresence.x;
+    me.y = localPresence.y;
+    me.floor = nextFloor;
+    me.z = getFloorElevation(layout, nextFloor);
+    me.dir = 'down';
+    me.vx = 0;
+    me.vy = 0;
+    me.path = [];
+    me.isMoving = false;
+    me.sittingChairId = null;
+    me.targetX = null;
+    me.targetY = null;
+    walkMarkerRef.current = null;
+    pendingInteractRef.current = null;
+    lastVelVectorRef.current = { vx: 0, vy: 0 };
+    lastReportedFloorRef.current = nextFloor;
+    const container = containerRef.current;
+    if (container) {
+      cameraRef.current.baseScale = computeFitScale(
+        cameraRef.current,
+        layout.width * TILE_SIZE,
+        layout.height * TILE_SIZE,
+        container.clientWidth,
+        container.clientHeight
+      );
+    }
+    cameraFollowRef.current = true;
+    const tgt = getCenteredCameraTarget(cameraRef.current, me.x, me.y, (me.z ?? 0) + 12);
+    cameraRef.current.x = tgt.x;
+    cameraRef.current.y = tgt.y;
+    velSeqRef.current += 1;
+    callbacksRef.current.onBroadcastVel({
+      userId: propsRef.current.localUserId,
+      x: me.x,
+      y: me.y,
+      vx: 0,
+      vy: 0,
+      dir: 'down',
+      floor: nextFloor,
+      floorId: localPresence.floorId,
+      sittingChairId: null,
+      seq: velSeqRef.current,
+    });
+  }, [localPresence.floorId, localPresence.x, localPresence.y, localPresence.floor, layout, cameraRef]);
+
+  useEffect(() => {
     const map = remoteSimsRef.current;
     const activeIds = new Set<string>();
     for (const [uid, p] of Object.entries(peers)) {
@@ -547,6 +628,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         me.activeEmote = emote;
         me.emoteExpiresAt = emote === 'dance' ? null : performance.now() + 2600;
         spawnEmoteBurst(me.x, me.y, emote);
+        triggerPetReaction(companionPetsRef.current, me.userId, 'cheer', performance.now(), 1800);
         soundEngine.playEmoteSfx(emote);
       },
       triggerLocalSoundboard: (soundId: MemeSoundId) => {
@@ -584,6 +666,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       applyRemoteWalk: (payload: WalkTargetPayload) => {
         let r = remoteSimsRef.current.get(payload.userId);
         if (!r) {
+          if (!propsRef.current.peers[payload.userId]) return;
           const cached = lastKnownRemoteRef.current.get(payload.userId);
           if (!cached) return;
           remoteSimsRef.current.set(payload.userId, cached);
@@ -613,6 +696,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       applyRemoteVel: (payload: VelocityPayload) => {
         let r = remoteSimsRef.current.get(payload.userId);
         if (!r) {
+          if (!propsRef.current.peers[payload.userId]) return;
           const cached = lastKnownRemoteRef.current.get(payload.userId);
           if (!cached) return;
           cached.lastSeq = 0;
@@ -639,6 +723,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       applyRemoteEmote: (payload: EmotePayload) => {
         let r = remoteSimsRef.current.get(payload.userId);
         if (!r) {
+          if (!propsRef.current.peers[payload.userId]) return;
           const cached = lastKnownRemoteRef.current.get(payload.userId);
           if (!cached) return;
           remoteSimsRef.current.set(payload.userId, cached);
@@ -656,6 +741,7 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         if (payload.duelId || payload.attackerId === propsRef.current.localUserId) return;
         let r = remoteSimsRef.current.get(payload.attackerId);
         if (!r) {
+          if (!propsRef.current.peers[payload.attackerId]) return;
           const cached = lastKnownRemoteRef.current.get(payload.attackerId);
           if (!cached) return;
           remoteSimsRef.current.set(payload.attackerId, cached);
@@ -676,6 +762,35 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
       },
       standUpLocal: () => {
         localSimRef.current.sittingChairId = null;
+      },
+      showWorkoutProgress: (kind: GymActivityKey, totalReps: number) => {
+        const preset = WORKOUT_BAR_PRESETS[kind];
+        if (!preset) return;
+        const me = localSimRef.current;
+        const now = performance.now();
+        workoutBarRef.current = {
+          startedAt: now,
+          durationMs: preset.durationMs,
+          label: preset.label,
+          color: preset.color,
+          totalReps,
+        };
+        triggerPetReaction(companionPetsRef.current, me.userId, 'cheer', now, 1600);
+        for (let i = 0; i < 10; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 34 + Math.random() * 56;
+          particlesRef.current.push({
+            x: me.x,
+            y: me.y - 18,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 30,
+            color: preset.color,
+            life: 0.65,
+            maxLife: 0.65,
+            kind: 'spark',
+            label: kind === 'yoga_mat' ? '✦' : '•',
+          });
+        }
       },
       goToFloor: (targetFloor: FloorLevel) => {
         const curLayout = propsRef.current.layout;
@@ -1567,12 +1682,12 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
 
     let viewW = container.clientWidth;
     let viewH = container.clientHeight;
-    let dpr = Math.max(1, window.devicePixelRatio || 1);
+    let dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
 
     const resize = () => {
       viewW = container.clientWidth;
       viewH = container.clientHeight;
-      dpr = Math.max(1, window.devicePixelRatio || 1);
+      dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
       canvas.width = Math.max(1, Math.floor(viewW * dpr));
       canvas.height = Math.max(1, Math.floor(viewH * dpr));
       const curL = propsRef.current.layout;
@@ -1881,6 +1996,20 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
                 ? lampStates[nearest.id] === false
                   ? 'Lamp On'
                   : 'Lamp Off'
+                : nearest.type === 'arcade_cabinet'
+                ? 'Play Arcade'
+                : nearest.type === 'treadmill'
+                ? 'Treadmill'
+                : nearest.type === 'bench_press'
+                ? 'Bench Press'
+                : nearest.type === 'dumbbell_rack'
+                ? 'Dumbbell Rack'
+                : nearest.type === 'yoga_mat'
+                ? 'Yoga & Breath'
+                : nearest.type === 'punching_bag'
+                ? 'Punching Bag'
+                : nearest.type === 'pullup_rig'
+                ? 'Pull-up Rig'
                 : FURNITURE_SPECS[nearest.type]?.label ?? 'Interact',
           }
         : null;
@@ -1940,6 +2069,32 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
           }
         : undefined;
 
+      const allPlayers = [me, ...Array.from(remoteSimsRef.current.values())];
+      if (
+        companionPetsRef.current.size === 0 &&
+        !allPlayers.some((pl) => pl.avatar.pet && pl.avatar.pet.species !== 'none')
+      ) {
+        companionPetRenderRef.current = [];
+      } else {
+        companionPetRenderRef.current = stepCompanionPets(
+          companionPetsRef.current,
+          allPlayers.map((pl) => ({
+            userId: pl.userId,
+            x: pl.x,
+            y: pl.y,
+            dir: pl.dir,
+            status: pl.status,
+            isMoving: pl.isMoving,
+            sittingChairId: pl.sittingChairId,
+            activeEmote: pl.activeEmote,
+            pet: pl.avatar.pet,
+          })),
+          dt,
+          now,
+          curLayout
+        );
+      }
+
       renderOfficeScene({
         ctx,
         width: viewW,
@@ -1949,7 +2104,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         layout: curLayout,
         camera: cameraRef.current,
         lighting: curLighting,
-        players: [me, ...Array.from(remoteSimsRef.current.values())],
+        players: allPlayers,
+        companionPets: companionPetRenderRef.current,
         localUserId: uid,
         deskAssignments: assigns,
         deskCustomizations: customs,
@@ -1964,6 +2120,39 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
         upperFloorAlpha: upperAlphaRef.current,
         editorPreview,
       });
+
+      // Client-only floating workout rep progress bar (0 network messages)
+      const wb = workoutBarRef.current;
+      if (!editMode && !me.isDead && wb) {
+        const elapsed = Math.max(0, now - wb.startedAt);
+        if (elapsed >= wb.durationMs) {
+          workoutBarRef.current = null;
+        } else {
+          const pct = Math.min(1, elapsed / wb.durationMs);
+          const pos = projectWorld(me.x, me.y, 46, cameraRef.current, viewW, viewH);
+          const bw = 92;
+          const bh = 18;
+          const bx = Math.round(Math.max(8, Math.min(viewW - bw - 8, pos.sx - bw / 2)));
+          const by = Math.round(Math.max(8, pos.sy - 30));
+          ctx.save();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = 'rgba(10, 15, 28, 0.92)';
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.strokeStyle = wb.color;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+          ctx.fillRect(bx + 4, by + 11, bw - 8, 4);
+          ctx.fillStyle = wb.color;
+          ctx.fillRect(bx + 4, by + 11, Math.round((bw - 8) * pct), 4);
+          ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${wb.label} #${wb.totalReps}`, bx + bw / 2, by + 6);
+          ctx.restore();
+        }
+      }
 
       rafId = requestAnimationFrame(frame);
     };

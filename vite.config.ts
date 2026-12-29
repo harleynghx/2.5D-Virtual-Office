@@ -21,22 +21,22 @@ function virtualOfficeLanRelay(): Plugin {
   const clients = new Set<MiniRes>();
   const store: {
     layout: unknown | null;
-    deskAssignments: unknown[];
-    deskCustomizations: Record<string, unknown>;
-    chatMessages: unknown[];
-    whiteboardStrokes: unknown[];
-    whiteboardStickies: unknown[];
-    dartScores: unknown[];
+    deskAssignments: unknown[] | null;
+    deskCustomizations: Record<string, unknown> | null;
+    chatMessages: unknown[] | null;
+    whiteboardStrokes: unknown[] | null;
+    whiteboardStickies: unknown[] | null;
+    dartScores: unknown[] | null;
     golfScores: unknown[];
     peers: Record<string, { lastSeen: number; state: unknown }>;
   } = {
     layout: null,
-    deskAssignments: [],
-    deskCustomizations: {},
-    chatMessages: [],
-    whiteboardStrokes: [],
-    whiteboardStickies: [],
-    dartScores: [],
+    deskAssignments: null,
+    deskCustomizations: null,
+    chatMessages: null,
+    whiteboardStrokes: null,
+    whiteboardStickies: null,
+    dartScores: null,
     golfScores: [],
     peers: {},
   };
@@ -147,7 +147,9 @@ function virtualOfficeLanRelay(): Plugin {
                 layout?: unknown;
                 assignments?: unknown[];
                 customization?: { deskId?: string };
+                deskId?: string;
                 message?: unknown;
+                messageId?: string;
                 stroke?: unknown;
                 stickies?: unknown[];
                 scores?: unknown[];
@@ -172,17 +174,31 @@ function virtualOfficeLanRelay(): Plugin {
                   break;
                 case 'desk_custom':
                   if (msg.customization?.deskId) {
+                    if (!store.deskCustomizations) store.deskCustomizations = {};
                     store.deskCustomizations[msg.customization.deskId] = msg.customization;
+                  }
+                  break;
+                case 'desk_custom_deleted':
+                  if (msg.deskId) {
+                    if (!store.deskCustomizations) store.deskCustomizations = {};
+                    delete store.deskCustomizations[msg.deskId];
                   }
                   break;
                 case 'chat':
                   if (msg.message) {
-                    store.chatMessages = [...store.chatMessages, msg.message].slice(-120);
+                    store.chatMessages = [...(store.chatMessages ?? []), msg.message].slice(-120);
+                  }
+                  break;
+                case 'chat_deleted':
+                  if (msg.messageId) {
+                    store.chatMessages = (store.chatMessages ?? []).filter(
+                      (m) => (m as { id?: string } | null)?.id !== msg.messageId
+                    );
                   }
                   break;
                 case 'wb_stroke_saved':
                   if (msg.stroke) {
-                    store.whiteboardStrokes = [...store.whiteboardStrokes, msg.stroke].slice(-500);
+                    store.whiteboardStrokes = [...(store.whiteboardStrokes ?? []), msg.stroke].slice(-500);
                   }
                   break;
                 case 'wb_clear':
@@ -221,21 +237,67 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (!id.includes('node_modules')) return;
-          if (id.includes('@supabase/')) return 'supabase-vendor';
-          if (id.includes('framer-motion') || id.includes('motion-dom') || id.includes('motion-utils')) {
-            return 'motion-vendor';
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (normalized.includes('/node_modules/@supabase/')) {
+            return 'vendor-supabase';
           }
           if (
-            id.includes('@radix-ui/') ||
-            id.includes('lucide-react') ||
-            id.includes('sonner') ||
-            id.includes('zustand')
+            normalized.includes('/node_modules/framer-motion/') ||
+            normalized.includes('/node_modules/motion-dom/') ||
+            normalized.includes('/node_modules/motion-utils/')
           ) {
-            return 'ui-vendor';
+            return 'vendor-motion';
           }
-          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('scheduler')) {
-            return 'react-vendor';
+          if (
+            normalized.includes('/node_modules/@radix-ui/') ||
+            normalized.includes('/node_modules/lucide-react/') ||
+            normalized.includes('/node_modules/sonner/') ||
+            normalized.includes('/node_modules/zustand/')
+          ) {
+            return 'vendor-ui';
+          }
+          if (normalized.endsWith('/src/engine/voxelStacks.ts')) {
+            return 'engine-voxels';
+          }
+          if (normalized.endsWith('/src/engine/avatarSprites.ts')) {
+            return 'engine-avatars';
+          }
+          if (
+            normalized.endsWith('/src/data/defaultOffice.ts') ||
+            normalized.endsWith('/src/engine/floorUtils.ts') ||
+            normalized.endsWith('/src/engine/pathfinding.ts') ||
+            normalized.includes('/src/types/')
+          ) {
+            return 'data-office';
+          }
+          if (normalized.endsWith('/src/data/changelog.ts')) {
+            return 'data-changelog';
+          }
+          if (normalized.endsWith('/src/audio/soundEngine.ts')) {
+            return 'audio-engine';
+          }
+          if (
+            normalized.endsWith('/src/engine/officeSprites.ts') ||
+            normalized.endsWith('/src/engine/companionPetSprites.ts') ||
+            normalized.endsWith('/src/engine/officePetSprite.ts')
+          ) {
+            return 'engine-sprites';
+          }
+          if (normalized.endsWith('/src/engine/combat.ts')) {
+            return 'engine-combat';
+          }
+          if (normalized.endsWith('/src/backend/supabaseBackend.ts')) {
+            return 'backend-supabase';
+          }
+          if (normalized.endsWith('/src/backend/localDemoBackend.ts')) {
+            return 'backend-demo';
           }
         },
       },

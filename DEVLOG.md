@@ -13,6 +13,57 @@
 
 ## Pending (Not on `main` yet)
 
+### Multi-floor HQ, FPS chat, perf boost & PR #8 merge (v1.31.0)
+2026-12-29 17:54 · `main` · **Harley & Aryan**
+
+- **Summary:**
+  - Merged PR #8 (multi-floor 1F-4F, gym props, arcade mini-games, companion pets, go-kart drift, and Golf fixes) while preserving Main HQ's stacked 2-floor atrium and enabling 1F-4F editing in Map Studio.
+  - Fixed live Supabase/Demo cross-floor ghost teammates, lift floor-teleport/alignment, and empty left-column lowerFloor generation.
+  - Moved the floor switcher to a vertical left-side nav bar and removed the bottom dock scrollbar.
+  - Upgraded Enter chat into a translucent classic FPS chat console with history, added inline HUD shortcut keycaps, and mapped / to Quick Actions.
+  - Optimized 2.5D rendering and HUD compositing with O(1) caches, viewport & hidden-1F culling, lighter glass blur, DPR cap, and pet early-out.
+- **Supabase SQL touched:** None
+
+### Fix golf swing lockout, focus relaunch bug, arc beads, and HUD overlap
+2026-12-29 15:04 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Fixed holding left-click to swing not working without pointer lock, froze aim during backswing so releasing never jerks shots off-line, and added smooth right-click drag-to-look.
+  - Isolated Golf keyboard input in capture phase (`Enter`/`NumpadEnter`/`Space`), blurred leftover button focus on mount and HUD clicks, cleared stuck input on window blur, and guarded duplicate `golf_start` events and solo rematch flashing.
+  - Replaced oversized foreground trajectory spheres and the tall green beam with crisp distance-scaled beads strictly along the airborne arc, a separate dashed ground-roll line, a subtle bullseye target with a floating yardage/surface label, and a matching idle power preview tick.
+  - Fixed the bottom-center action pill overlapping the `SWING POWER` card, tightened the bottom-right controls legend so it doesn't clip, and shifted the 1st-person hands/club right with longer sleeves so they sit cleanly off the HUD.
+  - Fixed shared particle geometry disposal on divot bursts, tracked the hole intermission timeout for clean unmount, and allowed the >95% overpower speed bonus to apply in shot physics.
+- **Supabase SQL touched:** None
+
+### Interactive gym equipment, rep bars, Breath Pacer, and Arcade modal
+2026-12-29 15:08 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Made all 6 gym props (`treadmill`, `bench_press`, `dumbbell_rack`, `pullup_rig`, `punching_bag`, `yoga_mat`) fully interactive with custom SFX (`gymThud`, `gymBell`), emotes, pet cheering, spark particles, and daily workout tracking.
+  - Added a client-only floating workout rep progress bar above your character (`CARDIO`, `BENCH`, `CURLS`, `PULL-UPS`, `COMBO`, `BREATH`) showing your live daily rep count.
+  - Connected `yoga_mat` to the guided 60s Breath Pacer and `arcade_cabinet` to the Pixel Snake Arcade modal.
+- **Supabase SQL touched:** None
+
+### Go-kart drift & mini-turbo, multi-karts, and Teedle-style golf aiming
+2026-12-29 14:58 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added arcade go-kart drifting (`Space` + `A`/`D` at speed) with rear tail-out slip angle, rear-wheel sparks (white → blue Tier 1 → gold Tier 2), and release mini-turbo boosts with sound and banner feedback.
+  - Increased multiplayer go-kart spawning to 4–8 color-coded karts per hole, and pressing `H` spawns a brand-new kart if all existing karts are in use.
+  - Upgraded Golf aiming to be unmistakable: 16 glowing animated 3D trajectory beads along the shot arc, double pulsing landing bullseye ring with vertical light beam color-coded by surface, and `[`/`]` fine-tune aim nudging.
+  - Added Teedle-inspired shot risk/reward: shots past 95% power enter a red overpower scatter zone (+5% distance, slight scatter) while ≤95% stays dead-accurate, with live `carry · total yd` and landing surface badge on the power bar.
+- **Supabase SQL touched:** None
+
+### Separate-screen floors, companion pets restored, and Golf 3P buggy fixes
+2026-12-29 14:48 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Replaced the stacked double-layer floor with separate full-screen floors (`FloorSwitcher`, `ElevatorModal`, working `elevator`, `stairs_up`, `stairs_down`, and interactive gym props) while filtering teammates per floor.
+  - Restored the companion pet system across `AvatarEditorModal` (species picker, name input, color tints), `OfficeCanvas` (following + emote cheering), and both 2D and 2.5D office rendering.
+  - Fixed Golf buggy camera to default to smooth 3rd-person chase view, hid the blocking 3D steering wheel in 1st-person view, and replaced the overlapping 2D wheel/power bar with a clean Cart HUD pill.
+  - Improved Golf swing mechanics with a smooth triangle power ramp, an ideal pin-distance marker tick on the power bar, relative wind labels (`HEAD` / `TAIL` / `CROSS`), and auto-facing the ball on cart exit.
+- **Supabase SQL touched:** None
+
 ### Doctor Doom hero skin & Doom Bolt weapon (v1.30.0)
 2026-12-28 15:15 · `main` · **Harley** · `[SQL]`
 
@@ -31,6 +82,157 @@
   - Replaced locked address stance with always-on free walking so players walk up to their ball, align manually inside the strike ring, and swing freely (with optional R warp and distant ball beacon).
   - Added procedural 2-seater drivable golf carts with driver and shotgun passenger seats, synced horn, call-cart button, water/tree collisions, and 1st/3rd-person cart cameras.
   - Updated patch notes to v1.29.0.
+- **Supabase SQL touched:** None
+
+### Add companion pet color tints, floor invite links, and chat message copy
+2026-12-28 09:46 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added custom **Companion Pet Color Tints** (`Amber`, `Coral`, `Sky`, `Mint`, `Violet`, `Rose`, plus `Default` reset) inside `AvatarEditorModal`, baked with outline/eye preservation into LRU-cached 20×20 pixel sprites (`companionPetSprites.ts`) and rendered identically in 2D and 2.5D while omitting unset tints on the wire (`CompactPresenceWire` stays strictly 8 top-level keys).
+  - Added **Quick-Copy Floor Invite Links** (`?floor=<id>`): booting with `?floor=floor-4` lands directly on that floor, switching floors quietly updates the URL via `history.replaceState` (without polluting Back history), and `FloorSwitcher` adds a compact icon-only copy-link button with checkmark confirmation and toast feedback.
+  - Added a subtle hover/focus-reveal **Copy** icon button on every chat message inside `RightSidebar` for all users, with clipboard fallback handling and a 1.5s emerald checkmark confirmation.
+  - Fixed a startup race where manually switching floors before the initial snapshot resolved could snap back to the initial `?floor=` query param.
+- **Supabase SQL touched:** None
+
+### Dynamic backend split, rooftop wind/crickets, 2P Ping-Pong, and workout rep bars
+2026-12-28 05:02 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Switched `createBackend.ts` to async dynamic `import()` and decoupled shared helpers into `data-office` in `vite.config.ts`, so Local Demo users skip downloading `~272 kB` of Supabase code (`vendor-supabase` + `backend-supabase`) and `backend-supabase` has zero coupling to `backend-demo`.
+  - Removed the unused `AdminLayoutPanel.tsx` JSX component after extracting all live catalog types, lists, and thumbnail helpers into `src/data/editorCatalog.ts`.
+  - Added a 5th procedural ambient channel — **Rooftop Wind & Crickets** — reusing the cached pink noise buffer and transient sine chirps (plus **Rooftop Night** and **Stormy Deck** presets for a balanced `3×2` grid), and added **2P Local Pass-and-Play** (`EASY / NORMAL / PRO / 2P`, `W/S` vs `↑/↓`, split-table touch drag, `LOCAL 2P` badge leaving solo `BEST` intact) to **Ping-Pong**.
+  - Added client-only floating **workout rep progress bars** above avatars on all 6 4F gym props (lifted cleanly above active emote glyphs and speech bubbles), plus polish/bug fixes across `DuelArena` (`aria-pressed` stays active on class when selecting a skin), `AvatarEditorModal` (prevent closing mid-save), `OfficeMinimap` & `RightSidebar` (`defaultFloorId` parity, hover tooltip reset, smart chat auto-scroll guarded against older message deletions, `/` timer cleanup), and `renderer.ts` (`customStatus` included in `placedTags`).
+- **Supabase SQL touched:** None
+
+### Add personal badges shelf, auto-lighting mode, and Arena/Studio polish
+2026-12-28 00:17 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added a local-only **Personal Badges Shelf** (`src/data/achievements.ts`) inside the `FOCUS → RITUALS` tab displaying a compact `4×2` trophy grid (`Focus`, `3d Streak`, `Hydrated`, `Gym Rat`, `Snake 5+`, `Darts 60+`, `Paddle`, `All-Rounder`) computed strictly from existing `localStorage` milestones with hover unlock hints.
+  - Added **Auto-Lighting by Local Time** (`vo:lighting:v1`): cycling lighting in `MORE ▾` now includes `Auto · Day/Evening/Night`, automatically switching between Day (`07:00–17:59`), Evening (`18:00–20:59`), and Night (`21:00–06:59`) on a 60s timer only while `'auto'` is selected.
+  - Polished **Duel Arena** and **Map Editor Studio**: added dark-glass chrome, narrow-viewport padding, capture-safe `Escape` guards, `aria-pressed` & `focus-visible` states, dynamic DPR resync inside the editor render loop, safe `onPointerCancel` drag restore, scrollable narrow-laptop header controls, and a `fixed` Layers popover that auto-closes cleanly on toolbar scroll or window resize.
+  - Moved the first-time onboarding micro-tip cleanly below the `?` button (`top-14 left-3`) to stay clear of top-center banners and auto-dismisses on `E`, `1–7` emotes, or opening `?`.
+- **Supabase SQL touched:** None
+
+### Slim bundle chunks, add desk sticky bubbles, sky life, and fix emote/floor bugs
+2026-12-28 00:07 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Slimmed the initial entry bundle from `470.95 kB` down to **`263.45 kB`** (`77.86 kB` gzip) and shared `engine-combat` (shrinking `DuelArena` to `43.67 kB`) with clean acyclic `manualChunks` in `vite.config.ts`.
+  - Brought the office world to life in both 2D and 2.5D: added hoverable desk sticky note bubbles with pushpin and auto-contrast text (plus 2.5D desktop sticky squares), rooftop gliding birds/butterflies by day and shooting stars by night, missing 2.5D coffee machine glows and blinking station LEDs, pulsing arcade glows, held drink steam/fizz/shimmer effects, and beverage station interaction splash bursts.
+  - Added a dismissible first-time onboarding micro-tip beside `?`, unified `ArcadeGameModal`, `PingPongModal`, and `DartboardModal` onto dark-glass chrome with capture-safe `Escape`, drag-safe backdrop close, `max-h` scrolling, and `aria-pressed` states, and added `aria-label`/`focus-visible` states on `MapControls` and `max-h` scrolling on `FocusPomodoroModal`.
+  - Fixed real gameplay & parity bugs: direct `1–7` / numpad emotes with `e.repeat` guard and `recordSocialPing()`, active floor deletion arrival teleport, midnight rollover sync for Pomodoro & Daily Rituals, Supabase loading the newest 500 whiteboard strokes instead of the oldest 500, Breath Pacer `1:00` formatting and `Space` button guard, `AvatarEditorModal` save error alert, `WhiteboardModal` unmount stroke end / zero-rect / sticky clamping, `DeskEditorModal` unsaved edit reset, `localDemoBackend` `unclaimDesk` RBAC & chat history cap parity (`80`), and reachability-aware `findNearestWalkableWorldSpot`.
+- **Supabase SQL touched:** None
+
+### Add elevator room directory, daily rituals & gym stats, and live desk preview
+2026-12-27 19:13 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Upgraded **ElevatorModal** with dark-glass styling, a scrollable floor list, capture-safe `Escape`/backdrop closing, and clickable color-coded room/zone chips under every floor so teammates can walk to same-floor rooms (deferred past modal close so movement always fires) or jump straight to another floor's zone (`ROOFTOP GYM`, `PANTRY & CAFE`, etc.).
+  - Added **Daily Cozy Rituals & 4F Gym Stats** (`vo:daily_rituals:v1`, local-only, auto-resets daily with consecutive-day streak) inside a compact `TIMER | RITUALS` tab switch on the Focus Pomodoro popover, tracking Focus Sprints, Gym/Yoga workouts (`#N workout today` toasts), Hydration (`coffee`/`water`/`soda`), and Emote/Chat pings alongside a 2×3 4F gym equipment counter.
+  - Added a live pixelated **Mini-Desk Preview** (`224×152`) inside `DeskEditorModal` reusing existing procedural desk sprites, chair tinting, rug colors, and monitor/lamp glows with safety guards for legacy partial configs.
+  - Polished keyboard & layout edges: added single-layer `Escape` handling across `BottomToolbar` and Pomodoro/Ambient popovers, skipped the `/` teammate-search shortcut inside editable fields and open modals, and added `overflow-x-auto` + `shrink-0` guards on `FloorSwitcher` for 5+ custom floors.
+- **Supabase SQL touched:** None
+
+### Dark-glass modal parity, rain/fireflies, interactive props, and engine fixes
+2026-12-27 19:02 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Extended the minimalist dark-glass theme, accessibility labels, and focus states across all remaining modals (`AuthScreen`, `AvatarEditorModal`, `DeskEditorModal`, `RoleManagerModal`, `WhiteboardModal`, `JukeboxModal`, `ChangelogModal`, `FocusPomodoroModal`, and `AmbientMixerPopover`), widened `RoleManagerModal` so hero skins wrap cleanly below names/badges, added capture-safe `Escape`/backdrop closing (including slider-drag guards and `RgbColorWheel` capture-phase `Escape`), and fixed toast/popover stacking so toasts clear `OfficeMinimap`, `FocusPomodoroModal`, and `AmbientMixerPopover`.
+  - Added procedural atmosphere and interactive prop juice: Ambient-synced diagonal rain streaks with rooftop splashes, pulsing night rooftop fireflies, a 5-bar animated Jukebox equalizer in both 2D and 2.5D, damped pendulum swings and sparks on the 4F punching bag, subtle pet head-turns while sitting, a cheerful pet hop on desk sit, and confetti + pet cheer when a Pomodoro focus sprint completes.
+  - Fixed global mute sync across `JukeboxModal`, `DartboardModal`, and `PingPongModal` (with a `GLOBAL MUTE ACTIVE · UNMUTE` banner inside Jukebox) and auto-closed open toolbar/Pomodoro/Ambient popovers whenever the office pauses behind duels or Map Editor.
+  - Fixed confirmed engine & audio bugs: double-rotated `up` sofas in 2.5D, overlapping jukebox chord oscillators on track switch/stop, local players getting stuck on tight A* corners, opaque 2D auto-wall backdrops erasing floor tiles, adjacent-tile false chair matches, `mergeSideBySideLayout` bounds/dangling `pairedDeskId`, ambient audio fade-out pops, shared `AudioContext` for Pomodoro bells, plus `drawSpriteStack`, `findPath`, and `playNoiseBurst` performance optimizations.
+- **Supabase SQL touched:** None
+
+### Minimalist dark-glass UI overhaul and deep codebase bug sweep
+2026-12-27 15:48 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Redesigned the HUD with a cohesive minimalist dark-glass theme: grouped `BottomToolbar` into 5 left + 5 right controls with a `MORE ▾` menu (`Audio`, `World`, `Admin / Demo`), replaced the wrapping top control hint with a collapsible `?` shortcut chip, consolidated top-center banners into one non-overlapping stack, and moved the `Following` pill clear of banners.
+  - Cleaned up `RightSidebar` so `"VIRTUAL OFFICE"` stays on one line with an icon-only Patch Notes button and added the missing `DND` filter pill (`Work`/`Idle`/`Meet`/`Break`/`DND`); added responsive `FloorSwitcher` width caps (`hidden xl:flex` subtitle + safe truncation) so it never collides with `OfficeMinimap` at `1024px–1280px`.
+  - Fixed high-priority runtime bugs across `App.tsx`, `OfficeCanvas.tsx`, `DuelArena.tsx`, and `MapEditorStudio.tsx`: guarded `restoreSession` so Local Demo reload persistence works and errors never freeze boot, prevented duel invite/response hijack and incomplete sign-out teardown, added `e.repeat` and hitstop bot guards, moved live duel KO authority to the defender, blocked edits during Map Editor save, restored `Escape` mid-drag state, gated 2.5D preview shortcuts, and prevented editor rotations from overwriting main office camera prefs.
+  - Hardened backend parity and stability: removed duplicate timer cleanup in `supabaseBackend.connect()`, added backup/restore rollback safety to `claimDesk()`, cleared `lastKnownPeers` on connect/disconnect, added `.catch()` guards on transport calls, synced `localDemoBackend` floor limits and peer updates, and switched `WhiteboardModal` fallback IDs to valid RFC4122 v4 UUIDs.
+- **Supabase SQL touched:** None
+
+### Upgrade arcade mini-games and add procedural atmosphere & art juice
+2026-12-27 15:18 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Upgraded **Ping-Pong** (`EASY` / `NORMAL` / `PRO` tiers, swept paddle collision, pause/resume/restart, and fixed the inverted `WINS:` label) and **Dartboard** (concentric ring compass ticks, `BEST` scores, `Space` repeat guard, and polished round summary card).
+  - Added the new **Arcade & Mindfulness Modal** (`ArcadeGameModal`) with **Pixel Snake** (`arcadeBlip`/`arcadeOver` SFX, thumb-friendly D-pad, local best score) and a **60s Breath Pacer** on 4F yoga mats (`Space` toggle, synced mute indicator, right-aligned `COMBAT ARENA` button).
+  - Added procedural atmospheric polish across 2D and 2.5D: diagonal window sunbeams with drifting dust motes (Day/Evening), rising coffee machine steam, animated treadmill belts and LEDs, glowing 4F rooftop railing string lights (Evening/Night), and wall-aware meeting room occupancy badges (`IN USE` for 1 seated, pulsing `LIVE · N` for 2+).
+  - Widened `FloorSwitcher` so `"Rooftop Gym & Chill"` fits cleanly without truncation and added backdrop click-to-close plus `Escape` propagation guards across all mini-game modals.
+- **Supabase SQL touched:** None
+
+### Redesign 4-floor HQ with Rooftop Gym, skyline, and chunk splitting
+2026-12-27 14:53 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Redesigned the default HQ into four connected floors (`2,128` total tiles, zero SQL migrations): **1F Pantry & Work Hub** (pantry/cafe, lounge, 2 glass-walled meeting rooms, and **12 working tables on the right side**), **2F Open Work Floor** (**16 working tables** in 4 team pods + hydration corner), **3F Studio & Meetings** (**12 working tables** + 2 glass-walled meeting rooms), and **4F Rooftop Gym & Chill** (rubber gym zone, turf yoga lawn, patio umbrellas, ping-pong, dartboard, and 2 arcade cabinets).
+  - Added the procedural `floor_gym` rubber mat tile and 6 new interactive gym items (`treadmill`, `bench_press`, `dumbbell_rack`, `yoga_mat` in teal & lavender, `punching_bag`, `pullup_rig`) in both 2D and 2.5D voxels with new `gymThud` and `gymBell` Web Audio SFX, workout emotes, toasts, and Map Editor catalog entries.
+  - Added a procedural two-layer city skyline silhouette with lit evening/night windows and tower beacons behind the rooftop, pulsing directional stair chevrons, destination-aware `[E]` stair prompts (`Go Up → 2F Open Work Floor`), and split `▲ UP` / `▼ DN` minimap stair markers.
+  - Fixed post-sprint audit findings: added `floor_gym` & gym props to `OfficeMinimap`, added `yoga_mat` to rug-layer hit-testing and `floorSurfaceCache` signatures, aligned `pullup_rig` 2D/2.5D rotation, and split `engine-voxels` & `engine-avatars` chunks so `index.js` dropped back to `434.18 kB`.
+- **Supabase SQL touched:** None
+
+### Add Pomodoro timer, ambient soundscapes, minimap, follow mode, and proximity
+2026-12-27 13:38 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added a drift-free **Focus Pomodoro Timer** (`FOCUS` button) with `25/5`, `50/10`, and `15/3` presets, live countdown in the toolbar pill and browser tab title, optional auto-status (`Working`/`DND` ↔ `Break`), a daily completed-session streak saved locally, and gentle Web Audio chime bells with zero backend writes.
+  - Added an opt-in procedural **Ambient Soundscape Mixer** (`AMBIENT` button) with independent sliders for Rain on Window, Cozy Café Hum, Fireplace Crackle, and Soft Keyboard, 4 presets (`Rainy Focus`, `Cozy Lounge`, `Deep Sprint`, `Off`), saved levels, and a Play in Background toggle.
+  - Added a collapsible **Interactive Minimap** (`MAP` / `M` key) scaled to any custom floor size with zone/peer hover tooltips, portal markers, and click-to-walk, plus **Follow Teammate** (including automatic cross-floor following and a floating stop pill) and subtle **Proximity Halos** / `NEAR` badges within 4.5 tiles.
+  - Fixed issues from the post-sprint audit and QA: synced mute state to ambient audio on page reload, canceled Follow on manual floor switch/respawn/walk, prevented Follow from auto-sitting on chairs, positioned popovers cleanly above `FloorSwitcher` inside `1280×712`, eliminated the 2px minimap clip, and kept `index.js` under 500 kB (`483.58 kB`).
+- **Supabase SQL touched:** None
+
+### Add companion pet system with 6 pixel species, following, and arena cheer
+2026-12-27 13:13 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added six procedural 20×20 pixel-art companion pets (Volt Mouse, Ember Lizard, Aqua Turtle, Sprout Frog, Fluff Fox, and Ghost Imp) with 8 poses (`idle`, `walk1–4`, `sleep`, `hop`, `cheer`), custom nicknames, and unique Web Audio chirps stored in `avatar.pet` with zero SQL migrations.
+  - Built client-only companion pet following (`0` extra Supabase traffic): pets trace your actual path using breadcrumbs, slide around walls and furniture, sit beside you at desks, nap with floating `Zzz` when idle, groove to `dance`/`party` emotes, teleport cleanly across floors, and react with hearts, notes, and a 3-pet streak when clicked.
+  - Added cheering pet sideline pads in Duel Arena (with a live `PET: ... ↻` switcher inside Solo Practice Mode), a new Companion Pet picker and animated dual preview in Avatar Studio, and omitted unequipped pets on the wire to stay within Supabase's 8/10 top-level Presence keys.
+  - Polished issues from the post-sprint audit and QA: kept Avatar Studio's left preview sticky when scrolling, stopped `SpongeBob` from truncating, fixed sideline pet label clipping, ensured pet clicks never steal duel or chair clicks, aligned 2.5D heart bursts and 2D hover pills, and eliminated the 4px preview overlap.
+- **Supabase SQL touched:** None
+
+### Upgrade Map Editor Studio with multi-floor manager, prefabs, and layers
+2026-12-27 12:47 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added a unified multi-floor Manager Bar inside Map Editor Studio (`+ Floor`, `Rename`, `Duplicate`, reorder `◀`/`▶`, `Delete`) with full undo/redo and live Supabase free-tier budget tracking (`5` floors / `12,000` total tiles max).
+  - Added pro authoring tools: **Eyedropper (`I`)**, **Flood Fill (`F`)**, a **Prefabs** tab with 5 multi-tile room stamps (Desk Cluster 4x, Meeting Pod, Kitchenette, Lounge Corner, Arcade Bay) that auto-pair desk chairs, cross-floor **Copy/Paste (`Ctrl+C`/`Ctrl+V`)**, catalog search, and validated JSON Export/Import.
+  - Added **Layer Visibility** toggles (`Floor`, `Walls`, `Rugs`, `Furniture`, `Zones`, `Collision Overlay`, and `Chair Links`) across 2D and 2.5D views, batched the 2D grid lines, lifted `[E]` prompts clear of nametags, and nudged 3F zone labels onto open floor.
+  - Hardened editor safety after audit: enforced the 12k tile limit across `EMPTY`/`OLD+NEW`/Supabase `saveLayout`, preserved rooftop/arcade borders on resize, hardened JSON import ID/dimension validation, kept single-floor v1 imports as 1 floor, synced undo/redo refs synchronously, and guarded hidden layers from accidental clicks.
+- **Supabase SQL touched:** None
+
+### Add multi-floor office (1F HQ, 2F Sky Terrace, 3F Arcade & Dojo)
+2026-12-27 08:42 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Expanded the office into three connected floors stored in existing layout JSON with zero SQL migrations: 1F Main HQ, 2F Sky Terrace (cedar deck, rooftop turf, glass balcony railings over a dynamic sky backdrop, patio umbrellas, flower planters, and Sky Desks), and 3F Arcade & Dojo (neon arcade floor/walls, four playable arcade cabinets that launch Solo Practice Arena, dojo lounge, and R&D desks).
+  - Added working Elevators, Stairs Up/Down, an Elevator call modal, a warm two-tone elevator chime SFX, a floating bottom-left floor switcher (`[` / `]` shortcuts) with live teammate counts and desk markers, and cross-floor `MY DESK` and teammate visit jumps.
+  - Kept Supabase Free Tier compatibility by nesting active floor IDs inside `p.fl` (maintaining 8/10 top-level Presence keys), maintaining full Local Demo parity, filtering rendering and movement per active floor, and automatically adding safe Elevator and Stairs Up connectors when loading older single-floor saved maps.
+  - Updated Map Editor Studio to edit and save one floor at a time with a floor badge, added all 8 new tiles and 6 new furniture objects to the catalog, and fixed catalog label wrapping (including `Atrium Tree Bench`) and the floor transition banner offset.
+- **Supabase SQL touched:** None
+
+### Add character classes, animated weapons, Practice Arena, and UI fixes
+2026-12-27 03:36 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Added six selectable character classes (Office Pro, Pixel Knight, Cyber Ninja, Arcane Mage, Forest Ranger, and Mecha Unit) with unique weapons, plus six new outfits, four hair styles, and six accessories saved inside avatar profiles.
+  - Built 16 crisp pixel-art held weapon sprites and five-phase fighting animations (windup, active swing or recoil, projectile trails, ground decals, and recovery) along with new Web Audio sound effects and a tactical Dash (`Space` or `Shift`).
+  - Added a zero-network Solo Practice Arena button (`ARENA`) in the bottom toolbar with a Sparring Bot and live loadout switcher so you can test every class and hero skin weapon instantly without sending Supabase traffic.
+  - Polished UI layout issues found in QA: pinned the Save/Cancel footer in Avatar Studio, kept Sign-In inputs inside their card border, prevented Map Editor toolbars from overflowing at 1280px, offset 2.5D desk nameplates off chairs, and added an inline pixel-art favicon.
+- **Supabase SQL touched:** None
+
+### Fix duel teleporting, desk chair spawning, and bundle splitting
+2026-12-27 00:13 · `aryan-dev` · **Aryan**
+
+- **Summary:**
+  - Fixed fighters teleporting during duels by separating office and duel movement streams, adding smooth prediction, and removing hard position snaps on attacks.
+  - Made desks automatically spawn and stay paired with working chairs in all four directions when placed, rotated, moved, or claimed in the office and Map Editor.
+  - Added unique Bubble Wand and Star Smash weapons for SpongeBob and Patrick, plus cleaner aim rings, cooldown arcs, hit flashes, and sound fixes.
+  - Fixed major office and sync bugs including Map Editor Save doubling the map, background input leaking into modals or duels, whiteboard throttling, and role/skin toast spam.
+  - Split React, Supabase, and modal code into lazy-loaded chunks to shrink the initial download from 877 kB to 313 kB for faster Vercel free-tier loading.
 - **Supabase SQL touched:** None
 
 ### Respawn button, 3x3 smooth Atrium Tree Bench, and tracked DEVLOG.md (v1.20.0)

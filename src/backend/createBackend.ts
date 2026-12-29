@@ -17,3 +17,7 @@ export function createBackend(forceDemo = false): OfficeBackend {
   }
   return new LocalDemoBackend();
 }
+
+export async function createBackendAsync(forceDemo = false): Promise<OfficeBackend> {
+  return createBackend(forceDemo);
+}

@@ -235,7 +235,6 @@ export const FloatingDrawer: React.FC<FloatingDrawerProps> = ({
                     aria-label="Search teammates"
                     className="w-full bg-transparent text-[13px] text-white placeholder-slate-400 focus:outline-none"
                   />
-                  {!searchQuery && <span className="hud-kbd ml-1 shrink-0">/</span>}
                   {(searchQuery || statusFilter) && (
                     <button
                       type="button"

@@ -209,6 +209,7 @@ export const HudShell: React.FC<HudShellProps> = ({
         if (safeCanvasOrBody) {
           e.preventDefault();
           setQuickChatOpen(true);
+          onClearUnreadChat();
         }
         return;
       }
@@ -227,8 +228,7 @@ export const HudShell: React.FC<HudShellProps> = ({
 
       if (e.key === '/') {
         e.preventDefault();
-        openDrawer('team');
-        window.setTimeout(() => searchInputRef.current?.focus(), 60);
+        toggleCommand();
         return;
       }
 
@@ -441,10 +441,13 @@ export const HudShell: React.FC<HudShellProps> = ({
                   onClose={() => setEmoteWheelOpen(false)}
                 />
 
-                {/* Bottom-Center: Expanded High-Value Core Dock + Inline Quick-Chat */}
+                {/* Bottom-Center: Expanded High-Value Core Dock + Classic FPS Chat Console */}
                 <CoreActionDock
                   quickChatOpen={quickChatOpen}
-                  onToggleQuickChat={toggleQuickChat}
+                  onToggleQuickChat={() => {
+                    if (!quickChatOpen) onClearUnreadChat();
+                    toggleQuickChat();
+                  }}
                   onCloseQuickChat={() => setQuickChatOpen(false)}
                   onSendChat={onSendChat}
                   onOpenChatHistory={() => {
@@ -452,6 +455,8 @@ export const HudShell: React.FC<HudShellProps> = ({
                     onClearUnreadChat();
                   }}
                   unreadChat={unreadChat}
+                  chatMessages={chatMessages}
+                  localUserId={profile.id}
                   emoteWheelOpen={emoteWheelOpen}
                   onToggleEmoteWheel={toggleEmoteWheel}
                   onOpenCommand={() => setCommandOpen(true)}

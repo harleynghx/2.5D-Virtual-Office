@@ -6,13 +6,23 @@ export type HairStyle =
   | 'bob'
   | 'long'
   | 'curly'
-  | 'bun';
+  | 'bun'
+  | 'ponytail'
+  | 'mohawk'
+  | 'twin_tails'
+  | 'fade';
 
 export type OutfitStyle =
   | 'hoodie'
   | 'tshirt'
   | 'blazer'
-  | 'overalls';
+  | 'overalls'
+  | 'kimono'
+  | 'armor'
+  | 'labcoat'
+  | 'jersey'
+  | 'cloak'
+  | 'streetwear';
 
 export type Accessory =
   | 'none'
@@ -20,7 +30,21 @@ export type Accessory =
   | 'headphones'
   | 'beanie'
   | 'cap'
-  | 'beard';
+  | 'beard'
+  | 'visor'
+  | 'wizard_hat'
+  | 'crown'
+  | 'cat_ears'
+  | 'scarf'
+  | 'halo';
+
+export type CharacterClass =
+  | 'office'
+  | 'knight'
+  | 'cyber_ninja'
+  | 'mage'
+  | 'ranger'
+  | 'mecha';
 
 export type AvatarSkin =
   | 'none'
@@ -37,6 +61,22 @@ export type AvatarSkin =
   | 'pikachu'
   | 'dr_doom';
 
+export type CompanionPetSpecies =
+  | 'none'
+  | 'volt_mouse'
+  | 'ember_lizard'
+  | 'aqua_turtle'
+  | 'sprout_frog'
+  | 'fluff_fox'
+  | 'ghost_imp';
+
+export interface CompanionPetConfig {
+  species: CompanionPetSpecies;
+  name?: string;
+  /** Optional `#rrggbb` hex color tint; omitted when default/none. */
+  tint?: string;
+}
+
 export interface AvatarConfig {
   skinColor: string;
   hairStyle: HairStyle;
@@ -47,6 +87,8 @@ export interface AvatarConfig {
   accessory: Accessory;
   nameplateColor: string;
   skin?: AvatarSkin;
+  characterClass?: CharacterClass;
+  pet?: CompanionPetConfig;
 }
 
 export type UserStatus = 'working' | 'idle' | 'meeting' | 'break' | 'dnd';
@@ -72,6 +114,62 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   accessory: 'none',
   nameplateColor: '#38bdf8',
   skin: 'none',
+  characterClass: 'office',
+  pet: { species: 'none' },
+};
+
+export const CHARACTER_CLASS_META: Record<
+  CharacterClass,
+  {
+    label: string;
+    shortLabel: string;
+    weaponLabel: string;
+    badgeBg: string;
+    textColor: string;
+  }
+> = {
+  office: {
+    label: 'Office Pro',
+    shortLabel: 'Office',
+    weaponLabel: 'Fists',
+    badgeBg: 'rgba(100,116,139,0.22)',
+    textColor: '#cbd5e1',
+  },
+  knight: {
+    label: 'Pixel Knight',
+    shortLabel: 'Knight',
+    weaponLabel: 'Pixel Sword',
+    badgeBg: 'rgba(56,189,248,0.22)',
+    textColor: '#bae6fd',
+  },
+  cyber_ninja: {
+    label: 'Cyber Ninja',
+    shortLabel: 'Ninja',
+    weaponLabel: 'Shuriken',
+    badgeBg: 'rgba(34,211,238,0.22)',
+    textColor: '#67e8f9',
+  },
+  mage: {
+    label: 'Arcane Mage',
+    shortLabel: 'Mage',
+    weaponLabel: 'Arcane Staff',
+    badgeBg: 'rgba(168,85,247,0.24)',
+    textColor: '#d8b4fe',
+  },
+  ranger: {
+    label: 'Forest Ranger',
+    shortLabel: 'Ranger',
+    weaponLabel: 'Pixel Bow',
+    badgeBg: 'rgba(74,222,128,0.22)',
+    textColor: '#86efac',
+  },
+  mecha: {
+    label: 'Mecha Unit',
+    shortLabel: 'Mecha',
+    weaponLabel: 'Plasma Hammer',
+    badgeBg: 'rgba(250,204,21,0.22)',
+    textColor: '#fde047',
+  },
 };
 
 export const AVATAR_SKIN_META: Record<
@@ -158,6 +256,91 @@ export const AVATAR_SKIN_META: Record<
   },
 };
 
+export const COMPANION_PET_META: Record<
+  CompanionPetSpecies,
+  {
+    label: string;
+    shortLabel: string;
+    element: string;
+    description: string;
+    defaultName: string;
+    badgeBg: string;
+    textColor: string;
+    accentColor: string;
+  }
+> = {
+  none: {
+    label: 'No Pet',
+    shortLabel: 'None',
+    element: '—',
+    description: 'Walk solo around the office.',
+    defaultName: '',
+    badgeBg: 'rgba(100,116,139,0.2)',
+    textColor: '#cbd5e1',
+    accentColor: '#94a3b8',
+  },
+  volt_mouse: {
+    label: 'Volt Mouse',
+    shortLabel: 'Volt',
+    element: 'Electric',
+    description: 'Perky yellow mouse with a lightning tail.',
+    defaultName: 'Sparky',
+    badgeBg: 'rgba(250,204,21,0.22)',
+    textColor: '#fde047',
+    accentColor: '#facc15',
+  },
+  ember_lizard: {
+    label: 'Ember Lizard',
+    shortLabel: 'Ember',
+    element: 'Fire',
+    description: 'Warm orange lizard with a flickering tail flame.',
+    defaultName: 'Cinder',
+    badgeBg: 'rgba(249,115,22,0.24)',
+    textColor: '#fdba74',
+    accentColor: '#fb923c',
+  },
+  aqua_turtle: {
+    label: 'Aqua Turtle',
+    shortLabel: 'Aqua',
+    element: 'Water',
+    description: 'Plucky sky-blue turtle with a cozy brown shell.',
+    defaultName: 'Splash',
+    badgeBg: 'rgba(56,189,248,0.22)',
+    textColor: '#7dd3fc',
+    accentColor: '#38bdf8',
+  },
+  sprout_frog: {
+    label: 'Sprout Frog',
+    shortLabel: 'Sprout',
+    element: 'Grass',
+    description: 'Gentle mint buddy carrying a fresh leaf bulb.',
+    defaultName: 'Leafy',
+    badgeBg: 'rgba(74,222,128,0.22)',
+    textColor: '#86efac',
+    accentColor: '#4ade80',
+  },
+  fluff_fox: {
+    label: 'Fluff Fox',
+    shortLabel: 'Fluff',
+    element: 'Normal',
+    description: 'Snuggly brown fox with a creamy collar and tail.',
+    defaultName: 'Mochi',
+    badgeBg: 'rgba(217,165,114,0.24)',
+    textColor: '#f5d0a9',
+    accentColor: '#d99b5e',
+  },
+  ghost_imp: {
+    label: 'Ghost Imp',
+    shortLabel: 'Ghost',
+    element: 'Ghost',
+    description: 'Floating violet shade with a cheeky grin.',
+    defaultName: 'Wisp',
+    badgeBg: 'rgba(168,85,247,0.24)',
+    textColor: '#d8b4fe',
+    accentColor: '#c084fc',
+  },
+};
+
 export const SKIN_PALETTE = [
   '#fde0c8',
   '#f2c19b',
@@ -207,6 +390,15 @@ export const NAMEPLATE_COLORS = [
   '#a78bfa',
   '#fb7185',
   '#2dd4bf',
+];
+
+export const PET_TINT_SWATCHES: readonly { hex: string; label: string }[] = [
+  { hex: '#f59e0b', label: 'Amber' },
+  { hex: '#fb7185', label: 'Coral' },
+  { hex: '#38bdf8', label: 'Sky' },
+  { hex: '#34d399', label: 'Mint' },
+  { hex: '#a78bfa', label: 'Violet' },
+  { hex: '#f472b6', label: 'Rose' },
 ];
 
 export const STATUS_META: Record<
