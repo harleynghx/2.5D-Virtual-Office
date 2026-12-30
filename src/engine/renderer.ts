@@ -402,6 +402,7 @@ function getCanonicalTopOffset(type: FurnitureItem['type']): number {
       return -48;
     case 'conf_table':
     case 'ping_pong':
+    case 'roulette_table':
       return 0;
     default:
       return -2;

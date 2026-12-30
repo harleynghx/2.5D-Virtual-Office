@@ -13,6 +13,15 @@
 
 ## Pending (Not on `main` yet)
 
+### Krusty Kash Lucky Roulette Table (v1.32.0)
+2026-12-30 18:16 · `main` · **Harley** · `[SQL]`
+
+- **Summary:**
+  - Added a placeable 2D/2.5D Roulette Table to the Lounge catalog in Map Studio and default layouts so players can wager Krusty Kash.
+  - Built an animated European single-zero roulette wheel modal with 2× outside bets, 3× dozens, 36× straight number/green bets, procedural casino sound effects, recent spin history, and session profit/loss.
+  - Added and applied an atomic server-authoritative Supabase roulette RPC and wager ledger (`spin_krusty_roulette`, `krusty_kash_wagers`) with Local Demo Mode parity.
+- **Supabase SQL touched:** `supabase/migrations/20261230113000_krusty_kash_roulette.sql`, `supabase/schema.sql`
+
 ### Golf cart 3rd-person free mouse-look orbit (v1.31.2)
 2026-12-29 18:03 · `main` · **Harley**
 

@@ -74,6 +74,7 @@ export const FURNITURE_CHOICES: FurnitureType[] = [
   'stairs_up',
   'stairs_down',
   'arcade_cabinet',
+  'roulette_table',
   'patio_umbrella',
   'planter_box',
   'treadmill',

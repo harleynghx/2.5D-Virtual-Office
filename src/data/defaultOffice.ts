@@ -45,6 +45,7 @@ export const FURNITURE_SPECS: Record<FurnitureType, FurnitureFootprintSpec> = {
   stairs_up: { w: 2, h: 2, walkable: true, label: 'Stairs Up', interactive: true },
   stairs_down: { w: 2, h: 2, walkable: true, label: 'Stairs Down', interactive: true },
   arcade_cabinet: { w: 1, h: 1, walkable: false, label: 'Arcade Cabinet', interactive: true },
+  roulette_table: { w: 3, h: 2, walkable: false, label: 'Roulette Table', interactive: true },
   patio_umbrella: { w: 2, h: 2, walkable: false, label: 'Patio Umbrella', interactive: false },
   planter_box: { w: 2, h: 1, walkable: false, label: 'Planter Box', interactive: false },
   treadmill: { w: 1, h: 2, walkable: false, label: 'Treadmill', interactive: true },
@@ -183,6 +184,7 @@ export function createDefaultOfficeLayout(): OfficeLayout {
     { id: 'sofa-2', type: 'sofa', x: 4, y: 16, w: 3, h: 1, dir: 'up' },
 
     // Game Corner (bottom-right)
+    { id: 'roulette-1', type: 'roulette_table', x: 16, y: 15, w: 3, h: 2, dir: 'down' },
     { id: 'pingpong-1', type: 'ping_pong', x: 20, y: 15, w: 3, h: 2 },
     { id: 'dartboard-1', type: 'dartboard', x: 25, y: 15, w: 1, h: 1 },
     { id: 'plant-game-1', type: 'plant', x: 26, y: 16, w: 1, h: 1 },
@@ -621,6 +623,7 @@ export function createDefaultFloor4RooftopGym(): OfficeFloor {
     { id: 'f4-arcade-1', type: 'arcade_cabinet', x: 22, y: 2, w: 1, h: 1, dir: 'down', meta: { variant: 'cyber' } },
     { id: 'f4-arcade-2', type: 'arcade_cabinet', x: 23, y: 2, w: 1, h: 1, dir: 'down', meta: { variant: 'retro' } },
     { id: 'f4-dartboard-1', type: 'dartboard', x: 25, y: 2, w: 1, h: 1 },
+    { id: 'f4-roulette-1', type: 'roulette_table', x: 23, y: 4, w: 3, h: 2, dir: 'down' },
     { id: 'f4-pingpong-1', type: 'ping_pong', x: 20, y: 6, w: 3, h: 2 },
     { id: 'f4-lamp-1', type: 'floor_lamp', x: 25, y: 6, w: 1, h: 1 },
     { id: 'f4-umbrella-1', type: 'patio_umbrella', x: 20, y: 10, w: 2, h: 2 },

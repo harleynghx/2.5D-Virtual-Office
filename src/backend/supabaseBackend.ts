@@ -1,5 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
+import type { RouletteColor, RouletteSpinRequest, RouletteSpinResult } from '../data/roulette';
 import { ensureLowerFloor } from '../engine/lowerFloor';
 import {
   DEFAULT_AVATAR_CONFIG,
@@ -1860,6 +1861,37 @@ export class SupabaseBackend implements OfficeBackend {
     }
     this.handlers.onProfileKrustyKashUpdated?.(this.profile.id, balance);
     return { awarded, amount, balance };
+  }
+
+  async spinKrustyRoulette(req: RouletteSpinRequest): Promise<RouletteSpinResult> {
+    if (!this.profile) throw new Error('Not signed in');
+    const bet = Math.floor(req.bet);
+    const { data, error } = await this.client.rpc('spin_krusty_roulette', {
+      p_bet: bet,
+      p_bet_type: req.betType,
+      p_bet_number: req.betType === 'number' ? Math.floor(req.betNumber ?? 0) : null,
+    });
+    if (error) throw new Error(error.message);
+    const res = (data ?? {}) as Partial<RouletteSpinResult>;
+    const balance =
+      typeof res.balance === 'number' ? res.balance : this.profile.krustyKash;
+    const result: RouletteSpinResult = {
+      pocket: typeof res.pocket === 'number' ? res.pocket : 0,
+      color: (res.color === 'red' || res.color === 'black' ? res.color : 'green') as RouletteColor,
+      won: Boolean(res.won),
+      multiplier: typeof res.multiplier === 'number' ? res.multiplier : 0,
+      bet: typeof res.bet === 'number' ? res.bet : bet,
+      payout: typeof res.payout === 'number' ? res.payout : 0,
+      net: typeof res.net === 'number' ? res.net : -bet,
+      balance,
+    };
+    this.profile = { ...this.profile, krustyKash: balance };
+    if (this.latestPresence) {
+      this.latestPresence = { ...this.latestPresence, krustyKash: balance };
+      this.scheduleTrack(true);
+    }
+    this.handlers.onProfileKrustyKashUpdated?.(this.profile.id, balance);
+    return result;
   }
 
   async saveKrustyKashConfig(config: KrustyKashConfig): Promise<KrustyKashConfig> {

@@ -27,6 +27,7 @@ import { MapEditorStudio } from './components/MapEditorStudio';
 import { OfficeCanvas, type OfficeCanvasHandle } from './components/OfficeCanvas';
 import { PingPongModal } from './components/PingPongModal';
 import { RoleManagerModal } from './components/RoleManagerModal';
+import { RouletteModal } from './components/RouletteModal';
 import { SignboardEditorModal } from './components/SignboardEditorModal';
 import { WhiteboardModal } from './components/WhiteboardModal';
 import { recordGymActivity, type GymActivityKey } from './data/dailyRituals';
@@ -188,6 +189,7 @@ export const App: React.FC = () => {
   // Separate-screen multi-floor state
   const [showElevatorModal, setShowElevatorModal] = useState(false);
   const [arcadeModalMode, setArcadeModalMode] = useState<ArcadeMode | null>(null);
+  const [showRoulette, setShowRoulette] = useState(false);
   const [activeFloorId, setActiveFloorId] = useState<string>(() => {
     try {
       const q = new URLSearchParams(window.location.search).get('floor');
@@ -1038,6 +1040,7 @@ export const App: React.FC = () => {
         showGolfLobby ||
         showElevatorModal ||
         arcadeModalMode ||
+        showRoulette ||
         signboardModalId ||
         showKrustyKashConfig ||
         floors.length <= 1
@@ -1067,6 +1070,7 @@ export const App: React.FC = () => {
     showGolfLobby,
     showKrustyKashConfig,
     showPingPong,
+    showRoulette,
     showWhiteboard,
     signboardModalId,
     switchToFloor,
@@ -1104,6 +1108,11 @@ export const App: React.FC = () => {
         case 'arcade_cabinet': {
           soundEngine.playSfx('arcadeBlip');
           setArcadeModalMode('snake');
+          break;
+        }
+        case 'roulette_table': {
+          soundEngine.playSfx('uiClick');
+          setShowRoulette(true);
           break;
         }
         case 'treadmill': {
@@ -1465,6 +1474,7 @@ export const App: React.FC = () => {
               showGolfLobby ||
               showElevatorModal ||
               arcadeModalMode ||
+              showRoulette ||
               signboardModalId ||
               showKrustyKashConfig
           )}
@@ -1531,6 +1541,33 @@ export const App: React.FC = () => {
             showToast('Challenge a teammate in the office to enter the Duel Arena!');
           }}
           onClose={() => setArcadeModalMode(null)}
+        />
+      )}
+
+      {showRoulette && !activeDuel && !activeGolfMatch && (
+        <RouletteModal
+          balance={profile.krustyKash}
+          onSpin={(req) => backend.spinKrustyRoulette(req)}
+          onSpinSettled={(res) => {
+            if (res.won) {
+              if (res.multiplier >= 3 || res.net >= 5) {
+                handleTriggerEmote('party');
+              }
+              showToast(
+                `Roulette ${res.pocket} ${res.color.toUpperCase()} — won +${res.net} Krusty Kash! (Total: ${res.balance})`
+              );
+            } else {
+              showToast(
+                `Roulette ${res.pocket} ${res.color.toUpperCase()} — lost ${res.bet} Krusty Kash. (Total: ${res.balance})`
+              );
+            }
+          }}
+          onGrantDemoKash={
+            backend.grantDemoKrustyKash
+              ? async (amt) => backend.grantDemoKrustyKash!(amt)
+              : undefined
+          }
+          onClose={() => setShowRoulette(false)}
         />
       )}
 

@@ -12,9 +12,28 @@ export interface ChangelogEntry {
   changes: ChangelogItem[];
 }
 
-export const CURRENT_VERSION = 'v1.31.2';
+export const CURRENT_VERSION = 'v1.32.0';
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: 'v1.32.0',
+    date: '2026-12-30',
+    title: 'Krusty Kash Lucky Roulette Table',
+    changes: [
+      {
+        tag: 'NEW',
+        text: 'Added a placeable 2D/2.5D Roulette Table to the Lounge catalog in Map Studio and default layouts so players can wager Krusty Kash right in the office.',
+      },
+      {
+        tag: 'NEW',
+        text: 'Built an animated European single-zero roulette wheel modal with 2× outside bets, 3× dozens, 36× straight number/green bets, casino sound effects, recent spin history, and session profit/loss tracking.',
+      },
+      {
+        tag: 'IMPROVED',
+        text: 'Added an atomic server-authoritative Supabase roulette RPC and wager ledger with full Local Demo Mode parity.',
+      },
+    ],
+  },
   {
     version: 'v1.31.2',
     date: '2026-12-29',

@@ -1997,6 +1997,120 @@ function buildFurniture(): Record<string, SpriteSurface> {
     return s;
   })();
 
+  // Roulette Table (96x64, w=3, h=2, topOffset=0)
+  map.roulette_table = (() => {
+    const s = createSurface(96, 64);
+    const ctx = get2DContext(s);
+    // Ground drop shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+    ctx.fillRect(5, 53, 86, 8);
+    // Pedestal legs peeking beneath frame
+    ctx.fillStyle = '#3b1d0f';
+    ctx.fillRect(14, 52, 8, 6);
+    ctx.fillRect(74, 52, 8, 6);
+    // Mahogany outer table body + rounded brass bevel
+    ctx.fillStyle = '#4a2111';
+    ctx.fillRect(4, 7, 88, 48);
+    ctx.fillStyle = '#7c3f1e';
+    ctx.fillRect(4, 5, 88, 45);
+    ctx.fillStyle = '#9a5429';
+    ctx.fillRect(6, 7, 84, 41);
+    // Corner brass ornaments
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(4, 5, 4, 4);
+    ctx.fillRect(88, 5, 4, 4);
+    ctx.fillRect(4, 46, 4, 4);
+    ctx.fillRect(88, 46, 4, 4);
+    // Inner emerald felt deck
+    ctx.fillStyle = '#065f46';
+    ctx.fillRect(8, 9, 80, 37);
+    ctx.fillStyle = '#047857';
+    ctx.fillRect(10, 11, 76, 33);
+
+    // Left half: recessed European roulette wheel bowl
+    const wcx = 27;
+    const wcy = 27.5;
+    ctx.fillStyle = '#3b1d0f';
+    ctx.beginPath();
+    ctx.arc(wcx, wcy, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d97706';
+    ctx.beginPath();
+    ctx.arc(wcx, wcy, 15.5, 0, Math.PI * 2);
+    ctx.fill();
+    // 18 alternating pockets around wheel ring
+    for (let i = 0; i < 18; i++) {
+      const a0 = (i / 18) * Math.PI * 2 - Math.PI / 2;
+      const a1 = ((i + 1) / 18) * Math.PI * 2 - Math.PI / 2;
+      ctx.fillStyle = i === 0 ? '#16a34a' : i % 2 === 1 ? '#dc2626' : '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(wcx, wcy);
+      ctx.arc(wcx, wcy, 13.5, a0, a1);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Inner wooden cone & brass cross turret
+    ctx.fillStyle = '#7c3f1e';
+    ctx.beginPath();
+    ctx.arc(wcx, wcy, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(wcx - 5, wcy - 1, 10, 2);
+    ctx.fillRect(wcx - 1, wcy - 5, 2, 10);
+    ctx.beginPath();
+    ctx.arc(wcx, wcy, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    // Ivory ball perched on outer wheel track
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(wcx + 10.5, wcy - 6.5, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Right half: gold-framed betting felt grid
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(49.5, 13.5, 34, 21);
+    // 0 green header cell
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(50, 14, 4, 20);
+    // 3×6 mini colored number cells
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 6; c++) {
+        const isRed = (r + c) % 2 === 0;
+        ctx.fillStyle = isRed ? '#dc2626' : '#111827';
+        ctx.fillRect(55 + c * 4.5, 14 + r * 6.5 + 0.5, 4, 5.5);
+      }
+    }
+    // Outside bet strips below grid
+    ctx.fillStyle = '#065f46';
+    ctx.fillRect(50, 36, 33, 6);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.strokeRect(50.5, 36.5, 10, 5);
+    ctx.strokeRect(61.5, 36.5, 10, 5);
+    ctx.strokeRect(72.5, 36.5, 10, 5);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(52, 38, 7, 2);
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(63, 38, 7, 2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(74, 38, 7, 2);
+
+    // Miniature stacked casino chips on lower felt edge
+    const drawChip = (x: number, y: number, color: string) => {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x, y + 1, 4, 2);
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, 4, 2);
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(x + 1, y, 2, 1);
+    };
+    drawChip(46, 40, '#ef4444');
+    drawChip(46, 38, '#ef4444');
+    drawChip(82, 41, '#38bdf8');
+    drawChip(82, 39, '#facc15');
+    return s;
+  })();
+
   // Patio Umbrella with round teak table (64x78, w=2, h=2, topOffset=-14)
   map.patio_umbrella = (() => {
     const s = createSurface(64, 78);

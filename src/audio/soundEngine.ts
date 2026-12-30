@@ -38,7 +38,11 @@ export type SfxName =
   | 'gymBell'
   | 'gymThud'
   | 'arcadeBlip'
-  | 'arcadeOver';
+  | 'arcadeOver'
+  | 'rouletteTick'
+  | 'rouletteWin'
+  | 'rouletteJackpot'
+  | 'rouletteLose';
 
 export interface JukeboxTrack {
   id: number;
@@ -200,6 +204,27 @@ class SoundEngine {
       case 'arcadeOver': {
         this.tone(ctx, now, 320, 240, 0.12, 'sawtooth', 0.06);
         this.tone(ctx, now + 0.1, 220, 120, 0.22, 'sawtooth', 0.06);
+        break;
+      }
+      case 'rouletteTick': {
+        this.tone(ctx, now, 1150, 720, 0.022, 'triangle', 0.045);
+        break;
+      }
+      case 'rouletteWin': {
+        [523.25, 659.25, 783.99].forEach((f, i) => {
+          this.tone(ctx, now + i * 0.075, f, f * 1.01, 0.14, 'triangle', 0.085);
+        });
+        break;
+      }
+      case 'rouletteJackpot': {
+        [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
+          this.tone(ctx, now + i * 0.08, f, f * 1.02, 0.22, 'triangle', 0.1);
+        });
+        break;
+      }
+      case 'rouletteLose': {
+        this.tone(ctx, now, 260, 180, 0.12, 'triangle', 0.07);
+        this.tone(ctx, now + 0.11, 190, 130, 0.18, 'triangle', 0.065);
         break;
       }
       case 'emoteChime': {

@@ -1998,6 +1998,8 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
                   : 'Lamp Off'
                 : nearest.type === 'arcade_cabinet'
                 ? 'Play Arcade'
+                : nearest.type === 'roulette_table'
+                ? 'Play Roulette'
                 : nearest.type === 'treadmill'
                 ? 'Treadmill'
                 : nearest.type === 'bench_press'

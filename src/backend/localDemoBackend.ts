@@ -1,4 +1,12 @@
 import { createDefaultOfficeLayout } from '../data/defaultOffice';
+import {
+  evaluateRouletteBet,
+  ROULETTE_MAX_BET,
+  ROULETTE_MIN_BET,
+  type RouletteBetType,
+  type RouletteSpinRequest,
+  type RouletteSpinResult,
+} from '../data/roulette';
 import { ensureLowerFloor } from '../engine/lowerFloor';
 import type { AvatarConfig, AvatarSkin } from '../types/avatar';
 import {
@@ -1218,6 +1226,82 @@ export class LocalDemoBackend implements OfficeBackend {
     }
     this.handlers.onProfileKrustyKashUpdated?.(this.profile.id, nextBalance);
     return { awarded: true, amount, balance: nextBalance };
+  }
+
+  async spinKrustyRoulette(req: RouletteSpinRequest): Promise<RouletteSpinResult> {
+    if (!this.profile) throw new Error('Not signed in');
+    const bet = Math.floor(req.bet);
+    if (!Number.isFinite(bet) || bet < ROULETTE_MIN_BET || bet > ROULETTE_MAX_BET) {
+      throw new Error(`Bet must be between ${ROULETTE_MIN_BET} and ${ROULETTE_MAX_BET} Krusty Kash`);
+    }
+    const validTypes: ReadonlySet<RouletteBetType> = new Set([
+      'red',
+      'black',
+      'even',
+      'odd',
+      'low',
+      'high',
+      'dozen_1',
+      'dozen_2',
+      'dozen_3',
+      'green',
+      'number',
+    ]);
+    if (!validTypes.has(req.betType)) {
+      throw new Error('Invalid bet type');
+    }
+    if (
+      req.betType === 'number' &&
+      (typeof req.betNumber !== 'number' ||
+        !Number.isInteger(req.betNumber) ||
+        req.betNumber < 0 ||
+        req.betNumber > 36)
+    ) {
+      throw new Error('Pick a number between 0 and 36');
+    }
+
+    const currentBalance =
+      typeof this.profile.krustyKash === 'number'
+        ? this.profile.krustyKash
+        : readJson<number>(DEMO_KRUSTY_KASH_KEY, 0);
+    if (currentBalance < bet) {
+      throw new Error('Insufficient Krusty Kash');
+    }
+
+    const pocket = Math.floor(Math.random() * 37);
+    const { won, multiplier, color } = evaluateRouletteBet(req.betType, req.betNumber, pocket);
+    const payout = bet * multiplier;
+    const net = payout - bet;
+    const nextBalance = currentBalance + net;
+
+    writeJson(DEMO_KRUSTY_KASH_KEY, nextBalance);
+    this.profile = { ...this.profile, krustyKash: nextBalance };
+    sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
+    if (this.localPresence) {
+      this.localPresence = { ...this.localPresence, krustyKash: nextBalance };
+      await this.updatePresence(this.localPresence);
+    }
+    this.handlers.onProfileKrustyKashUpdated?.(this.profile.id, nextBalance);
+    return { pocket, color, won, multiplier, bet, payout, net, balance: nextBalance };
+  }
+
+  async grantDemoKrustyKash(amount: number): Promise<number> {
+    if (!this.profile) throw new Error('Not signed in');
+    const safeAmount = Math.max(1, Math.min(100, Math.floor(amount)));
+    const currentBalance =
+      typeof this.profile.krustyKash === 'number'
+        ? this.profile.krustyKash
+        : readJson<number>(DEMO_KRUSTY_KASH_KEY, 0);
+    const nextBalance = currentBalance + safeAmount;
+    writeJson(DEMO_KRUSTY_KASH_KEY, nextBalance);
+    this.profile = { ...this.profile, krustyKash: nextBalance };
+    sessionStorage.setItem(TAB_PROFILE_KEY, JSON.stringify(this.profile));
+    if (this.localPresence) {
+      this.localPresence = { ...this.localPresence, krustyKash: nextBalance };
+      await this.updatePresence(this.localPresence);
+    }
+    this.handlers.onProfileKrustyKashUpdated?.(this.profile.id, nextBalance);
+    return nextBalance;
   }
 
   async saveKrustyKashConfig(config: KrustyKashConfig): Promise<KrustyKashConfig> {

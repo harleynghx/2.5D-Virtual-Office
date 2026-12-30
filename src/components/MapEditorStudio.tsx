@@ -150,6 +150,7 @@ const FURNITURE_CATEGORY_MAP: Record<FurnitureType, Exclude<FurnitureCategory, '
   stairs_up: 'decor',
   stairs_down: 'decor',
   arcade_cabinet: 'lounge',
+  roulette_table: 'lounge',
   patio_umbrella: 'decor',
   planter_box: 'decor',
   treadmill: 'lounge',

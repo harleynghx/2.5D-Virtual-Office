@@ -1227,6 +1227,69 @@ export function getFurnitureStack(
         return m;
       });
     }
+    case 'roulette_table':
+      return getOrBake('furn:roulette_table', () => {
+        const m = new VoxelModel(88, 56, 24);
+        // Dark mahogany pedestal legs & center stretcher
+        m.box(12, 10, 0, 8, 36, 12, '#3b1d0f');
+        m.box(68, 10, 0, 8, 36, 12, '#3b1d0f');
+        m.box(20, 24, 3, 48, 8, 4, '#4a2111');
+        // Carved mahogany table body & skirt
+        m.box(2, 2, 12, 84, 52, 4, '#5c2d16');
+        m.box(2, 2, 16, 84, 52, 2, '#7c3f1e');
+        // Gold brass corner accents
+        m.box(2, 2, 16, 4, 4, 2, '#f59e0b');
+        m.box(82, 2, 16, 4, 4, 2, '#f59e0b');
+        m.box(2, 50, 16, 4, 4, 2, '#f59e0b');
+        m.box(82, 50, 16, 4, 4, 2, '#f59e0b');
+        // Emerald felt bed covering interior
+        m.box(5, 5, 17, 78, 46, 1, '#047857');
+        // Left half: circular roulette wheel bowl + brass rim + alternating pockets
+        const cx = 24;
+        const cy = 28;
+        m.cyl(cx, cy, 17, 17, 2, '#3b1d0f');
+        m.cyl(cx, cy, 18, 15.5, 1, '#d97706');
+        for (let py = cy - 14; py <= cy + 14; py++) {
+          for (let px = cx - 14; px <= cx + 14; px++) {
+            const dx = px + 0.5 - cx;
+            const dy = py + 0.5 - cy;
+            const r2 = dx * dx + dy * dy;
+            if (r2 > 14 * 14 || r2 < 6.5 * 6.5) continue;
+            const ang = Math.atan2(dy, dx) + Math.PI;
+            const idx = Math.floor((ang / (Math.PI * 2)) * 18) % 18;
+            const col = idx === 0 ? '#16a34a' : idx % 2 === 1 ? '#dc2626' : '#111827';
+            m.set(px, py, 19, col);
+          }
+        }
+        // Raised wooden cone & gold brass cross turret
+        m.cyl(cx, cy, 19, 6.5, 1, '#7c3f1e');
+        m.cyl(cx, cy, 20, 4, 1, '#9a5429');
+        m.box(cx - 5, cy - 1, 21, 10, 2, 1, '#fbbf24');
+        m.box(cx - 1, cy - 5, 21, 2, 10, 1, '#fbbf24');
+        m.box(cx - 1, cy - 1, 22, 2, 2, 2, '#f59e0b');
+        // Ivory ball on wheel track
+        m.box(cx + 9, cy - 7, 20, 2, 2, 2, '#f8fafc');
+        // Right half: gold-trimmed betting layout + mini pockets + chip stacks
+        m.box(46, 10, 18, 35, 1, 1, '#fbbf24');
+        m.box(46, 36, 18, 35, 1, 1, '#fbbf24');
+        m.box(46, 10, 18, 1, 27, 1, '#fbbf24');
+        m.box(80, 10, 18, 1, 27, 1, '#fbbf24');
+        m.box(47, 11, 18, 4, 25, 1, '#16a34a');
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 5; c++) {
+            const col = (r + c) % 2 === 0 ? '#dc2626' : '#111827';
+            m.box(52 + c * 5, 12 + r * 8, 18, 4, 6, 1, col);
+          }
+        }
+        // Outside bet strip + miniature chip stacks
+        m.box(47, 40, 18, 10, 4, 1, '#dc2626');
+        m.box(59, 40, 18, 10, 4, 1, '#111827');
+        m.box(71, 40, 18, 9, 4, 1, '#fbbf24');
+        m.cyl(44, 46, 18, 2.2, 2, '#ef4444');
+        m.cyl(44, 46, 20, 2.2, 1, '#facc15');
+        m.cyl(78, 46, 18, 2.2, 3, '#38bdf8');
+        return m;
+      });
     case 'patio_umbrella':
       return getOrBake('furn:patio_umbrella', () => {
         const m = new VoxelModel(60, 60, 44);

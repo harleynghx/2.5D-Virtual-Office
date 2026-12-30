@@ -1,4 +1,5 @@
 import type { AvatarConfig, AvatarSkin } from './avatar';
+import type { RouletteSpinRequest, RouletteSpinResult } from '../data/roulette';
 import type { KrustyKashConfig } from './krustyKash';
 import type {
   DeskAssignment,
@@ -138,6 +139,8 @@ export interface OfficeBackend {
     duelId: string,
     reason: 'ko' | 'forfeit' | 'disconnect'
   ): Promise<{ awarded: boolean; amount: number; balance: number }>;
+  spinKrustyRoulette(req: RouletteSpinRequest): Promise<RouletteSpinResult>;
+  grantDemoKrustyKash?(amount: number): Promise<number>;
   saveKrustyKashConfig(config: KrustyKashConfig): Promise<KrustyKashConfig>;
   getInviteCode(): Promise<string | null>;
   setInviteCode(code: string | null): Promise<string | null>;

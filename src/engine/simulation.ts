@@ -565,6 +565,7 @@ export function findNearestInteractiveFurniture(
     'stairs_up',
     'stairs_down',
     'arcade_cabinet',
+    'roulette_table',
     'treadmill',
     'bench_press',
     'dumbbell_rack',
